@@ -1001,7 +1001,7 @@ namespace Voxgig.Struct
             {
                 try
                 {
-                    valstr = JsonSerializer.Serialize(SortKeys(val), JSON_OPTS_COMPACT);
+                    valstr = JsonSerializer.Serialize(SortKeys(val, true), JSON_OPTS_COMPACT);
                     valstr = valstr.Replace("\"", S_MT);
                 }
                 catch
@@ -1022,10 +1022,11 @@ namespace Voxgig.Struct
         }
 
         // Recursively sort dictionary keys for deterministic output (matches TS
-        // behavior), and name a function, which the serializer would refuse.
-        private static object? SortKeys(object? val)
+        // behavior). For Stringify alone, name a function, which the serializer
+        // would refuse: Jsonify must not print one as data.
+        private static object? SortKeys(object? val, bool funcviz = false)
         {
-            if (val is Delegate)
+            if (funcviz && val is Delegate)
             {
                 return S_FUNCVIZ;
             }
@@ -1034,12 +1035,12 @@ namespace Voxgig.Struct
                 var sorted = new Dictionary<string, object?>();
                 foreach (var k in map.Keys.OrderBy(k => k, StringComparer.Ordinal))
                 {
-                    sorted[k] = SortKeys(map[k]);
+                    sorted[k] = SortKeys(map[k], funcviz);
                 }
 
                 return sorted;
             }
-            return val is List<object?> list ? list.Select(SortKeys).ToList() : val;
+            return val is List<object?> list ? list.Select(v => SortKeys(v, funcviz)).ToList() : val;
         }
 
         // Build a human-friendly path string.

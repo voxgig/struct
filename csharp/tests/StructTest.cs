@@ -476,6 +476,9 @@ public class StructTests
             StructUtils.Stringify(new Dictionary<string, object?> { ["b"] = 1L, ["a"] = f }));
         Assert.Equal("[<function>,{c:<function>}]",
             StructUtils.Stringify(new List<object?> { f, new Dictionary<string, object?> { ["c"] = f } }));
+        // jsonify does not print a function as data.
+        Assert.DoesNotContain("<function>",
+            StructUtils.Jsonify(new Dictionary<string, object?> { ["b"] = 1L, ["a"] = f }));
     }
 
     private const string S_MT = "";
