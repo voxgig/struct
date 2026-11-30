@@ -34,6 +34,8 @@
 # - joinurl: join parts of a url, merging forward slashes.
 
 
+from __future__ import annotations
+
 import inspect
 import json
 import math
@@ -244,7 +246,7 @@ class Injection:
 
         return self.dparent
 
-    def child(self, keyI: int, keys: list[str]) -> 'Injection':
+    def child(self, keyI: int, keys: list[str]) -> Injection:
         """Create a child state object with the given key index and keys."""
         key = strkey(keys[keyI])
         val = self.val
@@ -3778,7 +3780,7 @@ class CondenseView:
         return condenseResolve(self.cond, self.start, path) >= 0
 
     # Chainable cursor. Cheap: no decoding happens here.
-    def at(self, path: Any = UNDEF) -> 'CondenseView':
+    def at(self, path: Any = UNDEF) -> CondenseView:
         return condenseview(self.cond, condenseResolve(self.cond, self.start, path), self.refmemo)
 
     def value(self) -> Any:
