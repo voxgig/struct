@@ -556,6 +556,21 @@
               (vec (for [spec [(m "x" (m "`$CHILD`" "`$NUMBER`")) (m "x" (l "`$CHILD`" "`$NUMBER`"))]]
                      [(s/stringify spec) (= 1 (count (errsof (m "x" 1) spec)))]))))
 
+    ;; Function values are outside the JSON corpus.
+    (checks "validate-names-function-valued-key"
+            (fn []
+              (let [f (fn [x] x)
+                    sink (m "sink" (l "`$NOF`" (m "min" 1) "`$FUNCTION`" "`$NIL`"))
+                    spec (m "a" (l "`$NOF`" (m "min" 1) sink "`$NIL`"))]
+                [["a function value admits" (empty? (errsof (m "sink" f) sink))]
+                 ["stringify names a function" (= "<function>" (s/stringify f))]
+                 ["stringify names a function-valued key"
+                  (= "{a:<function>,b:1}" (s/stringify (m "b" 1 "a" f)))]
+                 ["stringify names functions in a list"
+                  (= "[<function>,{c:<function>}]" (s/stringify (l f (m "c" f))))]
+                 ["the refusal names the key"
+                  (raises? #(s/validate (m "a" (m "snk" f)) spec) "found map: {snk:<function>}")]])))
+
     ;; The corpus cannot carry 2.0, which JavaScript reads as 2.
     (checks "validate-nof-integral-decimal-count"
             (fn []

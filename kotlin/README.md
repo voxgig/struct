@@ -630,10 +630,14 @@ property holds without a wrapper — unlike Go/PHP, which need a `ListRef`.
 
 ### Function values
 
-`isfunc`/`typify` recognise Kotlin lambdas (`Function1`), Java
-`Function`/`Supplier`, and the `Injector`/`Modify`/`WalkApply` interfaces
-as callable. A callable `alt` to `getelem` is invoked when the element
-is absent.
+`isfunc`/`typify` recognise any JVM callback as a function: a Kotlin
+function type, lambda or function reference, a lambda for any other
+interface, an instance of a `java.util.function` interface, a Scala
+function other than a Scala collection, and the
+`Injector`/`Modify`/`WalkApply` interfaces. So
+`validate`'s `$FUNCTION` admits each of them, and `stringify` prints
+each as `<function>`. A callable `alt` to `getelem` is invoked when the
+element is absent.
 
 
 ## Regex

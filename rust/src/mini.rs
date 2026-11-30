@@ -816,7 +816,7 @@ fn human_json_depth(val: &Value, depth: usize) -> Option<String> {
     }
     match val {
         Value::Noval => None,
-        Value::Func(_) => None,
+        Value::Func(_) => Some(format!("\"{S_FUNCVIZ}\"")),
         Value::Null => Some("null".to_string()),
         Value::Bool(b) => Some(b.to_string()),
         Value::Num(n) => Some(if n.is_finite() {
@@ -838,7 +838,7 @@ fn human_json_depth(val: &Value, depth: usize) -> Option<String> {
             let mb = m.borrow();
             let mut keys: Vec<&String> = mb
                 .iter()
-                .filter(|(_, v)| !matches!(v, Value::Noval | Value::Func(_)))
+                .filter(|(_, v)| !matches!(v, Value::Noval))
                 .map(|(k, _)| k)
                 .collect();
             keys.sort();

@@ -253,6 +253,13 @@ class TestVoxgigStruct < Minitest::Test
     })
   end
 
+  def test_minor_edge_stringify
+    f = ->(x) { x }
+    assert_equal '<function>', VoxgigStruct.stringify(f)
+    assert_equal '{a:<function>,b:1}', VoxgigStruct.stringify({ 'b' => 1, 'a' => f })
+    assert_equal '[<function>,{c:<function>}]', VoxgigStruct.stringify([f, { 'c' => f }])
+  end
+
   def test_minor_pathify
     @runsetflags.call(@minor_spec['pathify'], { 'null' => false }, lambda { |vin|
       path = vin.key?('path') ? vin['path'] : VoxgigStruct::UNDEF
@@ -902,6 +909,13 @@ class TestVoxgigStruct < Minitest::Test
     assert_equal({ 'b' => 1 }, VoxgigStruct.validate({ 'b' => 1 }, { 'a' => '`$NIL`', 'b' => 1 }))
     assert_equal [nil, 1], VoxgigStruct.validate([nil, 1], ['`$CHILD`', '`$ANY`'])
     assert_equal [nil, 1], VoxgigStruct.validate([nil, 1], ['`$NOF`', 1, ['`$CHILD`', '`$ANY`']])
+  end
+
+  def test_validate_names_function_valued_key
+    spec = { 'a' => ['`$NOF`', { 'min' => 1 },
+                     { 'sink' => ['`$NOF`', { 'min' => 1 }, '`$FUNCTION`', '`$NIL`'] }, '`$NIL`'] }
+    err = assert_raises(RuntimeError) { VoxgigStruct.validate({ 'a' => { 'snk' => ->(x) { x } } }, spec) }
+    assert_includes err.message, 'found map: {snk:<function>}'
   end
 
   def test_validate_child_one_error_per_failure

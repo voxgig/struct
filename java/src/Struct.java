@@ -50,6 +50,7 @@ public class Struct {
   public static final String S_DKEY = "$KEY";
   public static final String S_DERRS = "$ERRS";
   private static final String S_DT = ".";
+  private static final String S_FUNCVIZ = "<function>";
 
   // Inject mode bitfield (TS lines 60–62).
   public static final int M_KEYPRE = 1;
@@ -80,6 +81,7 @@ public class Struct {
   }
 
   private static final Pattern R_META_PATH = Pattern.compile("^([^$]+)\\$([=~])(.+)$");
+  private static final Pattern R_SCALA_FUNCTION = Pattern.compile("^scala\\.Function\\d+$");
   private static final Pattern R_INJECT_FULL = Pattern.compile("^`(\\$[A-Z]+|[^`]*)[0-9]*`$");
   private static final Pattern R_CHECKER_NAME = Pattern.compile("^\\$[A-Z]+$");
   private static final Pattern R_INJECT_PART = Pattern.compile("`([^`]+)`");
@@ -223,7 +225,56 @@ public class Struct {
     return val instanceof Function
         || val instanceof Supplier
         || val instanceof Injector
-        || val instanceof Modify;
+        || val instanceof Modify
+        || iscallback(val);
+  }
+
+  // Any other JVM callback: a lambda or method reference, or an instance of a
+  // java.util.function interface, a Kotlin function type or a Scala function
+  // other than a Scala collection, which is a function there too.
+  private static boolean iscallback(Object val) {
+    return val != null
+        && !(val instanceof String
+            || val instanceof Number
+            || val instanceof Boolean
+            || val instanceof List
+            || val instanceof Map)
+        && CALLBACK.get(val.getClass());
+  }
+
+  private static final ClassValue<Boolean> CALLBACK =
+      new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+          if (type.isSynthetic() && 0 < type.getInterfaces().length) {
+            return true;
+          }
+          Set<String> names = new HashSet<>();
+          for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            for (Class<?> i : c.getInterfaces()) {
+              interfaceNames(i, names);
+            }
+          }
+          if (names.contains("scala.collection.Iterable")) {
+            return false;
+          }
+          for (String name : names) {
+            if (name.startsWith("java.util.function.")
+                || "kotlin.Function".equals(name)
+                || R_SCALA_FUNCTION.matcher(name).matches()) {
+              return true;
+            }
+          }
+          return false;
+        }
+      };
+
+  private static void interfaceNames(Class<?> type, Set<String> into) {
+    if (into.add(type.getName())) {
+      for (Class<?> i : type.getInterfaces()) {
+        interfaceNames(i, into);
+      }
+    }
   }
 
   public static Object getdef(Object val, Object alt) {
@@ -283,6 +334,9 @@ public class Struct {
     }
     if (value instanceof Map) {
       return T_node | T_map;
+    }
+    if (iscallback(value)) {
+      return T_scalar | T_function;
     }
     return T_node | T_instance;
   }
@@ -857,7 +911,7 @@ public class Struct {
     if (val instanceof String s) return s;
     if (val instanceof Number n) return numstr(n);
     if (val instanceof Boolean) return Objects.toString(val);
-    if (val instanceof Function) return Objects.toString(val);
+    if (isfunc(val)) return S_FUNCVIZ;
 
     if (seen.containsKey(val)) {
       throw new IllegalStateException("cycle");

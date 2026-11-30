@@ -262,6 +262,7 @@ namespace Voxgig.Struct
         public const string S_SP = " ";
         public const string S_CM = ",";
         public const string S_VIZ = ": ";
+        public const string S_FUNCVIZ = "<function>";
 
         // Cached JSON serializer options (avoid allocating per call - CA1869).
         private static readonly JsonSerializerOptions JSON_OPTS_COMPACT = new()
@@ -1000,7 +1001,7 @@ namespace Voxgig.Struct
             {
                 try
                 {
-                    valstr = JsonSerializer.Serialize(SortKeys(val), JSON_OPTS_COMPACT);
+                    valstr = JsonSerializer.Serialize(SortKeys(val, true), JSON_OPTS_COMPACT);
                     valstr = valstr.Replace("\"", S_MT);
                 }
                 catch
@@ -1020,20 +1021,26 @@ namespace Voxgig.Struct
             return valstr;
         }
 
-        // Recursively sort dictionary keys for deterministic output (matches TS behavior).
-        private static object? SortKeys(object? val)
+        // Recursively sort dictionary keys for deterministic output (matches TS
+        // behavior). For Stringify alone, name a function, which the serializer
+        // would refuse: Jsonify must not print one as data.
+        private static object? SortKeys(object? val, bool funcviz = false)
         {
+            if (funcviz && val is Delegate)
+            {
+                return S_FUNCVIZ;
+            }
             if (val is Dictionary<string, object?> map)
             {
                 var sorted = new Dictionary<string, object?>();
                 foreach (var k in map.Keys.OrderBy(k => k, StringComparer.Ordinal))
                 {
-                    sorted[k] = SortKeys(map[k]);
+                    sorted[k] = SortKeys(map[k], funcviz);
                 }
 
                 return sorted;
             }
-            return val is List<object?> list ? list.Select(SortKeys).ToList() : val;
+            return val is List<object?> list ? list.Select(v => SortKeys(v, funcviz)).ToList() : val;
         }
 
         // Build a human-friendly path string.

@@ -469,6 +469,16 @@ public class StructTests
         // Match TS: NONE (undefined) -> ""; JSON null -> "null".
         Assert.Equal(S_MT,     StructUtils.Stringify(StructUtils.NONE));
         Assert.Equal("null",   StructUtils.Stringify(null));
+
+        Func<int> f = () => 1;
+        Assert.Equal("<function>", StructUtils.Stringify(f));
+        Assert.Equal("{a:<function>,b:1}",
+            StructUtils.Stringify(new Dictionary<string, object?> { ["b"] = 1L, ["a"] = f }));
+        Assert.Equal("[<function>,{c:<function>}]",
+            StructUtils.Stringify(new List<object?> { f, new Dictionary<string, object?> { ["c"] = f } }));
+        // jsonify does not print a function as data.
+        Assert.DoesNotContain("<function>",
+            StructUtils.Jsonify(new Dictionary<string, object?> { ["b"] = 1L, ["a"] = f }));
     }
 
     private const string S_MT = "";
@@ -1208,6 +1218,30 @@ public class StructTests
             object? spec = input?.GetValueOrDefault("spec");
             return StructUtils.Validate(data, spec);
         }, flags: Omni.Nulls);
+    }
+
+    [Fact]
+    public void ValidateNamesFunctionValuedKey()
+    {
+        var spec = new Dictionary<string, object?>
+        {
+            ["a"] = new List<object?>
+            {
+                "`$NOF`", new Dictionary<string, object?> { ["min"] = 1L },
+                new Dictionary<string, object?>
+                {
+                    ["sink"] = new List<object?>
+                    {
+                        "`$NOF`", new Dictionary<string, object?> { ["min"] = 1L }, "`$FUNCTION`", "`$NIL`",
+                    },
+                },
+                "`$NIL`",
+            },
+        };
+        Func<int> f = () => 1;
+        var data = new Dictionary<string, object?> { ["a"] = new Dictionary<string, object?> { ["snk"] = f } };
+        var err = Assert.ThrowsAny<Exception>(() => StructUtils.Validate(data, spec));
+        Assert.Contains("found map: {snk:<function>}", err.Message);
     }
 
     [Fact]

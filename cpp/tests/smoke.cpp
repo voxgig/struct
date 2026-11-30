@@ -265,6 +265,18 @@ int main() {
   CHECK(verrs(jm({"f", fn}), fnspec)->empty());
   CHECK(1 == verrs(jm({"f", Value(1)}), fnspec)->size());
 
+  // Function values are outside the JSON corpus: stringify names them.
+  CHECK(stringify(fn) == "<function>");
+  CHECK(stringify(jm({"b", 1, "a", fn})) == "{a:<function>,b:1}");
+  CHECK(stringify(jt({fn, jm({"c", fn})})) == "[<function>,{c:<function>}]");
+  auto named =
+      verrs(jm({"a", jm({"snk", fn})}),
+            jm({"a", jt({"`$NOF`", jm({"min", 1}),
+                         jm({"sink", jt({"`$NOF`", jm({"min", 1}), "`$FUNCTION`", "`$NIL`"})}),
+                         "`$NIL`"})}));
+  CHECK(1 == named->size() && (*named)[0].is_string() &&
+        std::string::npos != (*named)[0].as_string().find("found map: {snk:<function>}"));
+
   std::cout << (ok ? "smoke OK" : "smoke FAILED") << "\n";
   return ok ? 0 : 1;
 }

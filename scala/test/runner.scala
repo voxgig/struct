@@ -320,6 +320,24 @@ object Runner {
         errs(VNum(1), jm(VStr("`$CHILD`"), VStr("`$NUMBER`"))) == jt(VStr("Expected map, but found integer: 1.")) &&
         errs(VNum(1), jt(VStr("`$CHILD`"), VStr("`$NUMBER`"))) == jt(VStr("Expected list, but found integer: 1."))
     }
+
+    // Function values are outside the JSON corpus, so these pin them here.
+    val f = VFunc((_, v, _, _) => v)
+    val sinkspec = jm(VStr("sink"), jt(VStr("`$NOF`"), jm(VStr("min"), VNum(1)), VStr("`$FUNCTION`"), VStr("`$NIL`")))
+    runLocal("validate-function-value") {
+      validate(jm(VStr("sink"), f), sinkspec) == jm(VStr("sink"), f) &&
+        (try { validate(jm(VStr("sink"), VStr("x")), sinkspec); false } catch { case StructError(_) => true })
+    }
+    runLocal("validate-names-function-valued-key") {
+      val spec = jm(VStr("a"), jt(VStr("`$NOF`"), jm(VStr("min"), VNum(1)), sinkspec, VStr("`$NIL`")))
+      try { validate(jm(VStr("a"), jm(VStr("snk"), f)), spec); false }
+      catch { case StructError(m) => m.contains("found map: {snk:<function>}") }
+    }
+    runLocal("stringify-names-function-values") {
+      stringify(f) == "<function>" &&
+        stringify(jm(VStr("b"), VNum(1), VStr("a"), f)) == "{a:<function>,b:1}" &&
+        stringify(jt(f, jm(VStr("c"), f))) == "[<function>,{c:<function>}]"
+    }
   }
 
   // ---------------- groups ----------------

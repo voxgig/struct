@@ -120,6 +120,23 @@ language-specific unit tests instead.
   callable when the element is absent. `getprop` and `getdef` do
   **not** invoke a callable default — neither does the canonical.
 
+- **`stringify` names a function.** A function value prints as
+  `<function>` wherever it sits: the whole value, a map value or a list
+  element. `JSON.stringify` alone would drop a function-valued key, so a
+  validate refusal quoting the refused map could not name a misspelled
+  callback key. boru, on hold, still prints a function the way
+  `JSON.stringify` does.
+
+- **What counts as a function on the JVM.** The Java and Kotlin ports'
+  `isfunc` and `typify`, and so validate's `$FUNCTION`, admit any JVM
+  callback: a lambda or method reference, an instance of a
+  `java.util.function` interface, a Kotlin function type and a Scala
+  function. Two exclusions keep data out: a Scala collection, which is a
+  function in Scala, and a value class that merely implements an
+  interface annotated `@FunctionalInterface`, such as `LocalDate` or
+  `Thread`. The Scala port's value model holds a function only as
+  `VFunc`, which `$FUNCTION` already admits.
+
 If you're adding a new injector that takes a user callback, mirror the
 existing patterns and add a unit test in the port-specific test suite
 (not in the JSON corpus).

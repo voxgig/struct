@@ -34,6 +34,8 @@
 # - joinurl: join parts of a url, merging forward slashes.
 
 
+from __future__ import annotations
+
 import inspect
 import json
 import math
@@ -153,6 +155,7 @@ TYPENAME = [
 ]
 
 S_VIZ = ': '
+S_FUNCVIZ = '<function>'
 
 # The standard undefined value for this language.
 UNDEF: Any = None
@@ -243,7 +246,7 @@ class Injection:
 
         return self.dparent
 
-    def child(self, keyI: int, keys: list[str]) -> 'Injection':
+    def child(self, keyI: int, keys: list[str]) -> Injection:
         """Create a child state object with the given key index and keys."""
         key = strkey(keys[keyI])
         val = self.val
@@ -1091,6 +1094,12 @@ def _openquery(q: Any) -> None:
                 _openquery(item)
 
 
+def _stringify_default(val: Any) -> str:
+    if callable(val):
+        return S_FUNCVIZ
+    raise TypeError('not JSON serializable')
+
+
 def stringify(val: Any = _ABSENT, maxlen: int = UNDEF, pretty: Any = None):
     "Safely stringify a value for printing (NOT JSON!)."
 
@@ -1108,7 +1117,9 @@ def stringify(val: Any = _ABSENT, maxlen: int = UNDEF, pretty: Any = None):
         valstr = val
     else:
         try:
-            valstr = json.dumps(val, sort_keys=True, separators=(',', ':'))
+            valstr = json.dumps(
+                val, sort_keys=True, separators=(',', ':'), default=_stringify_default
+            )
             valstr = valstr.replace('"', '')
         except Exception:
             valstr = '__STRINGIFY_FAILED__'
@@ -3769,7 +3780,7 @@ class CondenseView:
         return condenseResolve(self.cond, self.start, path) >= 0
 
     # Chainable cursor. Cheap: no decoding happens here.
-    def at(self, path: Any = UNDEF) -> 'CondenseView':
+    def at(self, path: Any = UNDEF) -> CondenseView:
         return condenseview(self.cond, condenseResolve(self.cond, self.start, path), self.refmemo)
 
     def value(self) -> Any:

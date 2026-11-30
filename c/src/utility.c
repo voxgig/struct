@@ -933,7 +933,7 @@ static void stringify_inner(voxgig_value* v, char** buf, size_t* len, size_t* ca
     return;
   }
   if (voxgig_is_func(v)) {
-    sb_append_str(buf, len, cap, "null");
+    sb_append_str(buf, len, cap, "\"<function>\"");
     return;
   }
   sb_append_str(buf, len, cap, "null");

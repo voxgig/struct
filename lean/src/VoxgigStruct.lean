@@ -277,6 +277,7 @@ def S_CN : String := ":"
 def S_FS : String := "/"
 def S_KEY : String := "KEY"
 def S_VIZ : String := ": "
+def S_FUNCVIZ : String := "<function>"
 
 def S_STRING : String := "string"
 def S_OBJECT : String := "object"
@@ -1301,8 +1302,8 @@ def jsonEscapeStr (s : String) : String := Id.run do
       else b := b.push c
   return b.push '"'
 
-partial def jsonEncode (v : Value) (sort : Bool := false) (indent : Option Nat := none) :
-    SIO String := do
+partial def jsonEncode (v : Value) (sort : Bool := false) (indent : Option Nat := none)
+    (func : Option String := none) : SIO String := do
   enc v 0
 where
   enc (v : Value) (level : Nat) : SIO String := do
@@ -1311,7 +1312,8 @@ where
     | .bool b => pure (if b then "true" else "false")
     | .num n => pure (if n.isFinite then numToString n else "null")
     | .str s => pure (jsonEscapeStr s)
-    | .func _ | .sentinel _ => pure "null"
+    | .func _ => pure ((func.map jsonEscapeStr).getD "null")
+    | .sentinel _ => pure "null"
     | .list id => do
       let xs ← listItems id
       if xs.isEmpty then pure "[]"
@@ -1333,10 +1335,11 @@ where
     | .map id => do
       let es ← mapEntries id
       -- JSON.stringify omits properties whose value is undefined, a function
-      -- or a symbol; only real values (null included) are serialized.
+      -- or a symbol; a function is kept when `func` names it.
       let keep := fun (k : String) =>
         match omapGet es k with
-        | some .noval | some (.func _) | some (.sentinel _) | none => false
+        | some .noval | some (.sentinel _) | none => false
+        | some (.func _) => func.isSome
         | some _ => true
       let ks := (es.map (·.1)).filter keep
       let ks := if sort then ks.qsort strLtB else ks
@@ -1393,7 +1396,7 @@ partial def stringify (v : Value) (maxlen : Value := .noval) (pretty : Bool := f
         if ← hasCycle v then pure "__STRINGIFY_FAILED__"
         else
           try
-            pure ((← jsonEncode v (sort := true)).replace "\"" "")
+            pure ((← jsonEncode v (sort := true) (func := some S_FUNCVIZ)).replace "\"" "")
           catch _ => pure "__STRINGIFY_FAILED__"
     let valstr :=
       match maxlen with

@@ -812,7 +812,7 @@ inline void _json_escape(const std::string& s, std::string& out) {
 }
 
 inline void _jsonify_inner(const Value& v, std::string& out, int indent, int depth,
-                           bool sort_keys = false) {
+                           bool sort_keys = false, bool funcviz = false) {
   if (v.is_undef() || v.is_null()) {
     out += "null";
     return;
@@ -866,7 +866,7 @@ inline void _jsonify_inner(const Value& v, std::string& out, int indent, int dep
         out += '\n';
         out.append(static_cast<size_t>((depth + 1) * indent), ' ');
       }
-      _jsonify_inner(e, out, indent, depth + 1, sort_keys);
+      _jsonify_inner(e, out, indent, depth + 1, sort_keys, funcviz);
     }
     if (indent > 0) {
       out += '\n';
@@ -908,7 +908,7 @@ inline void _jsonify_inner(const Value& v, std::string& out, int indent, int dep
       out += '"';
       _json_escape(k, out);
       out += indent > 0 ? "\": " : "\":";
-      _jsonify_inner(e, out, indent, depth + 1, sort_keys);
+      _jsonify_inner(e, out, indent, depth + 1, sort_keys, funcviz);
     }
     if (indent > 0) {
       out += '\n';
@@ -917,7 +917,11 @@ inline void _jsonify_inner(const Value& v, std::string& out, int indent, int dep
     out += '}';
     return;
   }
-  // function / sentinel / unknown -> null
+  if (funcviz && v.is_func()) {
+    out += "\"<function>\"";
+    return;
+  }
+  // A sentinel, an unknown kind, and a function outside stringify -> null.
   out += "null";
 }
 
@@ -976,7 +980,7 @@ inline std::string stringify(const Value& v, int maxlen) {
     // AND sorted keys (matches TS canonical's stringify replacer); then
     // strip double-quotes (TS regex /"/g).
     std::string raw;
-    _jsonify_inner(v, raw, 0, 0, true);
+    _jsonify_inner(v, raw, 0, 0, true, true);
     valstr.reserve(raw.size());
     for (char c : raw)
       if (c != '"')

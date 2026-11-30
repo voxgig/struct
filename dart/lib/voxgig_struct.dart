@@ -70,6 +70,7 @@ const S_DT = '.';
 const S_CN = ':';
 const S_KEY = 'KEY';
 const S_VIZ = ': ';
+const S_FUNCVIZ = '<function>';
 
 const S_string = 'string';
 const S_object = 'object';
@@ -587,7 +588,8 @@ void _escJson(String s, StringBuffer b) {
   b.write('"');
 }
 
-String jsonEncode(dynamic v, {bool sort = false, int? indent}) {
+// `func` is what a function value prints as; null writes JSON null.
+String jsonEncode(dynamic v, {bool sort = false, int? indent, String? func}) {
   var b = StringBuffer();
   void enc(dynamic v, int level) {
     if (v == null) {
@@ -598,6 +600,8 @@ String jsonEncode(dynamic v, {bool sort = false, int? indent}) {
       b.write(numToString(v));
     } else if (v is String) {
       _escJson(v, b);
+    } else if (v is Function && func != null) {
+      _escJson(func, b);
     } else if (v is Function || v is _Sentinel) {
       b.write('null');
     } else if (v is List) {
@@ -691,7 +695,7 @@ String stringify([dynamic v = _noarg, dynamic maxlen, dynamic pretty]) {
     valstr = '__STRINGIFY_FAILED__';
   } else {
     try {
-      valstr = jsonEncode(v, sort: true).replaceAll('"', '');
+      valstr = jsonEncode(v, sort: true, func: S_FUNCVIZ).replaceAll('"', '');
     } catch (_) {
       valstr = '__STRINGIFY_FAILED__';
     }

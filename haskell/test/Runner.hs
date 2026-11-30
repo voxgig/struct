@@ -346,6 +346,25 @@ runAll c pack spec = do
       shown <- compact errs
       expect (n == 1) shown
 
+  -- Function values are outside the JSON corpus.
+  runLocal c "validate.names-function-valued-key" $ do
+    let f = VFunc (\_ v _ _ -> return v)
+    sink <- tostruct (O.JMap [("sink", O.JList [O.Str "`$NOF`", O.JMap [("min", O.Num 1)], O.Str "`$FUNCTION`", O.Str "`$NIL`"])])
+    _ <- jm [VStr "sink", f] >>= \d -> validate INone d sink
+    sf <- stringify f
+    expect (sf == "<function>") sf
+    sm <- jm [VStr "b", VNum 1, VStr "a", f] >>= stringify
+    expect (sm == "{a:<function>,b:1}") sm
+    sl <- jm [VStr "c", f] >>= \cm -> jt [f, cm] >>= stringify
+    expect (sl == "[<function>,{c:<function>}]") sl
+    nof <- jm [VStr "min", VNum 1] >>= \mn -> jt [VStr "`$NOF`", mn, sink, VStr "`$NIL`"]
+    spec <- jm [VStr "a", nof]
+    dat <- jm [VStr "snk", f] >>= \inner -> jm [VStr "a", inner]
+    outcome <- try (validate INone dat spec)
+    case outcome of
+      Left (StructError m) -> expect ("found map: {snk:<function>}" `isInfixOf` m) m
+      Right _ -> expect False "a stray function-valued key was admitted"
+
   forM_ ["basic", "operators", "edge", "alts"] $ \gn ->
     rsT ("select." ++ gn) (getpropRaw selects gn) (arg1 (\vin -> do obj <- vget vin "obj"; qry <- vget vin "query"; select obj qry))
   -- `null: false` keeps a JSON null an ACTUAL null rather than the NULLMARK

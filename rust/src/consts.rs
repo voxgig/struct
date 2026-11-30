@@ -44,6 +44,7 @@ pub const S_MT: &str = "";
 pub const S_SP: &str = " ";
 pub const S_CM: &str = ",";
 pub const S_VIZ: &str = ": ";
+pub const S_FUNCVIZ: &str = "<function>";
 
 pub const S_condense: &str = "$condense";
 pub const S_condsym: &str = "sym";

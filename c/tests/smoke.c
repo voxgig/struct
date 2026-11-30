@@ -263,6 +263,51 @@ static void validate_checks(void) {
   release_held();
 }
 
+static voxgig_value* ident(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                           voxgig_value* store, void* ud) {
+  (void)inj;
+  (void)ref;
+  (void)store;
+  (void)ud;
+  return voxgig_retain(val);
+}
+
+static bool stringifies(voxgig_value* v, const char* text) {
+  char* s = voxgig_stringify(v, -1);
+  bool same = s && 0 == strcmp(s, text);
+  free(s);
+  return same;
+}
+
+/* Function values are outside the JSON corpus: stringify names them. */
+static void function_checks(void) {
+  voxgig_value* f = hold(voxgig_new_injector(ident, NULL));
+  CHECK(stringifies(f, "<function>"), "stringify: a function");
+
+  voxgig_value* m = J("{\"b\":1}");
+  voxgig_map_set(voxgig_as_map(m), "a", voxgig_retain(f));
+  CHECK(stringifies(m, "{a:<function>,b:1}"), "stringify: a function-valued key");
+
+  voxgig_value* c = voxgig_new_map();
+  voxgig_map_set(voxgig_as_map(c), "c", voxgig_retain(f));
+  voxgig_value* l = hold(voxgig_new_list());
+  voxgig_list_push(voxgig_as_list(l), voxgig_retain(f));
+  voxgig_list_push(voxgig_as_list(l), c);
+  CHECK(stringifies(l, "[<function>,{c:<function>}]"), "stringify: functions in a list");
+
+  voxgig_value* data = J("{\"a\":{}}");
+  voxgig_map_set(voxgig_as_map(voxgig_map_get(voxgig_as_map(data), "a")), "snk", voxgig_retain(f));
+  voxgig_value* errs =
+      verrs(data, J("{\"a\":[\"`$NOF`\",{\"min\":1},"
+                    "{\"sink\":[\"`$NOF`\",{\"min\":1},\"`$FUNCTION`\",\"`$NIL`\"]},"
+                    "\"`$NIL`\"]}"));
+  voxgig_value* err = voxgig_list_get(voxgig_as_list(errs), 0);
+  CHECK(1 == voxgig_size(errs) && voxgig_is_string(err) &&
+            NULL != strstr(voxgig_as_string(err), "found map: {snk:<function>}"),
+        "validate: a function-valued key is named");
+  release_held();
+}
+
 int main(void) {
   /* Type predicates. */
   voxgig_value* m = voxgig_new_map();
@@ -387,6 +432,7 @@ int main(void) {
 
   condense_checks();
   validate_checks();
+  function_checks();
 
   printf("smoke: %d/%d passed\n", passed, total);
   return passed == total ? 0 : 1;

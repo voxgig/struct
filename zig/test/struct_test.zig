@@ -793,6 +793,44 @@ test "minor-stringify" {
     try omni.rungroup(&r, "minor", "stringify", omni.sub(wrap_stringify), .{});
 }
 
+fn constFn(_: Allocator) anyerror!JsonValue {
+    return .null;
+}
+
+// Function values are outside the JSON corpus: stringify names them.
+test "stringify-names-function-values" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f = JsonValue{ .function = &constFn };
+    try testing.expectEqualStrings("<function>", try voxgig_struct.stringify(a, f, null));
+
+    const m = try parseValue(a, "{\"b\":1}");
+    try m.object.put("a", f);
+    try testing.expectEqualStrings("{a:<function>,b:1}", try voxgig_struct.stringify(a, m, null));
+
+    const c = try parseValue(a, "{}");
+    try c.object.put("c", f);
+    const l = try JsonValue.makeList(a);
+    try l.array.append(f);
+    try l.array.append(c);
+    try testing.expectEqualStrings("[<function>,{c:<function>}]", try voxgig_struct.stringify(a, l, null));
+
+    const data = try parseValue(a, "{\"a\":{}}");
+    try data.object.get("a").?.object.put("snk", f);
+    const spec = try parseValue(a, "{\"a\":[\"`$NOF`\",{\"min\":1}," ++
+        "{\"sink\":[\"`$NOF`\",{\"min\":1},\"`$FUNCTION`\",\"`$NIL`\"]},\"`$NIL`\"]}");
+    const res = try voxgig_struct.validate(a, data, spec);
+    try testing.expect(res.err != null);
+    try testing.expect(std.mem.indexOf(u8, res.err.?, "found map: {snk:<function>}") != null);
+
+    // The refused value is quoted whole, as canonical quotes it: not abridged.
+    const long = try parseValue(a, "{\"a\":{\"active\":true,\"limit\":100,\"window\":1000,\"snk\":1}}");
+    const longres = try voxgig_struct.validate(a, long, spec);
+    try testing.expect(longres.err != null);
+    try testing.expect(std.mem.indexOf(u8, longres.err.?, "found map: {active:true,limit:100,snk:1,window:1000}.") != null);
+}
+
 test "minor-pathify" {
     const r = try omni.makeRunner();
     try omni.rungroup(&r, "minor", "pathify", omni.sub(wrap_pathify), .{});
