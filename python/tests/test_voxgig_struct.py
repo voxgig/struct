@@ -359,6 +359,13 @@ class TestStruct(unittest.TestCase):
         a['a'] = a
         self.assertEqual(stringify(a), '__STRINGIFY_FAILED__')
 
+        def f():
+            return 1
+
+        self.assertEqual(stringify(f), '<function>')
+        self.assertEqual(stringify({'b': 1, 'a': f}), '{a:<function>,b:1}')
+        self.assertEqual(stringify([f, {'c': f}]), '[<function>,{c:<function>}]')
+
         self.assertEqual(
             stringify({'a': [9]}, -1, True),
             '\x1b[38;5;81m\x1b[38;5;118m{\x1b[38;5;118ma\x1b[38;5;118m:'
@@ -956,6 +963,18 @@ class TestStruct(unittest.TestCase):
         self.assertEqual(validate({'b': 1}, {'a': '`$NIL`', 'b': 1}), {'b': 1})
         self.assertEqual(validate([None, 1], ['`$CHILD`', '`$ANY`']), [None, 1])
         self.assertEqual(validate([None, 1], ['`$NOF`', 1, ['`$CHILD`', '`$ANY`']]), [None, 1])
+
+    def test_validate_names_function_valued_key(self):
+        vspec = {
+            'a': [
+                '`$NOF`',
+                {'min': 1},
+                {'sink': ['`$NOF`', {'min': 1}, '`$FUNCTION`', '`$NIL`']},
+                '`$NIL`',
+            ]
+        }
+        with self.assertRaisesRegex(Exception, r'found map: \{snk:<function>\}'):
+            validate({'a': {'snk': lambda x: x}}, vspec)
 
     def test_validate_child_one_error_per_failure(self):
         for vspec in [{'x': {'`$CHILD`': '`$NUMBER`'}}, {'x': ['`$CHILD`', '`$NUMBER`']}]:

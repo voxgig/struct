@@ -553,6 +553,18 @@ for my $section (qw(directive nof all len range like rest unknown)) {
     Voxgig::Struct::validate( 'x', $jt->( '`$NOF`', 2.0, @specs ), { errs => $errs } );
     is_deeply( $errs, ['Expected exactly 2 of number, integer, string, but found string: x.'],
         'validate-nof-integral-decimal-count: message' );
+
+    # Function values are outside the JSON corpus: stringify names them.
+    my $f    = sub { $_[0] };
+    my $sink = $pj->('{"sink":["`$NOF`",{"min":1},"`$FUNCTION`","`$NIL`"]}');
+    is( Voxgig::Struct::stringify($f), '<function>', 'stringify-function' );
+    is( Voxgig::Struct::stringify( { b => 1, a => $f } ),
+        '{a:<function>,b:1}', 'stringify-function-valued-key' );
+    is( Voxgig::Struct::stringify( [ $f, { c => $f } ] ),
+        '[<function>,{c:<function>}]', 'stringify-functions-in-a-list' );
+    eval { Voxgig::Struct::validate( { a => { snk => $f } },
+        { a => $jt->( '`$NOF`', { min => 1 }, $sink, '`$NIL`' ) } ) };
+    like( $@, qr/found map: \{snk:<function>\}/, 'validate-names-function-valued-key' );
 }
 
 # ===========================================================================

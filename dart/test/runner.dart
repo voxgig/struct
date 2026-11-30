@@ -739,6 +739,40 @@ void runValidateLocal() {
     ];
   });
 
+  // Function values are outside the JSON corpus.
+  checks('validate-names-function-valued-key', () {
+    dynamic f(dynamic x) => x;
+    final sink = m([
+      'sink',
+      l(['`\$NOF`', m(['min', 1]), '`\$FUNCTION`', '`\$NIL`'])
+    ]);
+    final spec = m([
+      'a',
+      l(['`\$NOF`', m(['min', 1]), sink, '`\$NIL`'])
+    ]);
+    return [
+      ['a function value admits', s.size(errsof(m(['sink', f]), sink)) == 0],
+      ['stringify names a function', s.stringify(f) == '<function>'],
+      [
+        'stringify names a function-valued key',
+        s.stringify(m(['b', 1, 'a', f])) == '{a:<function>,b:1}'
+      ],
+      [
+        'stringify names functions in a list',
+        s.stringify(l([
+              f,
+              m(['c', f])
+            ])) ==
+            '[<function>,{c:<function>}]'
+      ],
+      [
+        'the refusal names the key',
+        raises(() => s.validate(m(['a', m(['snk', f])]), spec),
+            'found map: {snk:<function>}')
+      ],
+    ];
+  });
+
   // The corpus cannot carry 2.0, which JavaScript reads as 2.
   checks('validate-nof-integral-decimal-count', () {
     dynamic nof(dynamic count) =>

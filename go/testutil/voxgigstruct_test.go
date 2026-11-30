@@ -802,6 +802,21 @@ func TestStruct(t *testing.T) {
 		if result != "__STRINGIFY_FAILED__" {
 			t.Errorf("Expected: __STRINGIFY_FAILED__, Got: %v", result)
 		}
+
+		f := func() int { return 1 }
+		for _, c := range []struct {
+			in  any
+			out string
+		}{
+			{f, "<function>"},
+			{map[string]any{"b": 1, "a": f}, "{a:<function>,b:1}"},
+			{[]any{f, map[string]any{"c": f}}, "[<function>,{c:<function>}]"},
+			{map[string]any{"a": "<b>&"}, "{a:<b>&}"},
+		} {
+			if got := voxgigstruct.Stringify(c.in); got != c.out {
+				t.Errorf("Expected: %v, Got: %v", c.out, got)
+			}
+		}
 	})
 
 	t.Run("minor-edge-clone", func(t *testing.T) {
@@ -1660,6 +1675,16 @@ func TestStruct(t *testing.T) {
 			// Return both the output and error so the test framework can handle error checking
 			return out, err
 		})
+	})
+
+	t.Run("validate-names-function-valued-key", func(t *testing.T) {
+		spec := map[string]any{"a": []any{"`$NOF`", map[string]any{"min": 1},
+			map[string]any{"sink": []any{"`$NOF`", map[string]any{"min": 1}, "`$FUNCTION`", "`$NIL`"}},
+			"`$NIL`"}}
+		_, err := voxgigstruct.Validate(map[string]any{"a": map[string]any{"snk": func() {}}}, spec)
+		if nil == err || !strings.Contains(err.Error(), "found map: {snk:<function>}") {
+			t.Errorf("Expected the key named, Got: %v", err)
+		}
 	})
 
 	t.Run("validate-child-one-error-per-failure", func(t *testing.T) {

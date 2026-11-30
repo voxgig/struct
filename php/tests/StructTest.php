@@ -1571,6 +1571,11 @@ class StructTest extends TestCase
     public function testMinorEdgeStringify(): void
     {
         $this->assertEquals('__STRINGIFY_FAILED__', Struct::stringify(fopen('php://memory', 'r')));
+
+        $f = fn () => 1;
+        $this->assertEquals('<function>', Struct::stringify($f));
+        $this->assertEquals('{a:<function>,b:1}', Struct::stringify((object) ['b' => 1, 'a' => $f]));
+        $this->assertEquals('[<function>,{c:<function>}]', Struct::stringify([$f, (object) ['c' => $f]]));
     }
 
     public function testMinorEdgeTypify(): void
@@ -1698,6 +1703,23 @@ class StructTest extends TestCase
         $inj = (object) ['errs' => []];
         Struct::validate((object) ['x' => $c], (object) ['x' => '`$INSTANCE`'], $inj);
         $this->assertCount(0, $inj->errs);
+    }
+
+    public function testValidateNamesFunctionValuedKey(): void
+    {
+        $spec = (object) ['a' => [
+            '`$NOF`',
+            (object) ['min' => 1],
+            (object) ['sink' => ['`$NOF`', (object) ['min' => 1], '`$FUNCTION`', '`$NIL`']],
+            '`$NIL`',
+        ]];
+        $data = (object) ['a' => (object) ['snk' => fn () => 1]];
+        try {
+            Struct::validate($data, $spec);
+            $this->fail('validate accepted a stray key');
+        } catch (\Exception $e) {
+            $this->assertStringContainsString('found map: {snk:<function>}', $e->getMessage());
+        }
     }
 
     public function testValidateChildOneErrorPerFailure(): void

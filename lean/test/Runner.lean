@@ -279,6 +279,13 @@ def raisesImmutable (act : SIO Value) : SIO Bool := do
   catch e =>
     pure (decide ((e.toString.splitOn "immutable").length > 1))
 
+def raisesWith (act : SIO Value) (part : String) : SIO Bool := do
+  try
+    let _ ← act
+    pure false
+  catch e =>
+    pure (decide ((e.toString.splitOn part).length > 1))
+
 def compactJson (v : Value) : SIO String := do
   jsonify v (flags := ← jm [.str "indent", .num 0.0])
 
@@ -665,6 +672,23 @@ def runAll (spec : Value) : SIO Unit := do
       let d : InjDef := { dErrs := errs }
       let _ ← validate dat sp (.idef d)
       expectOk ((← size errs) == 1) (← compactJson errs)
+
+  -- Function values are outside the JSON corpus.
+  runLocal "validate.names-function-valued-key" do
+    let f ← vFunc (fun _ v _ _ => pure v)
+    let sink ← jm [.str "sink",
+      ← jt [.str "`$NOF`", ← jm [.str "min", .num 1.0], .str "`$FUNCTION`", .str "`$NIL`"]]
+    let _ ← validate (← jm [.str "sink", f]) sink
+    let sf ← stringify f
+    expectOk (sf == "<function>") sf
+    let sm ← stringify (← jm [.str "b", .num 1.0, .str "a", f])
+    expectOk (sm == "{a:<function>,b:1}") sm
+    let sl ← stringify (← jt [f, ← jm [.str "c", f]])
+    expectOk (sl == "[<function>,{c:<function>}]") sl
+    let spec ← jm [.str "a", ← jt [.str "`$NOF`", ← jm [.str "min", .num 1.0], sink, .str "`$NIL`"]]
+    let dat ← jm [.str "a", ← jm [.str "snk", f]]
+    expectOk (← raisesWith (validate dat spec) "found map: {snk:<function>}")
+      "a stray function-valued key was not named"
 
   -- select
   for gn in ["basic", "operators", "edge", "alts"] do

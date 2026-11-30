@@ -153,6 +153,7 @@ TYPENAME = [
 ]
 
 S_VIZ = ': '
+S_FUNCVIZ = '<function>'
 
 # The standard undefined value for this language.
 UNDEF: Any = None
@@ -1091,6 +1092,12 @@ def _openquery(q: Any) -> None:
                 _openquery(item)
 
 
+def _stringify_default(val: Any) -> str:
+    if callable(val):
+        return S_FUNCVIZ
+    raise TypeError('not JSON serializable')
+
+
 def stringify(val: Any = _ABSENT, maxlen: int = UNDEF, pretty: Any = None):
     "Safely stringify a value for printing (NOT JSON!)."
 
@@ -1108,7 +1115,9 @@ def stringify(val: Any = _ABSENT, maxlen: int = UNDEF, pretty: Any = None):
         valstr = val
     else:
         try:
-            valstr = json.dumps(val, sort_keys=True, separators=(',', ':'))
+            valstr = json.dumps(
+                val, sort_keys=True, separators=(',', ':'), default=_stringify_default
+            )
             valstr = valstr.replace('"', '')
         except Exception:
             valstr = '__STRINGIFY_FAILED__'

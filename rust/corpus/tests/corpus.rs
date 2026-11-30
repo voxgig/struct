@@ -900,6 +900,27 @@ fn validate_unknown_edge() {
 }
 
 #[test]
+fn stringify_names_function_values() {
+    let f = || Value::func(|_i: &Inj, _v: &Value, _r: &str, _s: &Value| Value::Num(1.0));
+    assert_eq!(stringify(&f(), None, false), "<function>");
+    let m = obj(vec![("b", Value::Num(1.0)), ("a", f())]);
+    assert_eq!(stringify(&m, None, false), "{a:<function>,b:1}");
+    let l = Value::list(vec![f(), obj(vec![("c", f())])]);
+    assert_eq!(stringify(&l, None, false), "[<function>,{c:<function>}]");
+
+    let spec = json(
+        r#"{"a":["`$NOF`",{"min":1},{"sink":["`$NOF`",{"min":1},"`$FUNCTION`","`$NIL`"]},"`$NIL`"]}"#,
+    );
+    let data = obj(vec![("a", obj(vec![("snk", f())]))]);
+    let err = validate(&data, &spec, None).unwrap_err();
+    assert!(
+        err.message.contains("found map: {snk:<function>}"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
 fn validate_child_one_error_per_failure() {
     for spec in [
         r#"{"x":{"`$CHILD`":"`$NUMBER`"}}"#,

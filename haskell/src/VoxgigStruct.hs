@@ -147,7 +147,7 @@ s_bkey = "`$KEY`"
 s_bopen = "`$OPEN`"
 
 -- | Single-token syntax constants: empty, backtick, @$@, dot, colon, slash, the literal @"KEY"@ and the @": "@ path separator.
-s_mt, s_bt, s_ds, s_dt, s_cn, s_fs, s_key, s_viz :: String
+s_mt, s_bt, s_ds, s_dt, s_cn, s_fs, s_key, s_viz, s_funcviz :: String
 s_mt = ""
 s_bt = "`"
 s_ds = "$"
@@ -156,6 +156,7 @@ s_cn = ":"
 s_fs = "/"
 s_key = "KEY"
 s_viz = ": "
+s_funcviz = "<function>"
 
 -- | Canonical type-name string constants (@"string"@, @"object"@, @"list"@, @"map"@, @"nil"@, @"null"@).
 s_string, s_object, s_list, s_map, s_nil, s_null :: String
@@ -788,7 +789,11 @@ pad4hex n = let h = showHex n "" in replicate (4 - length h) '0' ++ h
 
 -- | Core JSON encoder (sort-keys and optional indent) shared by 'stringify' \/ 'jsonify'.
 jsonEncode :: Bool -> Maybe Int -> Value -> IO String
-jsonEncode srt indent = \v -> do s <- enc v 0; return (s "")
+jsonEncode = jsonEncodeWith Nothing
+
+-- | 'jsonEncode', printing a function value as the given string rather than @null@.
+jsonEncodeWith :: Maybe String -> Bool -> Maybe Int -> Value -> IO String
+jsonEncodeWith func srt indent = \v -> do s <- enc v 0; return (s "")
   where
     -- Build with ShowS (difference lists): composition is O(1) and the string
     -- is rendered once at the end, so a deep tree is not re-copied once per
@@ -812,7 +817,7 @@ jsonEncode srt indent = \v -> do s <- enc v 0; return (s "")
       VBool b -> return (showString (if b then "true" else "false"))
       VNum n -> return (showString (numToString n))
       VStr s -> return (escS s)
-      VFunc _ -> return (showString "null")
+      VFunc _ -> return (maybe (showString "null") escS func)
       VSentinel _ -> return (showString "null")
       VList r -> do
         its <- readIORef r
@@ -899,7 +904,7 @@ stringifyFull v maxlen pretty = case v of
       _ -> do
         cyc <- hasCycle v
         if cyc then return "__STRINGIFY_FAILED__"
-        else do s <- jsonEncode True Nothing v; return (L.filter (/= '"') s)
+        else do s <- jsonEncodeWith (Just s_funcviz) True Nothing v; return (L.filter (/= '"') s)
     let valstr2 = case maxlen of
           VNum m | m > -1 -> let mi = truncate m; l = length valstr
                              in if mi < l then take (max 0 (mi - 3)) valstr ++ "..." else valstr

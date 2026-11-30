@@ -55,6 +55,7 @@
 (def ^:const S-FS "/")
 (def ^:const S-KEY "KEY")
 (def ^:const S-VIZ ": ")
+(def ^:const S-FUNCVIZ "<function>")
 
 (def ^:const S-string "string")
 (def ^:const S-number "number")
@@ -513,16 +514,17 @@
     (.toString sb)))
 
 (defn- json-encode
-  "Encode val as JSON. opts: :sort? sort map keys; :indent (nil=compact)."
+  "Encode val as JSON. opts: :sort? sort map keys; :indent (nil=compact);
+  :func what a function value prints as (nil=null)."
   [val opts]
-  (let [{:keys [sort? indent]} opts]
+  (let [{:keys [sort? indent func]} opts]
     (letfn [(enc [v level]
               (cond
                 (nil? v) "null"
                 (jbool? v) (if v "true" "false")
                 (number? v) (num->json v)
                 (string? v) (esc-json-str v)
-                (isfunc v) "null"
+                (isfunc v) (if func (esc-json-str func) "null")
                 (islist v)
                 (let [items (vec v)]
                   (if (empty? items)
@@ -572,7 +574,7 @@
          valstr (if (string? val)
                   val
                   (try
-                    (json-encode val {:sort? true})
+                    (json-encode val {:sort? true :func S-FUNCVIZ})
                     (catch Throwable _ "__STRINGIFY_FAILED__")))
          ;; detect cyclic / failed encode already returns marker via exception only
          valstr (if (string? val) val (clojure.string/replace valstr "\"" ""))

@@ -101,6 +101,7 @@ object struct {
   val S_CN = ":"
   val S_KEY = "KEY"
   val S_VIZ = ": "
+  val S_FUNCVIZ = "<function>"
 
   val S_string = "string"
   val S_object = "object"
@@ -517,14 +518,15 @@ object struct {
     b.append('"')
   }
 
-  def jsonEncode(v: Value, sort: Boolean = false, indent: Int = -1): String = {
+  def jsonEncode(v: Value, sort: Boolean = false, indent: Int = -1, func: Value = VNull): String = {
     val b = new StringBuilder
     def enc(v: Value, level: Int): Unit = v match {
       case Noval | VNull => b.append("null")
       case VBool(x) => b.append(if (x) "true" else "false")
       case VNum(n) => b.append(numToString(n))
       case VStr(s) => escJson(s, b)
-      case VFunc(_) | VSentinel(_) => b.append("null")
+      case VFunc(_) => enc(func, level)
+      case VSentinel(_) => b.append("null")
       case VList(buf) =>
         if (buf.isEmpty) b.append("[]")
         else if (indent >= 0) {
@@ -581,7 +583,7 @@ object struct {
         case VStr(s) => s
         case _ =>
           if (hasCycle(v)) "__STRINGIFY_FAILED__"
-          else try jsonEncode(v, sort = true).replace("\"", "") catch { case _: Throwable => "__STRINGIFY_FAILED__" }
+          else try jsonEncode(v, sort = true, func = VStr(S_FUNCVIZ)).replace("\"", "") catch { case _: Throwable => "__STRINGIFY_FAILED__" }
       }
       maxlen match {
         case VNum(m) if m > -1.0 =>

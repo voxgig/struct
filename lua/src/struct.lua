@@ -137,6 +137,7 @@ local S_OS = "["
 local S_SP = " "
 local S_CM = ","
 local S_VIZ = ": "
+local S_FUNCVIZ = "<function>"
 
 -- Types (bit flags)
 -- Using explicit bit positions to match TS implementation
@@ -1071,7 +1072,7 @@ stringify = function(val, maxlen, pretty)
       elseif obj_type == S_boolean then
         return tostring(obj)
       elseif obj_type == S_function then
-        return "null"
+        return S_FUNCVIZ
       elseif obj_type ~= "table" then
         return tostring(obj)
       end

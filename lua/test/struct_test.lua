@@ -1382,6 +1382,27 @@ describe("struct", function()
     end
   end)
 
+  test("validate-names-function-valued-key", function()
+    -- Function values are outside the JSON corpus.
+    local f = function(x)
+      return x
+    end
+    assert.equal("<function>", stringify(f))
+    assert.equal("{a:<function>,b:1}", stringify(object({ b = 1, a = f })))
+    assert.equal("[<function>,{c:<function>}]", stringify(array(f, object({ c = f }))))
+    local sink = object({ sink = array("`$NOF`", object({ min = 1 }), "`$FUNCTION`", "`$NIL`") })
+    assert.has_no.errors(function()
+      validate(object({ sink = f }), sink)
+    end)
+    local ok, err = pcall(
+      validate,
+      object({ a = object({ snk = f }) }),
+      object({ a = array("`$NOF`", object({ min = 1 }), sink, "`$NIL`") })
+    )
+    assert.is_false(ok)
+    assert.truthy(string.find(tostring(err), "found map: {snk:<function>}", 1, true))
+  end)
+
   test("validate-nof-integral-decimal-count", function()
     -- A Lua 2.0 is a float; as the JavaScript number 2 it is a valid count.
     local specs = { "`$NUMBER`", "`$INTEGER`", "`$STRING`" }

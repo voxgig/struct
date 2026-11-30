@@ -52,6 +52,7 @@ module VoxgigStruct
   S_CN       = ':'.freeze      # colon for unknown paths
   S_SP       = ' '.freeze
   S_VIZ      = ': '.freeze
+  S_FUNCVIZ  = '<function>'.freeze
   S_KEY      = 'KEY'.freeze
 
   # Types - bitfield integers matching TypeScript canonical
@@ -122,7 +123,7 @@ module VoxgigStruct
     when Array
       val.map { |elem| sorted(elem) }
     else
-      val
+      isfunc(val) ? S_FUNCVIZ : val
     end
   end
 

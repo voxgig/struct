@@ -129,6 +129,7 @@ class Struct
     public const DELETE = ['`$DELETE`' => true];
 
     private const S_CM = ',';
+    private const S_FUNCVIZ = '<function>';
 
     private const TYPENAME = [
         // Index 1 is canonical's S_nil = 'nil' (StructUtility.ts:83,129).
@@ -918,6 +919,9 @@ class Struct
      */
     private static function sort_obj(mixed $val): mixed
     {
+        if ($val instanceof \Closure) {
+            return self::S_FUNCVIZ;
+        }
         if (is_array($val)) {
             if (self::islist($val)) {
                 return array_map([self::class, 'sort_obj'], $val);

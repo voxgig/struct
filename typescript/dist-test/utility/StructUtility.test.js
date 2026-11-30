@@ -197,6 +197,17 @@ const { equal, deepEqual, throws } = node_assert_1.default;
         }
         equal(7, s.getprop(new A(), 'g'));
     });
+    (0, node_test_1.test)('validate-names-function-valued-key', () => {
+        const spec = {
+            a: [
+                '`$NOF`',
+                { min: 1 },
+                { sink: ['`$NOF`', { min: 1 }, '`$FUNCTION`', '`$NIL`'] },
+                '`$NIL`',
+            ],
+        };
+        throws(() => struct.validate({ a: { snk: () => 1 } }, spec), /found map: \{snk:<function>\}/);
+    });
     (0, node_test_1.test)('validate-child-one-error-per-failure', () => {
         const s = struct;
         for (const spec of [{ x: { '`$CHILD`': '`$NUMBER`' } }, { x: ['`$CHILD`', '`$NUMBER`'] }]) {
@@ -308,6 +319,10 @@ const { equal, deepEqual, throws } = node_assert_1.default;
         const a = {};
         a.a = a;
         equal(stringify(a), '__STRINGIFY_FAILED__');
+        const f = () => 1;
+        equal(stringify(f), '<function>');
+        equal(stringify({ b: 1, a: f }), '{a:<function>,b:1}');
+        equal(stringify([f, { c: f }]), '[<function>,{c:<function>}]');
         equal(stringify({ a: [9] }, -1, true), '\x1B[38;5;81m\x1B[38;5;118m{\x1B[38;5;118ma\x1B[38;5;118m:' +
             '\x1B[38;5;213m[\x1B[38;5;213m9\x1B[38;5;213m]\x1B[38;5;118m}\x1B[0m');
     });

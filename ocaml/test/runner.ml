@@ -456,6 +456,19 @@ let rec run_all spec =
          Num 1.0, jm [Str "`$CHILD`"; Str "`$NUMBER`"];
          Num 1.0, jt [Str "`$CHILD`"; Str "`$NUMBER`"]]);
 
+  (* Function values are outside the JSON corpus. *)
+  run_local "validate.names-function-valued-key" (fun () ->
+      let f = Func (fun _ v _ _ -> v) in
+      let sink = jm [Str "sink"; jt [Str "`$NOF`"; jm [Str "min"; Num 1.0]; Str "`$FUNCTION`"; Str "`$NIL`"]] in
+      ignore (validate (jm [Str "sink"; f]) sink);
+      expect (stringify f = "<function>") (stringify f);
+      expect (stringify (jm [Str "b"; Num 1.0; Str "a"; f]) = "{a:<function>,b:1}") "function-valued key";
+      expect (stringify (jt [f; jm [Str "c"; f]]) = "[<function>,{c:<function>}]") "functions in a list";
+      let spec = jm [Str "a"; jt [Str "`$NOF`"; jm [Str "min"; Num 1.0]; sink; Str "`$NIL`"]] in
+      match validate (jm [Str "a"; jm [Str "snk"; f]]) spec with
+      | _ -> failwith "a stray function-valued key was admitted"
+      | exception Struct_error m -> expect (contains m "found map: {snk:<function>}") m);
+
   (* select *)
   List.iter (fun gn ->
       run_set ("select." ^ gn) (getprop_raw_pub selects gn)

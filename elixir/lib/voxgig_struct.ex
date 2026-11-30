@@ -189,6 +189,7 @@ defmodule Voxgig.Struct do
   @s_cn ":"
   @s_key "KEY"
   @s_viz ": "
+  @s_funcviz "<function>"
 
   @t_any 0x7FFFFFFF
   @t_noval 0x40000000
@@ -793,37 +794,39 @@ defmodule Voxgig.Struct do
     "\"" <> inner <> "\""
   end
 
-  defp json_encode(v, sort \\ false, indent \\ nil), do: json_enc(v, sort, indent, 0)
+  # `func` is what a function value prints as.
+  defp json_encode(v, sort \\ false, indent \\ nil, func \\ "null"),
+    do: json_enc(v, sort, indent, 0, func)
 
-  defp json_enc(v, sort, indent, level) do
+  defp json_enc(v, sort, indent, level, func) do
     cond do
       v == nil -> "null"
       v == true -> "true"
       v == false -> "false"
       is_number(v) -> num_to_string(v)
       is_binary(v) -> esc_json(v)
-      is_function(v) -> "null"
+      is_function(v) -> func
       v == @skip or v == @delete -> "null"
-      islist(v) -> json_list(list_items(v), sort, indent, level)
-      ismap(v) -> json_map(map_pairs(v), sort, indent, level)
+      islist(v) -> json_list(list_items(v), sort, indent, level, func)
+      ismap(v) -> json_map(map_pairs(v), sort, indent, level, func)
       true -> esc_json(js_string(v))
     end
   end
 
-  defp json_list([], _sort, _indent, _level), do: "[]"
+  defp json_list([], _sort, _indent, _level, _func), do: "[]"
 
-  defp json_list(items, sort, nil, level) do
-    "[" <> Enum.map_join(items, ",", fn x -> json_enc(x, sort, nil, level + 1) end) <> "]"
+  defp json_list(items, sort, nil, level, func) do
+    "[" <> Enum.map_join(items, ",", fn x -> json_enc(x, sort, nil, level + 1, func) end) <> "]"
   end
 
-  defp json_list(items, sort, indent, level) do
+  defp json_list(items, sort, indent, level, func) do
     pad = String.duplicate(" ", indent * (level + 1))
     cpad = String.duplicate(" ", indent * level)
-    body = Enum.map_join(items, ",\n", fn x -> pad <> json_enc(x, sort, indent, level + 1) end)
+    body = Enum.map_join(items, ",\n", fn x -> pad <> json_enc(x, sort, indent, level + 1, func) end)
     "[\n" <> body <> "\n" <> cpad <> "]"
   end
 
-  defp json_map(pairs, sort, indent, level) do
+  defp json_map(pairs, sort, indent, level, func) do
     ks = Enum.map(pairs, &elem(&1, 0))
     ks = if sort, do: Enum.sort(ks), else: ks
 
@@ -835,7 +838,7 @@ defmodule Voxgig.Struct do
         "{" <>
           Enum.map_join(ks, ",", fn k ->
             {_, v} = List.keyfind(pairs, k, 0)
-            esc_json(k) <> ":" <> json_enc(v, sort, nil, level + 1)
+            esc_json(k) <> ":" <> json_enc(v, sort, nil, level + 1, func)
           end) <> "}"
 
       true ->
@@ -845,7 +848,7 @@ defmodule Voxgig.Struct do
         body =
           Enum.map_join(ks, ",\n", fn k ->
             {_, v} = List.keyfind(pairs, k, 0)
-            pad <> esc_json(k) <> ": " <> json_enc(v, sort, indent, level + 1)
+            pad <> esc_json(k) <> ": " <> json_enc(v, sort, indent, level + 1, func)
           end)
 
         "{\n" <> body <> "\n" <> cpad <> "}"
@@ -876,7 +879,7 @@ defmodule Voxgig.Struct do
           cond do
             is_binary(v) -> v
             has_cycle(v) -> "__STRINGIFY_FAILED__"
-            true -> String.replace(json_encode(v, true), "\"", "")
+            true -> String.replace(json_encode(v, true, nil, esc_json(@s_funcviz)), "\"", "")
           end
 
         valstr =

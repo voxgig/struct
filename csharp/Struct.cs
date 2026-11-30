@@ -262,6 +262,7 @@ namespace Voxgig.Struct
         public const string S_SP = " ";
         public const string S_CM = ",";
         public const string S_VIZ = ": ";
+        public const string S_FUNCVIZ = "<function>";
 
         // Cached JSON serializer options (avoid allocating per call - CA1869).
         private static readonly JsonSerializerOptions JSON_OPTS_COMPACT = new()
@@ -1020,9 +1021,14 @@ namespace Voxgig.Struct
             return valstr;
         }
 
-        // Recursively sort dictionary keys for deterministic output (matches TS behavior).
+        // Recursively sort dictionary keys for deterministic output (matches TS
+        // behavior), and name a function, which the serializer would refuse.
         private static object? SortKeys(object? val)
         {
+            if (val is Delegate)
+            {
+                return S_FUNCVIZ;
+            }
             if (val is Dictionary<string, object?> map)
             {
                 var sorted = new Dictionary<string, object?>();

@@ -96,6 +96,7 @@ let s_cn = ":"
 let s_fs = "/"
 let s_key = "KEY"
 let s_viz = ": "
+let s_funcviz = "<function>"
 
 let s_string = "string"
 let s_object = "object"
@@ -513,7 +514,7 @@ and escurl s =
 
 (* ----- stringify / jsonify / pathify / join ----- *)
 
-and json_encode ?(sort = false) ?indent v =
+and json_encode ?(sort = false) ?indent ?func v =
   let buf = Buffer.create 64 in
   let esc s =
     Buffer.add_char buf '"';
@@ -534,7 +535,8 @@ and json_encode ?(sort = false) ?indent v =
     | Bool b -> Buffer.add_string buf (if b then "true" else "false")
     | Num n -> Buffer.add_string buf (num_to_string n)
     | Str s -> esc s
-    | Func _ | Sentinel _ -> Buffer.add_string buf "null"
+    | Func _ -> (match func with Some f -> esc f | None -> Buffer.add_string buf "null")
+    | Sentinel _ -> Buffer.add_string buf "null"
     | List r ->
       if !r = [] then Buffer.add_string buf "[]"
       else (match indent with
@@ -598,7 +600,7 @@ and stringify ?(maxlen = Noval) ?(pretty = false) v =
       match v with
       | Str s -> s
       | _ -> if has_cycle v then "__STRINGIFY_FAILED__"
-        else (try let s = json_encode ~sort:true v in
+        else (try let s = json_encode ~sort:true ~func:s_funcviz v in
                 (* TS removes all double quotes *)
                 String.concat "" (String.split_on_char '"' s)
               with _ -> "__STRINGIFY_FAILED__")

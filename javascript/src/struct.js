@@ -96,6 +96,7 @@ const S_OS = '['
 const S_SP = ' '
 const S_CM = ','
 const S_VIZ = ': '
+const S_FUNCVIZ = '<function>'
 // Types
 let t = 31
 const T_any = (1 << t--) - 1
@@ -616,6 +617,10 @@ function stringify(val, maxlen, pretty) {
   } else {
     try {
       valstr = JSON.stringify(val, function (_key, val) {
+        // JSON.stringify would drop a function-valued key, so name the value.
+        if (S_function === typeof val) {
+          return S_FUNCVIZ
+        }
         if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
           // Emit map keys in sorted order without the intermediate key/tuple
           // arrays items() would allocate for every node.

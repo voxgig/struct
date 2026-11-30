@@ -804,6 +804,22 @@ defmodule Runner do
           do: {S.stringify(spec), length(errsof.(m.(["x", 1]), spec)) == 1}
     end)
 
+    # Function values are outside the JSON corpus.
+    checks("validate-names-function-valued-key", fn ->
+      f = fn x -> x end
+      sink = m.(["sink", l.(["`$NOF`", m.(["min", 1]), "`$FUNCTION`", "`$NIL`"])])
+      spec = m.(["a", l.(["`$NOF`", m.(["min", 1]), sink, "`$NIL`"])])
+
+      [
+        {"a function value admits", errsof.(m.(["sink", f]), sink) == []},
+        {"stringify names a function", S.stringify(f) == "<function>"},
+        {"stringify names a function-valued key", S.stringify(m.(["b", 1, "a", f])) == "{a:<function>,b:1}"},
+        {"stringify names functions in a list", S.stringify(l.([f, m.(["c", f])])) == "[<function>,{c:<function>}]"},
+        {"the refusal names the key",
+         raises?(fn -> S.validate(m.(["a", m.(["snk", f])]), spec) end, "found map: {snk:<function>}")}
+      ]
+    end)
+
     # The corpus cannot carry 2.0, which JavaScript reads as 2.
     checks("validate-nof-integral-decimal-count", fn ->
       nof = fn count -> l.(["`$NOF`", count, "`$NUMBER`", "`$INTEGER`"]) end

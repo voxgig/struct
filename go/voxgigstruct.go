@@ -3,6 +3,7 @@
 package voxgigstruct
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,6 +70,7 @@ const (
 	S_BVAL     = "`$VAL`"
 	S_DSPEC    = "$SPEC"
 	S_VIZ      = ": "
+	S_FUNCVIZ  = "<function>"
 )
 
 // Type bits - using bit positions from 31 downward, matching the TS implementation.
@@ -1264,11 +1266,14 @@ func Stringify(val any, maxlen ...int) string {
 	// Unwrap any nested ListRefs before marshaling to JSON.
 	val = _unwrapListRefs(val)
 
-	b, err := json.Marshal(val)
-	if err != nil {
+	// Unescaped, as JSON.stringify writes them: Marshal would print < as \u003c.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(val); err != nil {
 		return "__STRINGIFY_FAILED__"
 	}
-	jsonStr := string(b)
+	jsonStr := strings.TrimSuffix(buf.String(), "\n")
 
 	jsonStr = strings.ReplaceAll(jsonStr, `"`, "")
 
@@ -5736,6 +5741,9 @@ func _unwrapListRefs(val any) any {
 }
 
 func _unwrapListRefsD(val any, depth int) any {
+	if IsFunc(val) {
+		return S_FUNCVIZ
+	}
 	if depth > 32 {
 		return val
 	}

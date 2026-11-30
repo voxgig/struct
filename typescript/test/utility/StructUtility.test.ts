@@ -238,6 +238,18 @@ describe('StructUtility', async () => {
     equal(7, s.getprop(new A(), 'g'))
   })
 
+  test('validate-names-function-valued-key', () => {
+    const spec = {
+      a: [
+        '`$NOF`',
+        { min: 1 },
+        { sink: ['`$NOF`', { min: 1 }, '`$FUNCTION`', '`$NIL`'] },
+        '`$NIL`',
+      ],
+    }
+    throws(() => struct.validate({ a: { snk: () => 1 } }, spec), /found map: \{snk:<function>\}/)
+  })
+
   test('validate-child-one-error-per-failure', () => {
     const s = struct
     for (const spec of [{ x: { '`$CHILD`': '`$NUMBER`' } }, { x: ['`$CHILD`', '`$NUMBER`'] }]) {
@@ -373,6 +385,11 @@ describe('StructUtility', async () => {
     const a: any = {}
     a.a = a
     equal(stringify(a), '__STRINGIFY_FAILED__')
+
+    const f = () => 1
+    equal(stringify(f), '<function>')
+    equal(stringify({ b: 1, a: f }), '{a:<function>,b:1}')
+    equal(stringify([f, { c: f }]), '[<function>,{c:<function>}]')
 
     equal(
       stringify({ a: [9] }, -1, true),
