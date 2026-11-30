@@ -187,9 +187,12 @@ Kotlin-specific points the signatures don't show:
   is `T_SCALAR or T_STRING`; test with `0 != (T_STRING and t)`.
   `typify(Struct.UNDEF)` is `T_NOVAL`; `typify(null)` is
   `T_SCALAR or T_NULL`.
-- **Function values.** `isfunc`/`typify` recognise Kotlin lambdas
-  (`Function1`), Java `Function`/`Supplier`, and the `Injector`/`Modify`/
-  `WalkApply` interfaces as callable.
+- **Function values.** `isfunc`/`typify` recognise any JVM callback as a
+  function: a Kotlin function type, lambda or function reference, a
+  lambda for any other interface, an instance of a `java.util.function`
+  interface, a Scala function other than a Scala collection, and the
+  `Injector`/`Modify`/`WalkApply` interfaces.
+  `validate`'s `$FUNCTION` admits each of them.
 
 ---
 

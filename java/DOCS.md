@@ -205,6 +205,12 @@ Java-specific points the signatures don't show:
 - **`getprop` vs `getelem`.** `getprop` works on maps and lists; `getelem`
   is list-specific, supports `-1`-from-the-end indexing, and *invokes* a
   callable `alt` (`Function`) when the element is absent.
+- **Function values.** `isfunc`/`typify` recognise any JVM callback as a
+  function: a lambda or method reference, an instance of a
+  `java.util.function` interface, a Kotlin function type, a Scala
+  function other than a Scala collection, and the `Injector`/`Modify`
+  interfaces. `validate`'s `$FUNCTION`
+  admits each of them.
 - **Overloads stand in for optional params** (no default args): e.g.
   `walk(val, apply)` / `walk(val, before, after[, maxdepth])`,
   `getprop(val, key[, alt])`, `transform(data, spec[, options])`, and the
