@@ -793,6 +793,19 @@ class StructTest extends TestCase
         $this->assertEquals([2, 3, 555, 7, 11], Struct::setprop($intarr1, '2', 555));
     }
 
+    public function testUndefPlaceholderStaysEmpty(): void
+    {
+        $placeholder = Struct::undef();
+        Struct::setprop($placeholder, 'x', 1);
+        $orphan = Struct::setpath(Struct::undef(), 'a.b', 1);
+        Struct::select([['a' => 1]], Struct::undef());
+
+        $this->assertEquals((object) ['b' => 1], $orphan);
+        $missing = Struct::getpath([], 'other.path');
+        $this->assertSame(Struct::undef(), $missing);
+        $this->assertSame([], get_object_vars($missing));
+    }
+
     public function testWalkLog(): void
     {
         $spec = $this->testSpec->walk->log;

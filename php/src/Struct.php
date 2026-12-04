@@ -1238,6 +1238,11 @@ class Struct
             return $parent;
         }
 
+        // UNDEF is one shared object: a write here would reach every absent read.
+        if ($parent === self::undef()) {
+            return $parent;
+        }
+
         if (self::iscondensed($parent)) {
             throw new \Exception(self::S_CONDENSE_IMMUTABLE);
         }
@@ -3935,7 +3940,7 @@ class Struct
             foreach ($q as $key => $val) {
                 $q[$key] = self::_openquery($val);
             }
-        } elseif ($q instanceof \stdClass) {
+        } elseif ($q instanceof \stdClass && $q !== self::undef()) {
             $q->{'`$OPEN`'} = self::getprop($q, '`$OPEN`', true);
             foreach (get_object_vars($q) as $key => $val) {
                 $q->$key = self::_openquery($val);
