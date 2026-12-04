@@ -567,6 +567,26 @@ for my $section (qw(directive nof all len range like rest unknown)) {
     like( $@, qr/found map: \{snk:<function>\}/, 'validate-names-function-valued-key' );
 }
 
+# A structure that contains itself has no JSON form. Canonical's JSON.stringify
+# throws on one: stringify and jsonify catch it, and inject does not.
+{
+    my $n = { k => 1 };
+    $n->{self} = $n;
+    is( Voxgig::Struct::stringify($n), '__STRINGIFY_FAILED__', 'stringify-cycle' );
+    is( Voxgig::Struct::stringify( $n, 10 ), '__STRIN...', 'stringify-cycle: maxlen' );
+    is( Voxgig::Struct::jsonify($n), '__JSONIFY_FAILED__', 'jsonify-cycle' );
+    is( Voxgig::Struct::jsonify( [ 1, [$n] ] ), '__JSONIFY_FAILED__', 'jsonify-cycle: nested' );
+
+    my $shared = [1];
+    is( Voxgig::Struct::stringify( { a => $shared, b => $shared } ), '{a:[1],b:[1]}',
+        'stringify-shared-not-a-cycle' );
+    is( Voxgig::Struct::jsonify( { a => $shared, b => $shared }, { indent => 0 } ),
+        '{"a":[1],"b":[1]}', 'jsonify-shared-not-a-cycle' );
+
+    eval { Voxgig::Struct::inject( 'x`n`', { n => $n } ) };
+    like( $@, qr/contains itself/, 'inject-cycle-in-string' );
+}
+
 # ===========================================================================
 # select
 # ===========================================================================

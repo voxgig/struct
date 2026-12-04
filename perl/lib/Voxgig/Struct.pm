@@ -309,6 +309,8 @@ use constant S_condroot => 'root';
 use constant S_CONDENSE_IMMUTABLE =>
   'struct: condensed structures are immutable - expand() first, then modify the copy';
 
+use constant S_CIRCULAR => "struct: cannot serialise a structure that contains itself\n";
+
 # ============================================================================
 # Map helpers (insertion-ordered hashes via Tie::IxHash).
 # ============================================================================
@@ -906,7 +908,8 @@ sub jsonify {
             $indent = $flags;
         }
     }
-    my $str = _jsonify_inner($val, $indent, 0);
+    my $str = do { local $@; eval { _jsonify_inner($val, $indent, 0, {}) } };
+    return '__JSONIFY_FAILED__' unless defined $str;
     if (defined $offset && $offset > 0) {
         # Left-offset the entire indented JSON so it aligns with surrounding
         # code indented by $offset. The first brace stays on the assignment line.
@@ -919,7 +922,7 @@ sub jsonify {
 }
 
 sub _jsonify_inner {
-    my ($val, $indent, $depth) = @_;
+    my ($val, $indent, $depth, $open) = @_;
     return 'null' if !defined $val || is_jnull($val);
     return 'null' if is_none($val);  # NONE collapses to null when serialised.
     if (is_jbool($val)) { return $$val ? 'true' : 'false' }
@@ -934,11 +937,14 @@ sub _jsonify_inner {
         }
         return _json_string($val);
     }
+    my $addr = refaddr($val);
+    die S_CIRCULAR if $open->{$addr};
+    local $open->{$addr} = 1;
     if (islist($val)) {
         return '[]' unless @$val;
         my @parts;
         for my $v (@$val) {
-            push @parts, _jsonify_inner($v, $indent, $depth + 1);
+            push @parts, _jsonify_inner($v, $indent, $depth + 1, $open);
         }
         if ($indent > 0) {
             my $pad = (' ' x $indent) x ($depth + 1);
@@ -953,7 +959,7 @@ sub _jsonify_inner {
         my @parts;
         for my $k (@keys) {
             my $kj = _json_string($k);
-            my $vj = _jsonify_inner($val->{$k}, $indent, $depth + 1);
+            my $vj = _jsonify_inner($val->{$k}, $indent, $depth + 1, $open);
             if ($indent > 0) {
                 push @parts, "$kj: $vj";
             }
@@ -1013,8 +1019,9 @@ sub stringify {
         $s = $val;
     }
     else {
-        $s = _stringify_inner($val, 1);
-        $s =~ s/"//g;
+        $s = do { local $@; eval { _stringify_inner($val, 1, {}) } };
+        if (defined $s) { $s =~ s/"//g }
+        else            { $s = '__STRINGIFY_FAILED__' }
     }
     if (defined $maxlen && $maxlen > -1) {
         if (length($s) > $maxlen) {
@@ -1025,7 +1032,7 @@ sub stringify {
 }
 
 sub _stringify_inner {
-    my ($val, $sort_keys) = @_;
+    my ($val, $sort_keys, $open) = @_;
     return 'null' if !defined $val || is_jnull($val) || is_none($val);
     if (is_jbool($val))     { return $$val ? 'true' : 'false' }
     if (is_sentinel($val)) {
@@ -1036,16 +1043,19 @@ sub _stringify_inner {
         if (_is_number_sv($val)) { return _format_number($val) }
         return _json_string($val);
     }
+    my $addr = refaddr($val);
+    die S_CIRCULAR if $open->{$addr};
+    local $open->{$addr} = 1;
     if (islist($val)) {
         return '[]' unless @$val;
-        return '[' . CORE::join(',', map { _stringify_inner($_, $sort_keys) } @$val) . ']';
+        return '[' . CORE::join(',', map { _stringify_inner($_, $sort_keys, $open) } @$val) . ']';
     }
     if (ismap($val)) {
         my @keys = _map_keys($val);
         @keys = sort @keys if $sort_keys;
         return '{}' unless @keys;
         my @parts = map {
-            _json_string($_) . ':' . _stringify_inner($val->{$_}, $sort_keys)
+            _json_string($_) . ':' . _stringify_inner($val->{$_}, $sort_keys, $open)
         } @keys;
         return '{' . CORE::join(',', @parts) . '}';
     }
@@ -1793,7 +1803,7 @@ sub _injectstr {
         elsif (!ref $found && _is_string_sv($found))    { $found }
         elsif (is_jnull($found))                        { 'null' }
         elsif (is_jbool($found))                        { $$found ? 'true' : 'false' }
-        elsif (isnode($found))                          { _stringify_inner($found, 0) }
+        elsif (isnode($found))                          { _stringify_inner($found, 0, {}) }
         elsif (!ref $found && _is_number_sv($found))    { _format_number($found) }
         else                                             { stringify($found) }
     }ge;
