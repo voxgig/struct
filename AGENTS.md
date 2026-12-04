@@ -216,6 +216,15 @@ runs the port. **CI is held too**, since 2026-09-04: the `test-boru` job in
 gates the port against the engine commit that workflow pins on a push or a
 pull request. Dispatching the workflow by hand still runs it.
 
+**macOS builds only in the nightly run.** On a push, a pull request or a
+manual dispatch, `build.yml` runs every port on Linux, and on Windows where
+the port has a leg there; its macOS legs run only in the nightly scheduled
+run on `main`, at 01:41 UTC. GitHub caps how many macOS jobs the
+organisation runs at once, and per-PR macOS legs queued for hours behind
+other repositories' runs. So a pull request's green CI says nothing about
+macOS: after a platform-sensitive change lands (a toolchain, a path, a
+filesystem or Foundation API), read the next nightly run.
+
 Repo-wide: `make test` / `make lint` / `make audit` (supply-chain) /
 `make scan` (secrets, SAST, parity, regex, spelling, markdown) /
 `make analyze` (all three). Some `scan`/`lint` tools must be on PATH
