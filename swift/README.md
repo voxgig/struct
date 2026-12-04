@@ -75,6 +75,7 @@ the canonical inject machinery needs:
 | absent        | `.noval` — corresponds to TS `undefined` / `NONE`.         |
 | function      | `.function(Injector)` — for transform / validate / select handlers and `$BT` / `$DS` / `$WHEN` / `$SPEC` thunks. |
 | sentinel      | `.sentinel(Sentinel)` — pointer-identity singletons; the two pre-allocated `SKIP` and `DELETE` are recognised by `setprop`. |
+| native        | `.native(NativeRef)` — a runtime value that is not JSON data, such as a transport or a callback. `Value.nat(_:)` wraps one and `asNative` unwraps it. It compares by reference, clones by sharing the reference, and reads as a function. |
 
 `Value` is an `indirect enum`. Container cases hold class instances
 (`VList` / `VMap`) so list/map references are reference-stable across

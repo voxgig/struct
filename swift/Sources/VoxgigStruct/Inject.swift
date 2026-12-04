@@ -68,7 +68,7 @@ public func _injectstr(_ raw: String, _ store: Value, _ inj: Injection?) -> Valu
         // A node interpolated into a string uses compact JSON (canonical TS
         // uses JSON.stringify(found), not the pretty default jsonify).
         case .list, .map: out += jsonify(found, indent: 0)
-        case .function: out += "<function>"
+        case .function, .native: out += "<function>"
         case .sentinel(let s): out += s.marker
         }
         idx = raw.index(after: close.lowerBound)

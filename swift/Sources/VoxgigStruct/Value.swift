@@ -24,6 +24,17 @@ public final class Sentinel: @unchecked Sendable {
 public let SKIP = Sentinel(tag: "SKIP", marker: "`$SKIP`")
 public let DELETE = Sentinel(tag: "DELETE", marker: "`$DELETE`")
 
+// MARK: - Native
+//
+// A runtime value that is not JSON data, such as an SDK's transport or a
+// closure of another shape. struct never reads it: a `.native` Value compares
+// by reference and clones by sharing the reference.
+
+public final class NativeRef: @unchecked Sendable {
+  public let value: Any
+  public init(_ value: Any) { self.value = value }
+}
+
 // MARK: - Collection wrappers (reference-stable lists and maps)
 
 public final class VList: @unchecked Sendable {
@@ -62,7 +73,8 @@ public typealias Modify = (Value, Value, Value, Injection, Value) -> Void
 // One JSON-shaped node plus the language-runtime extras the canonical
 // inject machinery needs: a `.noval` case for "absent" (TS undefined,
 // distinct from JSON null), a `.function` case for transform command
-// handlers, and a `.sentinel` case for the SKIP/DELETE markers.
+// handlers, a `.sentinel` case for the SKIP/DELETE markers, and a `.native`
+// case for an opaque runtime value, which reads as a function.
 
 public indirect enum Value: @unchecked Sendable {
   case noval
@@ -75,9 +87,11 @@ public indirect enum Value: @unchecked Sendable {
   case map(VMap)
   case function(Injector)
   case sentinel(Sentinel)
+  case native(NativeRef)
 
   // MARK: Convenience constructors
 
+  public static func nat(_ v: Any) -> Value { .native(NativeRef(v)) }
   public static func list(_ items: [Value]) -> Value { .list(VList(items)) }
   public static func map(_ pairs: [(String, Value)]) -> Value { .map(VMap(pairs)) }
   public static func map(_ entries: OrderedDictionary<String, Value>) -> Value {
@@ -95,7 +109,12 @@ public indirect enum Value: @unchecked Sendable {
   public var isString: Bool { if case .string = self { return true } else { return false } }
   public var isList: Bool { if case .list = self { return true } else { return false } }
   public var isMap: Bool { if case .map = self { return true } else { return false } }
-  public var isFunction: Bool { if case .function = self { return true } else { return false } }
+  public var isFunction: Bool {
+    if case .function = self { return true }
+    if case .native = self { return true }
+    return false
+  }
+  public var isNative: Bool { if case .native = self { return true } else { return false } }
   public var isSentinel: Bool { if case .sentinel = self { return true } else { return false } }
   public var isNode: Bool { isList || isMap }
 
@@ -119,6 +138,9 @@ public indirect enum Value: @unchecked Sendable {
   public var asSentinel: Sentinel? {
     if case .sentinel(let s) = self { return s } else { return nil }
   }
+  public var asNative: Any? {
+    if case .native(let n) = self { return n.value } else { return nil }
+  }
 
   // MARK: Reference identity for nodes
 
@@ -135,8 +157,9 @@ public indirect enum Value: @unchecked Sendable {
 // MARK: - Equatable
 //
 // Structural equality. `.noval` and `.null` are distinct; numeric values
-// compare by value across `int`/`double` so `1 == 1.0`; sentinels match by
-// pointer identity; function values are never equal (no callable identity).
+// compare by value across `int`/`double` so `1 == 1.0`; sentinels and natives
+// match by pointer identity; function values are never equal (no callable
+// identity).
 
 extension Value: Equatable {
   public static func == (lhs: Value, rhs: Value) -> Bool {
@@ -161,6 +184,7 @@ extension Value: Equatable {
       }
       return true
     case (.sentinel(let a), .sentinel(let b)): return a === b
+    case (.native(let a), .native(let b)): return a === b
     case (.function, .function): return false
     default: return false
     }
