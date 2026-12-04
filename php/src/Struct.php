@@ -257,16 +257,7 @@ class Struct
         if ($val instanceof ListRef) {
             return true;
         }
-        if (!is_array($val)) {
-            return false;
-        }
-        $i = 0;
-        foreach ($val as $k => $_) {
-            if ($k !== $i++) {
-                return false;
-            }
-        }
-        return true;
+        return is_array($val) && array_is_list($val);
     }
 
     /**
@@ -1244,6 +1235,11 @@ class Struct
     {
         // only valid keys make sense
         if (!self::iskey($key)) {
+            return $parent;
+        }
+
+        // UNDEF is one shared object: a write here would reach every absent read.
+        if ($parent === self::undef()) {
             return $parent;
         }
 
@@ -3944,7 +3940,7 @@ class Struct
             foreach ($q as $key => $val) {
                 $q[$key] = self::_openquery($val);
             }
-        } elseif ($q instanceof \stdClass) {
+        } elseif ($q instanceof \stdClass && $q !== self::undef()) {
             $q->{'`$OPEN`'} = self::getprop($q, '`$OPEN`', true);
             foreach (get_object_vars($q) as $key => $val) {
                 $q->$key = self::_openquery($val);

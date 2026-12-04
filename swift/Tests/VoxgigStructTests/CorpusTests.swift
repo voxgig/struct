@@ -78,7 +78,7 @@ func toomni(_ value: Value) -> Omni.Json {
   case .string(let text): return .str(text)
   case .list(let node): return .list(node.items.map(toomni))
   case .map(let node): return .map(node.entries.map { ($0.0, toomni($0.1)) })
-  case .function: return .str("[Function]")
+  case .function, .native: return .str("[Function]")
   case .sentinel(let tag): return .str("`$\(tag)`")
   }
 }

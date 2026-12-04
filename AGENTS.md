@@ -93,15 +93,27 @@ and `lint`), a `README.md` (overview), a `DOCS.md` (comprehensive), and an
 
 ### `patch/` — a legitimate folder, and a temporary one
 
-**An agent session cannot write `.github/workflows/`.** Both write paths
-refuse it: `git push` rejects the ref (*"refusing to allow an OAuth App to
-create or update workflow ... without workflow scope"*) and the GitHub App's
-file API fails on that path while writing every other file in the repository
-fine. Tag pushes and ref deletions are refused the same way.
+**Whether an agent session can write `.github/workflows/` depends on the
+credentials it runs with, not on this repository.** A session holding an
+OAuth App token without the `workflow` scope is refused on both write paths:
+`git push` rejects the ref (*"refusing to allow an OAuth App to create or
+update workflow ... without workflow scope"*), and the GitHub App's file API
+fails on that path while writing every other file in the repository fine.
+Those sessions were refused tag pushes and ref deletions too. Other sessions
+are not refused: on 2026-12-04 one pushed a `build.yml` change to `main`, at
+the maintainer's request, and merged it into an open pull request's branch.
 
-That is a hard boundary, not a bug to route around, and it means a change
-that touches the release workflow cannot arrive as a branch. `patch/` is how
-one arrives instead: a `git format-patch` file plus a `README.md` naming the
+So try the push before reaching for `patch/`. A workflow change goes on a
+branch like any other change, and prime directive 5 is unchanged. Whether a
+session that can write workflows can also push a tag or delete a ref is
+untested, and not something to find out by experiment: a `<lang>/v<version>`
+tag is a release here. For typescript, javascript and rust, `publish.yml`
+publishes on one; for the registry-less ports the tag is the whole release,
+and a Go tag is permanent.
+
+A refused push is a hard boundary, not a bug to route around, and it means
+that change cannot arrive as a branch from that session. `patch/` is how it
+arrives instead: a `git format-patch` file plus a `README.md` naming the
 apply command, what the patch touches, and why. Apply it with
 
 ```sh
@@ -123,12 +135,13 @@ whether its change already landed before applying it — `git apply --check`
 answers that quickly.
 
 **Do not use it as a general escape hatch.** Anything an agent *can* push
-belongs on a branch, and a patch that touches no workflow file has no reason
-to exist. Splitting a change so the pushable half lands alone is usually
-worse than waiting: the tag-scheme patch is the standing example, where
-`tools/bump.py` composes the tag `publish.yml`'s trigger listens for, so the
-tooling half alone would cut a tag the workflow ignores — a release that
-silently publishes nothing.
+belongs on a branch, workflow changes included: a patch exists only because
+a push was refused, and one whose change could have been pushed has no
+reason to exist. Splitting a change so the pushable half lands alone is
+usually worse than waiting: the tag-scheme patch is the standing example,
+where `tools/bump.py` composes the tag `publish.yml`'s trigger listens for,
+so the tooling half alone would cut a tag the workflow ignores — a release
+that silently publishes nothing.
 
 
 ## The shared test corpus (the contract)

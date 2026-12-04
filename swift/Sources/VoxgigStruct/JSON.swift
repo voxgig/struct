@@ -297,7 +297,7 @@ public enum JSON {
         }
         out += "}"
       }
-    case .function: out += "\"<function>\""
+    case .function, .native: out += "\"<function>\""
     case .sentinel(let s): out += quoted(s.marker)
     }
   }

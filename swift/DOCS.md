@@ -322,6 +322,28 @@ identity (`===`). A custom injector or `$APPLY` function returns
 `` "`$SKIP`": true `` literal parsed from JSON) arrive as `.map(_)` —
 `setprop` only short-circuits on the `.sentinel(_)` case.
 
+### Native values
+
+A `Value` tree can carry a value that is not JSON data, such as a transport
+object or a callback, in the `.native(NativeRef)` case. The dynamic ports keep
+any object in their maps, and this case does the same here. Wrap one with
+`Value.nat(_:)` and unwrap it with `asNative`:
+
+```swift
+let v = Value.nat(transport)
+let back = v.asNative as? Transport  // the same object, not a copy
+```
+
+The port never reads inside a native. `clone` shares the reference, `==`
+compares references, and `merge`, `walk` and `inject` treat it as a leaf.
+
+A native reads as a function: `typify` answers `T_scalar | T_function`,
+`stringify` prints `<function>`, and `validate` accepts it for
+`` `$FUNCTION` ``. A callback whose shape is not `Injector` can travel only as
+a native, so a spec that types its slot `` `$FUNCTION` `` has to accept one.
+Canonical reads an object of a class as an `instance` instead, and this port
+reads every native as a function, an object included.
+
 ### Regex
 
 The uniform six-function API (`re_compile` / `re_test` / `re_find` /

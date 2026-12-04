@@ -45,7 +45,7 @@ NFA engine in-tree (c/cpp/lua/rust/zig).
 | **javascript** | 52 | 15 | 2 | 120/120 pass | Group A/B applied |
 | **python** | 52+ | 15 | 2 | 128 tests, OK (3 bench skip) | Group A/B applied |
 | **go** | 54+ | 15 | 2 | 127/127 subtests pass | already Group A |
-| **php** | 52 | 15 | 2 | 124 tests, 0 fail (2 incomplete) | already Group A |
+| **php** | 52 | 15 | 2 | 127 tests, 0 fail (2 incomplete) | already Group A |
 | **ruby** | 52+ | 15 | 2 | 120 runs, 0 fail | Group A/B + UNDEF setval |
 | **lua** | 52+ | 15 | 2 | 113/113 pass (24 entries dropped) | already Group A |
 | **rust** | 52+ | 15 | 2 | 1814 corpus checks pass | already Group A |
@@ -55,8 +55,8 @@ NFA engine in-tree (c/cpp/lua/rust/zig).
 | **csharp** | 52 | 15 | 2 | 119/119 pass | already Group A |
 | **kotlin** | 52 | 15 | 2 | 119/119 pass | full TS-canonical parity |
 | **zig** | 52 | 15 | 2 | 97/97 pass in CI \*1 \*4 | cycle-break + 7 latent-bug fixes |
-| **perl** | 52 | 15 | 2 | 176/176 pass | full TS-canonical parity |
-| **swift** | 52 | 15 | 2 | 30/30 pass in CI | full TS-canonical parity |
+| **perl** | 52 | 15 | 2 | 199/199 pass | full TS-canonical parity |
+| **swift** | 52 | 15 | 2 | 37/37 pass | full TS-canonical parity |
 | **clojure** | 52 | 15 | 2 | 102 groups, 0 failed | full TS-canonical parity |
 | **ocaml** | 52 | 15 | 2 | 101 groups, 0 failed | full TS-canonical parity |
 | **scala** | 52 | 15 | 2 | 100 groups, 0 failed | full TS-canonical parity |
@@ -670,9 +670,14 @@ constants, `SKIP` / `DELETE` sentinels.
 - `Value` is an `indirect enum` with `.noval` (TS undefined),
   `.null` (JSON null), `.bool`, `.int(Int64)`, `.double(Double)`,
   `.string`, `.list(VList)`, `.map(VMap)`, `.function(Injector)`,
-  `.sentinel(Sentinel)`. Container cases hold class instances so
-  list / map references stay reference-stable across calls -- the
-  canonical merge / walk semantics rely on that.
+  `.sentinel(Sentinel)`, `.native(NativeRef)`. Container cases hold
+  class instances so list / map references stay reference-stable
+  across calls -- the canonical merge / walk semantics rely on that.
+- **`.native`** carries a runtime value that is not JSON data, such as
+  an SDK's transport or a callback whose shape is not `Injector`. It
+  compares and clones by reference and reads as a function, so a
+  `` `$FUNCTION` `` slot accepts one; canonical reads an object of a
+  class as an instance instead.
 - **Insertion-ordered maps** use `OrderedDictionary` from
   `apple/swift-collections` (one non-stdlib dependency). The
   in-tree JSON parser builds these directly so object key order

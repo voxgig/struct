@@ -38,7 +38,7 @@ public func typify(_ v: Value) -> Int {
   case .string: return T_scalar | T_string
   case .list: return T_node | T_list
   case .map, .sentinel: return T_node | T_map
-  case .function: return T_scalar | T_function
+  case .function, .native: return T_scalar | T_function
   }
 }
 
@@ -554,7 +554,7 @@ public func stringify(_ v: Value, _ maxlen: Int? = nil) -> String {
   case .double(let d): s = JSON.formatDouble(d)
   case .string(let str): s = str
   case .sentinel(let sen): s = sen.marker
-  case .function: s = "<function>"
+  case .function, .native: s = "<function>"
   case .list, .map:
     s = emitSorted(v)
     s = String(String.UnicodeScalarView(s.unicodeScalars.filter { $0 != "\"" }))
@@ -604,7 +604,7 @@ private func emitSortedInto(_ v: Value, _ out: inout String) {
   case .double(let d): out += JSON.formatDouble(d)
   case .string(let s): out += JSON.quotedKey(s)
   case .sentinel(let s): out += "\"" + s.marker + "\""
-  case .function: out += "\"<function>\""
+  case .function, .native: out += "\"<function>\""
   }
 }
 

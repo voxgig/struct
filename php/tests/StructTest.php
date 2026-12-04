@@ -793,6 +793,31 @@ class StructTest extends TestCase
         $this->assertEquals([2, 3, 555, 7, 11], Struct::setprop($intarr1, '2', 555));
     }
 
+    public function testMergeLongList(): void
+    {
+        $list = array_map(fn($i) => 'item' . $i, range(1, 32000));
+        $t0 = hrtime(true);
+        $out = Struct::merge([[], ['body' => $list]]);
+        $seconds = (hrtime(true) - $t0) / 1e9;
+
+        $this->assertSame($list, $out->body);
+        // A merge quadratic in list length takes many times this bound.
+        $this->assertLessThan(2.0, $seconds);
+    }
+
+    public function testUndefPlaceholderStaysEmpty(): void
+    {
+        $placeholder = Struct::undef();
+        Struct::setprop($placeholder, 'x', 1);
+        $orphan = Struct::setpath(Struct::undef(), 'a.b', 1);
+        Struct::select([['a' => 1]], Struct::undef());
+
+        $this->assertEquals((object) ['b' => 1], $orphan);
+        $missing = Struct::getpath([], 'other.path');
+        $this->assertSame(Struct::undef(), $missing);
+        $this->assertSame([], get_object_vars($missing));
+    }
+
     /**
      * A map key of decimal digits goes first; any other key goes last. The
      * digit test is ctype_digit's, without the ctype extension.
