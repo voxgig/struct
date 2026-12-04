@@ -574,6 +574,7 @@ sub typify {
     if (ref $value) {
         if (islist($value)) { return T_node | T_list }
         if (isfunc($value)) { return T_scalar | T_function }
+        if (_isinstance($value)) { return T_node | T_instance }
         if (ismap($value))  { return T_node | T_map }
         return T_node | T_instance;
     }
@@ -1075,7 +1076,7 @@ sub _clone_inner {
     return $val if is_none($val) || is_jnull($val) || is_jbool($val);
     return $val if is_sentinel($val);
     return $val unless ref $val;
-    return $val if isfunc($val);
+    return $val if isfunc($val) || _isinstance($val);
     my $addr = refaddr($val);
     return $seen->{$addr} if defined $addr && exists $seen->{$addr};
     if (islist($val)) {
@@ -1417,7 +1418,7 @@ sub _merge_pair {
     my $rb    = refaddr($b);
     my $fresh = 0;
     # A blessed hash is a class instance, so it and a plain map differ in kind
-    # as a list and a map do. typify here calls both a map.
+    # as a list and a map do.
     if (   !isnode($a)
         || islist($a) != islist($b)
         || _isinstance($a) != _isinstance($b) )
@@ -2514,7 +2515,7 @@ sub _deepequal {
     return 1 if $xtype & (T_noval | T_null);
     return ($x eq $y ? 1 : 0) if $xtype & T_string;
     return ($$x == $$y ? 1 : 0) if $xtype & T_boolean;
-    return 0 unless isnode($x);
+    return 0 unless $xtype & (T_list | T_map);
 
     my $xkeys = keysof($x);
     my $ykeys = keysof($y);

@@ -341,8 +341,8 @@ runset( 'merge-depth', $spec->{merge}{depth},
     is_deeply( [@$l2], [2], 'merge-instance: a later blessed array, unchanged' );
 }
 
-# clone makes a plain map of a blessed object, keeping any reference back to
-# itself, so merge's copy closes the same cycle rather than unrolling it.
+# A map that refers back to itself: merge's copy closes the same cycle rather
+# than unrolling it.
 {
     my $n = {};
     $n->{a} = $n;
@@ -374,10 +374,59 @@ runset( 'merge-depth', $spec->{merge}{depth},
     is( $da->{x}, $da, 'merge-cycle: which keeps its own cycle' );
     is( $da->{y}, $da, 'merge-cycle: on every key' );
 
-    my $e = bless { id => 'e1' }, 'MergeBar';
+    my $e = { id => 'e1' };
     $e->{ctx} = { ent => $e, all => [ $e, $e ] };
     my $found = Voxgig::Struct::select( [$e], { id => 'e1' } );
-    is( scalar(@$found), 1, 'merge-cycle: select over an object that refers back to itself' );
+    is( scalar(@$found), 1, 'merge-cycle: select over a map that refers back to itself' );
+}
+
+# A blessed hash is a class instance, as an instance of a class is in
+# canonical, and the JSON corpus cannot carry one.
+{
+    my $inst = bless { id => 'e1', x => 1 }, 'InstanceFoo';
+    my $errs;
+
+    is( Voxgig::Struct::typename( Voxgig::Struct::typify($inst) ), 'instance', 'instance: typify' );
+    is( Voxgig::Struct::typename( Voxgig::Struct::typify( bless [], 'InstanceList' ) ),
+        'list', 'instance: a blessed array is a list' );
+    ok( Voxgig::Struct::ismap($inst), 'instance: ismap, as in canonical' );
+
+    my $copy = Voxgig::Struct::clone( { a => $inst } );
+    is( $copy->{a}, $inst, 'instance: clone keeps it by reference' );
+
+    $errs = [];
+    Voxgig::Struct::validate( { x => $inst }, { x => '`$INSTANCE`' }, { errs => $errs } );
+    is_deeply( $errs, [], 'instance: validate accepts it as an instance' );
+
+    $errs = [];
+    Voxgig::Struct::validate( { x => $inst }, { x => '`$MAP`' }, { errs => $errs } );
+    is_deeply( $errs, ['Expected field x to be map, but found instance: {id:e1,x:1}.'],
+        'instance: validate refuses it as a map' );
+
+    $errs = [];
+    Voxgig::Struct::validate( { x => { id => 'e1' } }, { x => '`$INSTANCE`' }, { errs => $errs } );
+    is_deeply( $errs, ['Expected field x to be instance, but found map: {id:e1}.'],
+        'instance: validate refuses a map as an instance' );
+
+    my $twin = bless { id => 'e1', x => 1 }, 'InstanceFoo';
+    $errs = [];
+    Voxgig::Struct::validate( { v => $inst }, { v => [ '`$EXACT`', $inst ] }, { errs => $errs } );
+    is_deeply( $errs, [], 'instance: exactly equal to itself' );
+    $errs = [];
+    Voxgig::Struct::validate( { v => $inst }, { v => [ '`$EXACT`', $twin ] }, { errs => $errs } );
+    is( scalar(@$errs), 1, 'instance: not exactly equal to another with the same keys' );
+
+    my $found = Voxgig::Struct::select( [ bless( { id => 'e1' }, 'InstanceFoo' ) ], { id => 'e1' } );
+    is( scalar(@$found), 0, 'instance: a map query never matches one' );
+    $found = Voxgig::Struct::select( [ $inst, { id => 'e1' } ], '`$INSTANCE`' );
+    is_deeply( $found, [$inst], 'instance: an instance query matches only it' );
+
+    my $c = bless { id => 'c1' }, 'InstanceFoo';
+    $c->{ctx} = { ent => $c };
+    $errs = [];
+    Voxgig::Struct::validate( { v => $c }, { v => '`$MAP`' }, { errs => $errs } );
+    is_deeply( $errs, ['Expected field v to be map, but found instance: __STRINGIFY_FAILED__.'],
+        'instance: one that refers back to itself, refused as a map' );
 }
 
 # ===========================================================================
