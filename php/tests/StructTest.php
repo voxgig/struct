@@ -818,6 +818,46 @@ class StructTest extends TestCase
         $this->assertSame([], get_object_vars($missing));
     }
 
+    /**
+     * A map key of decimal digits goes first; any other key goes last. The
+     * digit test is ctype_digit's, without the ctype extension.
+     */
+    public function testSetpropDigitKeysWithoutCtype(): void
+    {
+        $isdigits = new \ReflectionMethod(Struct::class, '_isdigits');
+        $ctype = function_exists('ctype_digit');
+
+        $cases = [
+            ['', false], ['0', true], ['007', true], ["12\n", false], ['-1', false],
+            ['1.5', false], [' 1', false], ['١', false],
+            [0, true], [7, true], [-1, false],
+        ];
+        foreach ($cases as [$key, $digits]) {
+            $label = var_export($key, true);
+            $this->assertSame($digits, $isdigits->invoke(null, (string) $key), $label);
+            if ($ctype) {
+                $this->assertSame(ctype_digit((string) $key), $digits, 'ctype_digit ' . $label);
+            }
+
+            $parent = ['a' => 1];
+            Struct::setprop($parent, $key, 'x');
+            $expect = match (true) {
+                '' === $key => ['a' => 1],
+                $digits => [$key => 'x', 'a' => 1],
+                default => ['a' => 1, $key => 'x'],
+            };
+            $this->assertSame($expect, $parent, 'setprop ' . $label);
+        }
+
+        if ($ctype) {
+            for ($b = 0; $b < 256; $b++) {
+                foreach ([chr($b), '1' . chr($b) . '2'] as $s) {
+                    $this->assertSame(ctype_digit($s), $isdigits->invoke(null, $s), 'byte ' . $b);
+                }
+            }
+        }
+    }
+
     public function testWalkLog(): void
     {
         $spec = $this->testSpec->walk->log;

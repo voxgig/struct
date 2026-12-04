@@ -508,6 +508,15 @@ class Struct
         return is_string($key) ? $key : self::_condenseStr($key);
     }
 
+    /**
+     * ctype_digit($s) without the ctype extension. Not /^\d+$/ either: its
+     * `$` also matches before a trailing newline.
+     */
+    private static function _isdigits(string $s): bool
+    {
+        return '' !== $s && strlen($s) === strspn($s, '0123456789');
+    }
+
 
     public static function strkey(mixed $key = null): string
     {
@@ -1278,7 +1287,7 @@ class Struct
                 $keyStr = self::_mapkey($key);
                 if ($val === self::undef()) {
                     unset($parent[$keyStr]);
-                } elseif (ctype_digit((string) $key)) {
+                } elseif (self::_isdigits((string) $key)) {
                     // numeric string key: unshift (TS always merges maps by overwriting)
                     $parent = [$keyStr => $val] + $parent;
                 } else {
