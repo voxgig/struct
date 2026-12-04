@@ -28,7 +28,7 @@ Then: [Build, test, extend](#build-test-and-extend).
 composer require voxgig/struct
 ```
 
-Package `voxgig/struct`; namespace `Voxgig\Struct`; requires PHP 8.x. Every
+Package `voxgig/struct`; namespace `Voxgig\Struct`; requires PHP 8.1 or later. Every
 function is a `public static` method on the `Voxgig\Struct\Struct` class — there
 is no instance/utility wrapper class in this port. Working from a clone (you'll
 do this to run the corpus or extend the port):

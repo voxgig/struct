@@ -793,6 +793,18 @@ class StructTest extends TestCase
         $this->assertEquals([2, 3, 555, 7, 11], Struct::setprop($intarr1, '2', 555));
     }
 
+    public function testMergeLongList(): void
+    {
+        $list = array_map(fn($i) => 'item' . $i, range(1, 32000));
+        $t0 = hrtime(true);
+        $out = Struct::merge([[], ['body' => $list]]);
+        $seconds = (hrtime(true) - $t0) / 1e9;
+
+        $this->assertSame($list, $out->body);
+        // A merge quadratic in list length takes many times this bound.
+        $this->assertLessThan(2.0, $seconds);
+    }
+
     public function testUndefPlaceholderStaysEmpty(): void
     {
         $placeholder = Struct::undef();

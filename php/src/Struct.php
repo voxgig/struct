@@ -257,16 +257,7 @@ class Struct
         if ($val instanceof ListRef) {
             return true;
         }
-        if (!is_array($val)) {
-            return false;
-        }
-        $i = 0;
-        foreach ($val as $k => $_) {
-            if ($k !== $i++) {
-                return false;
-            }
-        }
-        return true;
+        return is_array($val) && array_is_list($val);
     }
 
     /**
