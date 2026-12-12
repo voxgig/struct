@@ -676,6 +676,11 @@ jobs:
           repository: voxgig/omni
           path: .omni
           ref: ${{ env.OMNI_REF }}
+      # scala-cli-setup unpacks with unzip, which newer windows images leave
+      # off PATH.
+      - name: Install unzip (Windows)
+        if: runner.os == 'Windows'
+        run: choco install unzip -y
       - uses: VirtusLab/scala-cli-setup@c2c917d5764319353961bc4e53885c62d3a95db1 # v1
       - name: Install make (Windows)
         if: runner.os == 'Windows'
