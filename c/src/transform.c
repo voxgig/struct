@@ -1181,16 +1181,25 @@ static voxgig_value* va_ANY(voxgig_injection* inj, voxgig_value* val, const char
   return out;
 }
 
-/* The keys of a data map that are its own. The $KEY that select tags each
-   child with is not one of them, though a query can still name it. */
+static bool _deepequal(voxgig_value* a, voxgig_value* b);
+
+/* A value is the record select tagged when it equals the one meta holds.
+   No part of a record equals the whole, so a map inside it never is. */
+static bool _tagged(voxgig_value* meta, voxgig_value* val) {
+  voxgig_value* record = voxgig_is_map(meta) ? voxgig_map_get(voxgig_as_map(meta), "`$KEY`") : NULL;
+  if (!record || voxgig_is_undef(record))
+    return false;
+  voxgig_value* dkey = voxgig_new_string("$KEY");
+  bool haskey = voxgig_haskey(val, dkey);
+  voxgig_release(dkey);
+  return haskey && (val == record || _deepequal(val, record));
+}
+
+/* The keys of a data map that are its own. The $KEY that select tags a
+   record with is not one of the record's, though a query can still name it. */
 static voxgig_strvec _ownkeys(voxgig_injection* inj, voxgig_value* val) {
   voxgig_strvec keys = voxgig_keysof(val);
-  voxgig_value* bkey = voxgig_new_string("`$KEY`");
-  voxgig_value* flag = voxgig_getprop(inj->meta, bkey, NULL);
-  voxgig_release(bkey);
-  bool tagged = voxgig_is_bool(flag) && voxgig_as_bool(flag);
-  voxgig_release(flag);
-  if (!tagged)
+  if (!_tagged(inj->meta, val))
     return keys;
 
   voxgig_strvec own;
@@ -1416,8 +1425,9 @@ static bool _deepequal(voxgig_value* a, voxgig_value* b) {
 }
 
 /* Every member val has is in out, unchanged. A member only out has is a
-   default the spec supplied, and is ignored. */
-static bool _keeps(voxgig_value* val, voxgig_value* out) {
+   default the spec supplied, and is ignored. So is the tag of a tagged
+   record, which a closed spec passes over and does not give back. */
+static bool _keeps(voxgig_value* val, voxgig_value* out, bool tagged) {
   if (!val || voxgig_is_undef(val))
     return true;
 
@@ -1428,8 +1438,10 @@ static bool _keeps(voxgig_value* val, voxgig_value* out) {
   voxgig_strvec keys = voxgig_keysof(val);
   bool kept = true;
   for (size_t i = 0; kept && i < keys.len; i++) {
+    if (tagged && 0 == strcmp(keys.data[i], "$KEY"))
+      continue;
     voxgig_value* key = voxgig_new_string(keys.data[i]);
-    kept = _keeps(voxgig_lookup(val, key), voxgig_lookup(out, key));
+    kept = _keeps(voxgig_lookup(val, key), voxgig_lookup(out, key), false);
     voxgig_release(key);
   }
   voxgig_strvec_free(&keys);
@@ -1450,10 +1462,12 @@ static bool _admits(voxgig_value* val, voxgig_value* spec, voxgig_injection* inj
   voxgig_injection* sub = voxgig_inj_new(NULL, NULL);
   sub->extra = vstore;
   voxgig_release(sub->meta);
-  sub->meta = voxgig_retain(meta ? meta : inj->meta);
+  voxgig_value* vmeta = meta ? meta : inj->meta;
+  sub->meta = voxgig_retain(vmeta);
 
   voxgig_value* out = voxgig_validate(val, spec, sub);
-  bool admits = 0 == voxgig_list_len(voxgig_as_list(sub->errs)) && _keeps(val, out);
+  bool admits =
+      0 == voxgig_list_len(voxgig_as_list(sub->errs)) && _keeps(val, out, _tagged(vmeta, val));
 
   voxgig_release(out);
   voxgig_inj_free(sub);
@@ -1872,9 +1886,13 @@ static char* _rangedesc(voxgig_value* bound) {
 
 /* A string, list or map whose length is within lo and hi, where hi is -1 for
    no maximum. A string counts the UTF-8 bytes that start a code point. */
-static bool _inlength(voxgig_value* val, int64_t lo, int64_t hi) {
+static bool _inlength(voxgig_injection* inj, voxgig_value* val, int64_t lo, int64_t hi) {
   int64_t len = voxgig_size(val);
-  if (voxgig_is_string(val)) {
+  if (voxgig_is_map(val)) {
+    voxgig_strvec own = _ownkeys(inj, val);
+    len = (int64_t)own.len;
+    voxgig_strvec_free(&own);
+  } else if (voxgig_is_string(val)) {
     const char* s = voxgig_as_string(val);
     size_t slen = voxgig_string_len(val);
     len = 0;
@@ -1972,7 +1990,7 @@ static voxgig_value* _validatebound(voxgig_injection* inj, voxgig_value* store, 
     needtype = _specdesc(pl->items[2]);
   else if (0 == (needbits & ctype))
     needtype = xstrdup_t(islen ? "string, list or map" : islike ? "string" : "number");
-  else if (!(islen    ? _inlength(cval, lo, hi)
+  else if (!(islen    ? _inlength(inj, cval, lo, hi)
              : islike ? voxgig_re_test_re(like, voxgig_as_string(cval))
                       : _inrange(bound, cval)))
     needtype = _concat(2, (const char*[]){inj->path.len <= 1 ? "value " : "", desc});
@@ -3372,10 +3390,8 @@ voxgig_value* voxgig_select(voxgig_value* children, voxgig_value* query) {
   voxgig_map_set(voxgig_as_map(extra), "$LTE", voxgig_new_injector(sel_CMP, NULL));
   voxgig_map_set(voxgig_as_map(extra), "$LIKE", voxgig_new_injector(sel_CMP, NULL));
 
-  /* meta = {`$EXACT`: true, `$KEY`: true} */
   voxgig_value* meta = voxgig_new_map();
   voxgig_map_set(voxgig_as_map(meta), "`$EXACT`", voxgig_new_bool(true));
-  voxgig_map_set(voxgig_as_map(meta), "`$KEY`", voxgig_new_bool(true));
 
   voxgig_value* q = voxgig_clone(query);
   _openquery(q);
@@ -3384,6 +3400,10 @@ voxgig_value* voxgig_select(voxgig_value* children, voxgig_value* query) {
   voxgig_list* cl = voxgig_as_list(child_list);
   for (size_t i = 0; i < cl->len; i++) {
     voxgig_value* child = cl->items[i];
+
+    /* The record whose $KEY is the tag, and no key of its own. */
+    voxgig_map_set(voxgig_as_map(meta), "`$KEY`", voxgig_retain(child));
+
     voxgig_injection* sub = voxgig_inj_new(NULL, NULL);
     voxgig_release(sub->errs);
     sub->errs = voxgig_new_list();
