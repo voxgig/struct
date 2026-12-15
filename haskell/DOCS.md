@@ -109,9 +109,9 @@ demo = do
 
   -- validate: `$KEYS` checks every key name, `$MATCH` the keys a pattern finds
   kl <- jt [VStr "`$LIKE`", VStr "^[a-z_]+$"]
-  keysp <- jm [VStr "`$KEYS`", kl]
+  keySpec <- jm [VStr "`$KEYS`", kl]
   hd <- jm [VStr "name", VStr "Ada", VStr "last_seen", VNum 3]
-  putStrLn =<< stringify =<< validate INone hd keysp   -- {last_seen:3,name:Ada}
+  putStrLn =<< stringify =<< validate INone hd keySpec   -- {last_seen:3,name:Ada}
   pats <- jm [VStr "^x-", VStr "`$STRING`"]
   msp <- jm [VStr "id", VStr "`$INTEGER`", VStr "`$MATCH`", pats]
   msg <- jm [VStr "id", VNum 1, VStr "x-trace", VStr "abc"]
@@ -139,8 +139,8 @@ demo = do
   putStrLn =<< stringify =<< validate INone pay isp   -- {iban:DE89,kind:bank}
 
   -- validate: `$DEFS` holds specs for `$REF` to name
-  kref <- jt [VStr "`$REF`", VStr "`$DEFS`.node"]
-  ch <- jt [VStr "`$CHILD`", kref]
+  kidRef <- jt [VStr "`$REF`", VStr "`$DEFS`.node"]
+  ch <- jt [VStr "`$CHILD`", kidRef]
   node <- jm [VStr "name", VStr "`$STRING`", VStr "kids", ch]
   defs <- jm [VStr "node", node]
   root <- jt [VStr "`$REF`", VStr "`$DEFS`.node"]
@@ -228,7 +228,7 @@ omni's `Json` into the library's `IORef`-backed nodes (`tostruct`) and back
 arguments go back to omni after the call, which is what `match.args` asserts on
 in `minor/setpath` and `merge/integrity`.
 
-Every group the corpus defines runs — 2044 entries in 88 groups —
+Every group the corpus defines runs — 2050 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set. Keep it
 green, keep `python3 ../tools/check_parity.py` green, and add no runtime

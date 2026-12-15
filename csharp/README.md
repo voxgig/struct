@@ -6,11 +6,11 @@
 > 15 type bit-flags, 3 mode constants (`M_KEYPRE`/`M_KEYPOST`/`M_VAL`),
 > `SKIP`/`DELETE` sentinels, and the `InjectState` machinery.
 > `Inject`/`Transform`/`Validate`/`Select` all dispatch through the
-> canonical injector machinery: 11 transform commands, 10 validate
+> canonical injector machinery: 11 transform commands, 26 validate
 > checkers, 4 select operators.
 >
-> Passes the full shared corpus (1808/1808). The xUnit suite
-> (`StructTest.cs`, 118 tests) is the green-bar regression baseline;
+> Passes the full shared corpus (2050/2050). The xUnit suite
+> (`StructTest.cs`, 121 tests) is the green-bar regression baseline;
 > the `CorpusScoreboard` test mirrors the Java/C++ runners and writes
 > `corpus-scoreboard.json` after each run with per-`.aon`-file pass
 > counts. The committed baseline lives at `test-baseline.json`.

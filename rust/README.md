@@ -1,9 +1,9 @@
 # Struct for Rust
 
 > Rust port of the canonical TypeScript implementation.
-> Status: **complete** — the full shared corpus passes (`make test` → 1814
+> Status: **complete** — the full shared corpus passes (`make test` → 2056
 > checks; `cargo clippy` clean): minor utilities, `walk`, `merge`, `getpath`,
-> `setpath`, `inject`, `transform` (all 10 commands), `validate` (all 20
+> `setpath`, `inject`, `transform` (all 10 commands), `validate` (all 26
 > checkers), `select` (all operators), and the `primary.check` SDK test.
 
 For motivation, the language-neutral concepts, and the cross-language parity

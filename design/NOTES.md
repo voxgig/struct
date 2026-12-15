@@ -33,9 +33,8 @@
   - `$COPY` of a null in the single-null ports (Elixir and boru at least):
     `transform([null,1], ['$COPY','$COPY'])` loses the null that TypeScript
     keeps.
-  - Go's `select` drops a child that lacks a key checked with `$NIL` or
-    `$ANY`, and a checker injected into part of a string over a null gives
-    `x` where TypeScript gives `xnull`.
+  - In Go, a checker injected into part of a string over a null gives `x`
+    where TypeScript gives `xnull`.
   - Ruby's `getpath(store, ['x', ''])` without injection options returns the
     store; Haskell's `jm('', v)` drops the empty key; Swift's `setpath`
     returns nothing for a numeric path; Zig's `delprop` panics on a NaN map
@@ -54,9 +53,18 @@
     Elixir. `$LEN` counts code points in every port and does not go through
     `size`. A string that is not valid UTF-8 falls back to its bytes in Lua
     and PHP.
-  - Zig's `select` has its own matcher: it knows `$EXACT`, `$NOF`, `$ALL`,
-    `$LEN`, `$RANGE`, `$LIKE`, `$REST`, the type checkers and the select
-    operators, but not `$CHILD`. The C# runner does not run `select.nullkey`.
+  - Zig's `select` has its own matcher. It knows the type checkers, `$EXACT`,
+    `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`,
+    `$CONTAINS`, `$UNIQUE`, `$IF` and the select operators, but not `$REF` or
+    the map form of `$CHILD`, and `$FUNCTION` and `$INSTANCE` pass any value
+    there. It drops a child that lacks a key the query names, whatever the
+    query gives for the key, where TypeScript keeps one that a null, `$NIL`,
+    `$ANY` or a none-of admits. The C# runner does not run `select.nullkey`.
+  - A whole number a host holds as a float: TypeScript has one number type,
+    so `1.0` is `1`. Python, PHP and Ruby type a float `1.0` as a decimal, so
+    a `select` query or an `$IF` condition that gives `1.0` refuses data `1`,
+    and the other way round. Clojure does the same when a caller hands it a
+    Double beside a Long. `$UNIQUE` counts the two as equal in every port.
   - A `$LIKE` or `$MATCH` pattern an engine cannot read is an invalid pattern
     only where the engine refuses it. The in-tree engines refuse few: in
     OCaml, Haskell and Lean an unclosed `(` or `[` runs to the end and a stray

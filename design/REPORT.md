@@ -41,29 +41,29 @@ NFA engine in-tree (c/cpp/lua/rust/zig).
 
 | Language | Functions | Type Constants | Sentinels | Tests | Status |
 |----------|-----------|---------------|-----------|-------|--------|
-| **typescript** (canonical) | 52 | 15 | 2 | 126 tests, 0 fail (3 bench skip) | Reference (Group A/B) |
-| **javascript** | 52 | 15 | 2 | 120/120 pass | Group A/B applied |
-| **python** | 52+ | 15 | 2 | 128 tests, OK (3 bench skip) | Group A/B applied |
-| **go** | 54+ | 15 | 2 | 127/127 subtests pass | already Group A |
-| **php** | 52 | 15 | 2 | 127 tests, 0 fail (2 incomplete) | already Group A |
-| **ruby** | 52+ | 15 | 2 | 120 runs, 0 fail | Group A/B + UNDEF setval |
-| **lua** | 52+ | 15 | 2 | 113/113 pass (24 entries dropped) | already Group A |
-| **rust** | 52+ | 15 | 2 | 1814 corpus checks pass | already Group A |
-| **c** | 52 | 15 | 2 | 1808/1808 corpus | Group A/B applied |
-| **java** | 52 | 15 | 2 | 117/117 pass | full TS-canonical parity |
-| **cpp** | 52 | 15 | 2 | 1808/1808 corpus | full TS-canonical parity |
-| **csharp** | 52 | 15 | 2 | 119/119 pass | already Group A |
-| **kotlin** | 52 | 15 | 2 | 119/119 pass | full TS-canonical parity |
-| **zig** | 52 | 15 | 2 | 97/97 pass in CI \*1 \*4 | cycle-break + 7 latent-bug fixes |
-| **perl** | 52 | 15 | 2 | 199/199 pass | full TS-canonical parity |
+| **typescript** (canonical) | 52 | 15 | 2 | 133 tests, 0 fail (3 bench skip) | Reference (Group A/B) |
+| **javascript** | 52 | 15 | 2 | 127/127 pass | Group A/B applied |
+| **python** | 52+ | 15 | 2 | 135 tests, OK (3 bench skip) | Group A/B applied |
+| **go** | 54+ | 15 | 2 | 136/136 subtests pass | already Group A |
+| **php** | 52 | 15 | 2 | 134 tests, 0 fail (2 incomplete) | already Group A |
+| **ruby** | 52+ | 15 | 2 | 128 runs, 0 fail | Group A/B + UNDEF setval |
+| **lua** | 52+ | 15 | 2 | 120/120 pass (48 entries dropped) | already Group A |
+| **rust** | 52+ | 15 | 2 | 2056 corpus checks pass | already Group A |
+| **c** | 52 | 15 | 2 | 2050/2050 corpus | Group A/B applied |
+| **java** | 52 | 15 | 2 | 127/127 pass | full TS-canonical parity |
+| **cpp** | 52 | 15 | 2 | 2050/2050 corpus | full TS-canonical parity |
+| **csharp** | 52 | 15 | 2 | 126/126 pass | already Group A |
+| **kotlin** | 52 | 15 | 2 | 129/129 pass | full TS-canonical parity |
+| **zig** | 52 | 15 | 2 | 104/104 pass in CI \*1 \*4 | cycle-break + 7 latent-bug fixes |
+| **perl** | 52 | 15 | 2 | 205/205 pass | full TS-canonical parity |
 | **swift** | 52 | 15 | 2 | 37/37 pass | full TS-canonical parity |
-| **clojure** | 52 | 15 | 2 | 102 groups, 0 failed | full TS-canonical parity |
-| **ocaml** | 52 | 15 | 2 | 101 groups, 0 failed | full TS-canonical parity |
-| **scala** | 52 | 15 | 2 | 100 groups, 0 failed | full TS-canonical parity |
-| **dart** | 52 | 15 | 2 | 102 groups, 0 failed in CI | full TS-canonical parity |
-| **elixir** | 52 | 15 | 2 | 102 groups, 0 failed (9 entries dropped) \*2 | full TS-canonical parity |
-| **haskell** | 52 | 15 | 2 | 101 groups, 0 failed | full TS-canonical parity |
-| **lean** | 52 | 15 | 2 | 101 groups, 0 failed in CI | full TS-canonical parity |
+| **clojure** | 52 | 15 | 2 | 109 groups, 0 failed | full TS-canonical parity |
+| **ocaml** | 52 | 15 | 2 | 108 groups, 0 failed | full TS-canonical parity |
+| **scala** | 52 | 15 | 2 | 109 groups, 0 failed | full TS-canonical parity |
+| **dart** | 52 | 15 | 2 | 109 groups, 0 failed in CI | full TS-canonical parity |
+| **elixir** | 52 | 15 | 2 | 109 groups, 0 failed (9 entries dropped) \*2 | full TS-canonical parity |
+| **haskell** | 52 | 15 | 2 | 108 groups, 0 failed | full TS-canonical parity |
+| **lean** | 52 | 15 | 2 | 108 groups, 0 failed in CI | full TS-canonical parity |
 | **boru** | 52 | 15 | 2 | 100 pass, 0 fail in CI \*3 | full TS-canonical parity |
 
 \*3 Boru: the only port that CANNOT move onto voxgig/omni, because omni has
