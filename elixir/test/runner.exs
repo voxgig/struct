@@ -615,6 +615,7 @@ defmodule Runner do
     run_all(tostruct(pack.spec))
     run_condense_local()
     run_validate_local()
+    run_scope_local()
 
     run_client(testfile)
 
@@ -647,6 +648,54 @@ defmodule Runner do
     rescue
       e -> String.contains?(errmsg(e), part)
     end
+  end
+
+  # ---------------------------------------------------------------------------
+  # scope: the heap rows a block allocates are freed when it returns
+  # ---------------------------------------------------------------------------
+
+  defp run_scope_local do
+    m = &S.jm/1
+    l = &S.jt/1
+    heap = fn -> :ets.info(:vox_struct_heap, :memory) end
+    data = m.(["a", 1, "b", l.([m.(["x", "p"]), m.(["x", "q"])])])
+    spec = m.(["c", "`a`", "d", l.(["`$EACH`", "b", m.(["y", "`$COPY`"])])])
+    vspec = m.(["a", "`$NUMBER`", "b", l.(["`$CHILD`", m.(["x", "`$STRING`"])])])
+    expected = S.jsonify(S.transform(data, spec))
+    n = 200
+
+    calls = fn ->
+      S.jsonify(S.transform(data, spec)) == expected and S.validate(data, vspec) != nil
+    end
+
+    checks("scope-frees-heap", fn ->
+      S.scope(calls)
+      warm = heap.()
+      kept = Enum.all?(1..n, fn _ -> S.scope(calls) end)
+      after_scoped = heap.()
+      Enum.each(1..n, fn _ -> calls.() end)
+      after_unscoped = heap.()
+
+      [
+        {"results are right", kept},
+        {"back to the warm-up size after #{n} scoped calls", after_scoped == warm},
+        {"the same calls unscoped grow the heap", after_unscoped > after_scoped}
+      ]
+    end)
+
+    checks("scope-copies-out", fn ->
+      out = S.scope(fn -> S.transform(data, spec) end)
+      old = m.(["k", 0])
+      S.scope(fn -> S.setprop(old, "k", m.(["z", l.([1, 2])])) end)
+      inner = S.scope(fn -> S.scope(fn -> m.(["n", m.(["deep", true])]) end) end)
+
+      [
+        {"a node result is readable", S.jsonify(out) == expected},
+        {"a write into an older node survives",
+         S.jsonify(old) == S.jsonify(m.(["k", m.(["z", l.([1, 2])])]))},
+        {"a nested result survives both scopes", S.getpath(inner, "n.deep") == true}
+      ]
+    end)
   end
 
   defp run_condense_local do
