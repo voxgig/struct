@@ -1554,6 +1554,78 @@ public class StructTests
     }
 
     [Fact]
+    public void ValidateKeys()
+    {
+        var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["keys"] as Dictionary<string, object?>;
+        _pack.RunSetMap(validateSpec, input =>
+        {
+            object? data = input?.GetValueOrDefault("data");
+            object? spec = input?.GetValueOrDefault("spec");
+            return StructUtils.Validate(data, spec);
+        }, flags: Omni.NoNulls);
+    }
+
+    [Fact]
+    public void ValidateMatch()
+    {
+        var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["match"] as Dictionary<string, object?>;
+        _pack.RunSetMap(validateSpec, input =>
+        {
+            object? data = input?.GetValueOrDefault("data");
+            object? spec = input?.GetValueOrDefault("spec");
+            return StructUtils.Validate(data, spec);
+        }, flags: Omni.NoNulls);
+    }
+
+    [Fact]
+    public void ValidateContains()
+    {
+        var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["contains"] as Dictionary<string, object?>;
+        _pack.RunSetMap(validateSpec, input =>
+        {
+            object? data = input?.GetValueOrDefault("data");
+            object? spec = input?.GetValueOrDefault("spec");
+            return StructUtils.Validate(data, spec);
+        }, flags: Omni.NoNulls);
+    }
+
+    [Fact]
+    public void ValidateUnique()
+    {
+        var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["unique"] as Dictionary<string, object?>;
+        _pack.RunSetMap(validateSpec, input =>
+        {
+            object? data = input?.GetValueOrDefault("data");
+            object? spec = input?.GetValueOrDefault("spec");
+            return StructUtils.Validate(data, spec);
+        }, flags: Omni.NoNulls);
+    }
+
+    [Fact]
+    public void ValidateIf()
+    {
+        var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["if"] as Dictionary<string, object?>;
+        _pack.RunSetMap(validateSpec, input =>
+        {
+            object? data = input?.GetValueOrDefault("data");
+            object? spec = input?.GetValueOrDefault("spec");
+            return StructUtils.Validate(data, spec);
+        }, flags: Omni.NoNulls);
+    }
+
+    [Fact]
+    public void ValidateDefs()
+    {
+        var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["defs"] as Dictionary<string, object?>;
+        _pack.RunSetMap(validateSpec, input =>
+        {
+            object? data = input?.GetValueOrDefault("data");
+            object? spec = input?.GetValueOrDefault("spec");
+            return StructUtils.Validate(data, spec);
+        }, flags: Omni.NoNulls);
+    }
+
+    [Fact]
     public void ValidateUnknown()
     {
         var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["unknown"] as Dictionary<string, object?>;
