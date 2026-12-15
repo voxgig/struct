@@ -128,6 +128,11 @@ structure Ctx where
   injHeap : IO.Ref (Array InjData)
   dummyInj : IO.Ref (Option InjId)
   injectHandlerFid : IO.Ref Nat
+  slotGen : IO.Ref (Array Nat)
+  funcGen : IO.Ref (Array Nat)
+  modifyGen : IO.Ref (Array Nat)
+  injGen : IO.Ref (Array Nat)
+  scopeDepth : IO.Ref Nat
 
 end VoxgigStruct
 
@@ -148,30 +153,73 @@ abbrev ModifyFn := Value → Value → Value → InjId → SIO Unit
 -- Heap / arena / registry primitives
 -- ---------------------------------------------------------------------------
 
+/-- A handle is an index, with the generation of the slot it names above
+    bit 32. A slot `scope` releases moves to its next generation, so a handle
+    kept past the scope that made it no longer matches and raises.
+    Generation 0 is the bare index, and only a slot allocated while no scope
+    is open has it: such a slot is below every later mark, so it is never
+    moved or released and its handle needs no check. A slot allocated inside
+    a scope starts at generation 1. -/
+def handleOf (gen idx : Nat) : Nat :=
+  if gen == 0 then idx else (gen <<< 32) ||| idx
+
+def handleIdx (h : Nat) : Nat := h &&& 0xFFFFFFFF
+
+def handleGen (h : Nat) : Nat := h >>> 32
+
+def staleHandle (kind : String) (h : Nat) : IO.Error :=
+  IO.userError s!"struct: a {kind} handle ({handleIdx h} generation {handleGen h}) was used after the scope that made it ended"
+
+/-- The index `h` names, or the error naming its kind when it is stale. -/
+@[inline] def checkHandle (gens : IO.Ref (Array Nat)) (kind : String) (h : Nat) : IO Nat := do
+  if h >>> 32 == 0 then return h
+  let idx := handleIdx h
+  if ((← gens.get)[idx]?.getD 0) == handleGen h then return idx
+  throw (staleHandle kind h)
+
+def nextHandle (gens : IO.Ref (Array Nat)) (idx : Nat) : SIO Nat := do
+  let g := ((← gens.get)[idx]?).getD 0
+  if g != 0 || (← (← read).scopeDepth.get) == 0 then return handleOf g idx
+  gens.modify fun a => Id.run do
+    let mut a := a
+    while a.size ≤ idx do a := a.push 0
+    return a.set! idx 1
+  return handleOf 1 idx
+
+def slotIdx (id : Nat) : SIO Nat := do checkHandle (← read).slotGen "node" id
+
 def newList (xs : Array Value) : SIO Value := do
-  (← read).valueHeap.modifyGet fun h => (Value.list h.size, h.push (.slist xs))
+  let ctx ← read
+  let idx ← ctx.valueHeap.modifyGet fun h => (h.size, h.push (.slist xs))
+  pure (.list (← nextHandle ctx.slotGen idx))
 
 def newMap (es : Array (String × Value)) : SIO Value := do
-  (← read).valueHeap.modifyGet fun h => (Value.map h.size, h.push (.smap es))
+  let ctx ← read
+  let idx ← ctx.valueHeap.modifyGet fun h => (h.size, h.push (.smap es))
+  pure (.map (← nextHandle ctx.slotGen idx))
 
 def emptyList : SIO Value := newList #[]
 def emptyMap : SIO Value := newMap #[]
 
 def listItems (id : Nat) : SIO (Array Value) := do
-  match (← (← read).valueHeap.get)[id]? with
+  let idx ← slotIdx id
+  match (← (← read).valueHeap.get)[idx]? with
   | some (.slist xs) => pure xs
   | _ => pure #[]
 
 def setListItems (id : Nat) (xs : Array Value) : SIO Unit := do
-  (← read).valueHeap.modify (·.set! id (.slist xs))
+  let idx ← slotIdx id
+  (← read).valueHeap.modify (·.set! idx (.slist xs))
 
 def mapEntries (id : Nat) : SIO (Array (String × Value)) := do
-  match (← (← read).valueHeap.get)[id]? with
+  let idx ← slotIdx id
+  match (← (← read).valueHeap.get)[idx]? with
   | some (.smap es) => pure es
   | _ => pure #[]
 
 def setMapEntries (id : Nat) (es : Array (String × Value)) : SIO Unit := do
-  (← read).valueHeap.modify (·.set! id (.smap es))
+  let idx ← slotIdx id
+  (← read).valueHeap.modify (·.set! idx (.smap es))
 
 def listItemsOf (v : Value) : SIO (Array Value) := do
   match v with
@@ -208,13 +256,17 @@ def mapDelK (id : Nat) (k : String) : SIO Unit := do
 -- ----- injection arena -----
 
 def newInjData (d : InjData) : SIO InjId := do
-  (← read).injHeap.modifyGet fun a => (a.size, a.push d)
+  let ctx ← read
+  let idx ← ctx.injHeap.modifyGet fun a => (a.size, a.push d)
+  nextHandle ctx.injGen idx
 
 def getInj (i : InjId) : SIO InjData := do
-  pure (((← (← read).injHeap.get)[i]?).getD default)
+  let idx ← checkHandle (← read).injGen "injection" i
+  pure (((← (← read).injHeap.get)[idx]?).getD default)
 
 def modInj (i : InjId) (f : InjData → InjData) : SIO Unit := do
-  (← read).injHeap.modify fun a => a.modify i f
+  let idx ← checkHandle (← read).injGen "injection" i
+  (← read).injHeap.modify fun a => a.modify idx f
 
 def getDummyInj : SIO InjId := do
   pure ((← (← read).dummyInj.get).getD 0)
@@ -223,25 +275,29 @@ def getDummyInj : SIO InjId := do
 
 def registerFunc (f : InjectorFn) : SIO Nat := do
   let ctx ← read
-  ctx.funcReg.modifyGet fun a =>
+  let idx ← ctx.funcReg.modifyGet fun a =>
     (a.size, a.push (fun i v r st => (f i v r st).run ctx))
+  nextHandle ctx.funcGen idx
 
 def vFunc (f : InjectorFn) : SIO Value := do
   pure (.func (← registerFunc f))
 
 def callFunc (fid : Nat) (inj : InjId) (v : Value) (ref : String) (store : Value) :
     SIO Value := do
-  match (← (← read).funcReg.get)[fid]? with
+  let idx ← checkHandle (← read).funcGen "function" fid
+  match (← (← read).funcReg.get)[idx]? with
   | some f => f inj v ref store
   | none => pure .noval
 
 def registerModify (f : ModifyFn) : SIO Nat := do
   let ctx ← read
-  ctx.modifyReg.modifyGet fun a =>
+  let idx ← ctx.modifyReg.modifyGet fun a =>
     (a.size, a.push (fun v k p i => (f v k p i).run ctx))
+  nextHandle ctx.modifyGen idx
 
 def callModify (mid : Nat) (v key parent : Value) (inj : InjId) : SIO Unit := do
-  match (← (← read).modifyReg.get)[mid]? with
+  let idx ← checkHandle (← read).modifyGen "modify function" mid
+  match (← (← read).modifyReg.get)[idx]? with
   | some f => f v key parent inj
   | none => pure ()
 
@@ -3917,15 +3973,22 @@ def tn (t : Int) : String := typename t
 -- ---------------------------------------------------------------------------
 
 /-- The state of the copy `scope` makes of the slots and functions above its
-    mark that something older still reaches. -/
+    mark that something older still reaches. Ids here are handles; `heap` and
+    the maps are indexed by the index a handle carries. -/
 structure ScopeCopy where
   heap : Array Slot
   hm : Nat
+  slotGens : Array Nat
   slotMap : Array (Option Nat)
   out : Array Slot
   fm : Nat
+  funcGens : Array Nat
   funcMap : Array (Option Nat)
   moved : Array Nat
+
+/-- The handle a slot at `idx` takes once the scope has moved it on. -/
+def scopeHandle (gens : Array Nat) (idx : Nat) : Nat :=
+  handleOf ((gens[idx]?.getD 0) + 1) idx
 
 mutual
 partial def scopeValue (v : Value) : StateM ScopeCopy Value := do
@@ -3935,20 +3998,22 @@ partial def scopeValue (v : Value) : StateM ScopeCopy Value := do
   | .func fid => pure (.func (← scopeFunc fid))
   | _ => pure v
 
-/-- The new id of slot `id`. It is reserved before the contents are copied, so
-    a cycle finds it. -/
+/-- The new handle of slot `id`. It is reserved before the contents are
+    copied, so a cycle finds it. A handle already stale is left as it is. -/
 partial def scopeSlot (id : Nat) : StateM ScopeCopy Nat := do
   let s ← get
-  if id < s.hm || s.heap.size ≤ id then return id
-  match s.slotMap[id - s.hm]? with
+  let idx := handleIdx id
+  if idx < s.hm || s.heap.size ≤ idx then return id
+  if (s.slotGens[idx]?.getD 0) != handleGen id then return id
+  match s.slotMap[idx - s.hm]? with
   | some (some nid) => return nid
   | _ =>
     let nid ← modifyGet fun s =>
-      let nid := s.hm + s.out.size
+      let nid := scopeHandle s.slotGens (s.hm + s.out.size)
       (nid, { s with out := s.out.push (.slist #[]),
-                     slotMap := s.slotMap.set! (id - s.hm) (some nid) })
-    let copied ← scopeSlotContents (s.heap[id]?.getD (.slist #[]))
-    modify fun s => { s with out := s.out.set! (nid - s.hm) copied }
+                     slotMap := s.slotMap.set! (idx - s.hm) (some nid) })
+    let copied ← scopeSlotContents (s.heap[idx]?.getD (.slist #[]))
+    modify fun s => { s with out := s.out.set! (handleIdx nid - s.hm) copied }
     return nid
 
 partial def scopeSlotContents (slot : Slot) : StateM ScopeCopy Slot := do
@@ -3958,21 +4023,23 @@ partial def scopeSlotContents (slot : Slot) : StateM ScopeCopy Slot := do
 
 partial def scopeFunc (fid : Nat) : StateM ScopeCopy Nat := do
   let s ← get
-  if fid < s.fm then return fid
-  match s.funcMap[fid - s.fm]? with
+  let idx := handleIdx fid
+  if idx < s.fm then return fid
+  if (s.funcGens[idx]?.getD 0) != handleGen fid then return fid
+  match s.funcMap[idx - s.fm]? with
   | some (some nfid) => return nfid
   | some none =>
     modifyGet fun s =>
-      let nfid := s.fm + s.moved.size
-      (nfid, { s with moved := s.moved.push fid,
-                      funcMap := s.funcMap.set! (fid - s.fm) (some nfid) })
+      let nfid := scopeHandle s.funcGens (s.fm + s.moved.size)
+      (nfid, { s with moved := s.moved.push idx,
+                      funcMap := s.funcMap.set! (idx - s.fm) (some nfid) })
   | none => return fid
 end
 
 def scopeRefsNew (hm fm : Nat) (v : Value) : Bool :=
   match v with
-  | .list id | .map id => hm ≤ id
-  | .func fid => fm ≤ fid
+  | .list id | .map id => hm ≤ handleIdx id
+  | .func fid => fm ≤ handleIdx fid
   | _ => false
 
 def scopeSlotRefsNew (hm fm : Nat) : Slot → Bool
@@ -3989,29 +4056,40 @@ def scopeInj (d : InjData) : StateM ScopeCopy InjData := do
     base := ← scopeValue d.base, extra := ← scopeValue d.extra,
     handler := ← scopeFunc d.handler }
 
+/-- Every index from `lo` up to `hi` moves to its next generation. -/
+def scopeBump (gens : Array Nat) (lo hi : Nat) : Array Nat := Id.run do
+  let mut g := gens
+  while g.size < hi do g := g.push 0
+  for i in [lo:hi] do g := g.set! i (g[i]! + 1)
+  return g
+
 /-- Run `act`, then truncate the node heap, the two registries and the
     injection arena back to their sizes before it ran. The result, and every
     node, function or injection something older still reaches, is first
     copied to the slots just above the mark, so every handle that survives
-    the scope resolves. A closure that captured a node made inside the scope
-    keeps the old handle. If `act` throws, nothing is released. -/
+    the scope resolves. Every released index moves to its next generation,
+    so a handle kept anywhere else, such as in a closure or an `IO.Ref`,
+    raises when it is next used. If `act` throws, nothing is released. -/
 def scope (act : SIO Value) : SIO Value := do
   let ctx ← read
   let hm := (← ctx.valueHeap.get).size
   let fm := (← ctx.funcReg.get).size
   let mm := (← ctx.modifyReg.get).size
   let im := (← ctx.injHeap.get).size
-  let res ← act
+  ctx.scopeDepth.modify (· + 1)
+  let res ← try act finally ctx.scopeDepth.modify (· - 1)
   let heap ← ctx.valueHeap.get
   let nfuncs := (← ctx.funcReg.get).size
   let injs ← ctx.injHeap.get
   -- An older injection that names a newer one keeps the whole arena.
-  let keepInj := (injs.extract 0 im).any fun d => d.prior.any (im ≤ ·)
+  let keepInj := (injs.extract 0 im).any fun d => d.prior.any (im ≤ handleIdx ·)
   let kept := injs.extract 0 (if keepInj then injs.size else im)
-  let keepMod := kept.any fun d => d.modify.any (mm ≤ ·)
+  let keepMod := kept.any fun d => d.modify.any (mm ≤ handleIdx ·)
   let st0 : ScopeCopy := {
-    heap, hm, slotMap := Array.replicate (heap.size - hm) none, out := #[],
-    fm, funcMap := Array.replicate (nfuncs - fm) none, moved := #[] }
+    heap, hm, slotGens := ← ctx.slotGen.get,
+    slotMap := Array.replicate (heap.size - hm) none, out := #[],
+    fm, funcGens := ← ctx.funcGen.get,
+    funcMap := Array.replicate (nfuncs - fm) none, moved := #[] }
   let copy : StateM ScopeCopy (Value × Array (Nat × Slot) × Array InjData) := do
     let r ← scopeValue res
     let mut updates := #[]
@@ -4026,11 +4104,17 @@ def scope (act : SIO Value) : SIO Value := do
   for (i, slot) in updates do
     base := base.set! i slot
   ctx.valueHeap.set (base ++ st.out)
+  ctx.slotGen.set (scopeBump st.slotGens hm heap.size)
   let funcs ← ctx.funcReg.get
   ctx.funcReg.set ((funcs.extract 0 fm) ++ st.moved.filterMap (funcs[·]?))
+  ctx.funcGen.set (scopeBump st.funcGens fm nfuncs)
   ctx.injHeap.set newInjs
+  unless keepInj do
+    ctx.injGen.modify (scopeBump · im injs.size)
   unless keepMod do
+    let nmods := (← ctx.modifyReg.get).size
     ctx.modifyReg.modify (·.extract 0 mm)
+    ctx.modifyGen.modify (scopeBump · mm nmods)
   pure r
 
 -- ---------------------------------------------------------------------------
@@ -4044,7 +4128,10 @@ def mkCtx : IO Ctx := do
   let ctx : Ctx := {
     valueHeap := ← IO.mkRef #[], funcReg := ← IO.mkRef #[],
     modifyReg := ← IO.mkRef #[], injHeap := ← IO.mkRef #[],
-    dummyInj := ← IO.mkRef none, injectHandlerFid := ← IO.mkRef 0 }
+    dummyInj := ← IO.mkRef none, injectHandlerFid := ← IO.mkRef 0,
+    slotGen := ← IO.mkRef #[], funcGen := ← IO.mkRef #[],
+    modifyGen := ← IO.mkRef #[], injGen := ← IO.mkRef #[],
+    scopeDepth := ← IO.mkRef 0 }
   let setup : SIO Unit := do
     let fid ← registerFunc injectHandler
     (← read).injectHandlerFid.set fid

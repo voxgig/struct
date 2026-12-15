@@ -473,6 +473,73 @@ def runScopeLocal : SIO Unit := do
     expectOk ((← getpath inner (.str "n.deep")) == .bool true)
       "a nested result did not survive both scopes"
 
+  -- Each stale handle is read only after a later allocation has reused its
+  -- index, which is where an unchecked heap answers with another node.
+  let stale := "used after the scope"
+  runLocal "scope.stale-node-raises" do
+    let held ← IO.mkRef Value.noval
+    let _ ← scope do
+      held.set (← jm [.str "k", .str "inner"])
+      pure .noval
+    let other ← jm [.str "k", .str "other"]
+    let h ← held.get
+    expectOk (← raisesWith (getprop h (.str "k")) stale)
+      "a node kept past its scope was read without raising"
+    expectOk (← raisesWith (setprop h (.str "k") (.num 1.0)) stale)
+      "a node kept past its scope was written without raising"
+    expectOk ((← getprop other (.str "k")) == .str "other")
+      "the node now at that index does not read as itself"
+    let outside ← jm [.str "k", .str "outside"]
+    held.set outside
+    let _ ← scope (jm [.str "k", .str "made"])
+    expectOk ((← getprop (← held.get) (.str "k")) == .str "outside")
+      "a node made outside every scope did not read after one"
+
+  runLocal "scope.stale-func-raises" do
+    let held ← IO.mkRef 0
+    let _ ← scope do
+      held.set (← registerFunc fun _ _ _ _ => pure (.str "inner"))
+      pure .noval
+    let _ ← registerFunc fun _ _ _ _ => pure (.str "other")
+    let inj ← getDummyInj
+    expectOk (← raisesWith (callFunc (← held.get) inj .noval "" .noval) stale)
+      "a function id kept past its scope was called without raising"
+    let outside ← registerFunc fun _ _ _ _ => pure (.str "outside")
+    let _ ← scope (do let _ ← registerFunc fun _ _ _ _ => pure .noval; pure .noval)
+    expectOk ((← callFunc outside inj .noval "" .noval) == .str "outside")
+      "a function registered outside every scope did not call after one"
+
+  runLocal "scope.survivors-resolve" do
+    let old ← jm [.str "k", .noval]
+    let out ← scope do
+      let _ ← setprop old (.str "k") (← jm [.str "via", .str "older"])
+      jm [.str "via", .str "result"]
+    let _ ← scope (do let _ ← jm [.str "filler", .num 1.0]; pure .noval)
+    let _ ← jm [.str "filler", .num 2.0]
+    expectOk ((← getprop out (.str "via")) == .str "result")
+      "a handle that left through the result did not resolve"
+    expectOk ((← getpath old (.str "k.via")) == .str "older")
+      "a handle that left through an older node did not resolve"
+
+  runLocal "scope.client-built-inside" do
+    let call ← IO.mkRef (fun (_ : Unit) => (pure .noval : SIO Value))
+    let _ ← scope do
+      let config ← jm [.str "base", .str "http://x", .str "entity",
+        ← jm [.str "planet", ← jm [.str "op", ← jt [.str "load"]]]]
+      let client ← jm [.str "config", config]
+      call.set fun _ => getpath client (.str "config.entity.planet.op.0")
+      pure .noval
+    let _ ← jm [.str "config", ← jm [.str "base", .str "elsewhere"]]
+    expectOk (← raisesWith ((← call.get) ()) stale)
+      "a client built inside a scope was used after it without raising"
+    let call2 ← IO.mkRef (fun (_ : Unit) => (pure .noval : SIO Value))
+    let client2 ← jm [.str "config", ← jm [.str "base", .str "kept"]]
+    let _ ← scope do
+      call2.set fun _ => getpath client2 (.str "config.base")
+      jm [.str "made", .bool true]
+    expectOk ((← (← call2.get) ()) == .str "kept")
+      "a client built outside the scope did not work after it"
+
 def runAll (spec : Value) : SIO Unit := do
   let g := getpropRawPub spec
   let condenses ← g "condense"

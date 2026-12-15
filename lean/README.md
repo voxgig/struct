@@ -53,7 +53,8 @@ def demo : IO Unit := do
   `transform` or `validate` in a loop grows it without bound. Wrap each call
   in `scope`, as in `let out ← scope (transform data spec)`: the slots the
   call made are released when it returns, and a node result is copied out
-  first.
+  first. A handle kept anywhere else, such as in an `IO.Ref` or a closure,
+  raises when it is used after the scope ends.
 
 ## Layout
 
