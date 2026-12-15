@@ -653,7 +653,8 @@ $MERGE   $EACH    $PACK    $REF     $FORMAT  $APPLY
 ```
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
-$NOF   $ALL    $LEN      $RANGE    $LIKE      $REST
+$NOF   $ALL    $LEN      $RANGE    $LIKE      $REST     $KEYS
+$MATCH $CONTAINS $UNIQUE  $IF       $DEFS
 ```
 
 `` []any{"`$NOF`", n, spec, …} `` holds when as many specs admit the value as
@@ -678,6 +679,38 @@ compile, such as a lookahead, is an invalid pattern rather than a panic.
 `` "`$REST`": spec `` in a map spec checks each key the spec does not name;
 `` []any{"`$REST`", spec} `` as a list spec's last item checks each item
 after the named ones.
+
+`` "`$KEYS`": spec `` in a map spec checks every key name of the data map as a
+string the spec admits, and neither opens nor closes the map.
+`` "`$MATCH`": map[string]any{pattern: spec, …} `` checks the value of each key
+the spec does not name against the spec of every pattern that finds the key,
+compiled with `regexp` as for `$LIKE`. A map spec with `$MATCH` is closed to
+other keys unless `$OPEN` or `$REST` opens it, and `$MATCH` beside `$CHILD`
+fails before any data is read:
+
+```go
+spec := map[string]any{
+	"id":       "`$INTEGER`",
+	"`$MATCH`": map[string]any{"^x-": "`$STRING`"},
+}
+_, err := voxgigstruct.Validate(map[string]any{"id": 1, "x-trace": 7}, spec)
+// err: Invalid data: Expected field x-trace to be string, but found integer: 7.
+```
+
+`` []any{"`$CONTAINS`", n, spec} `` holds when the value is a list and the
+number of its items the spec admits is within `n`, a count written as for
+`$NOF`. `` []any{"`$UNIQUE`"} `` holds when no two items of a list are equal,
+by the equality `$EXACT` uses, so `` []any{"a", "b", "a"} `` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
+`` []any{"`$UNIQUE`", "id"} `` compares the values the map items hold at `id`,
+and an item without the key is not compared.
+
+`` []any{"`$IF`", cond, then, else?} `` validates the value against `then` when
+`cond`, read as a `Select` query, admits it, and otherwise against `else`, if
+given. `` "`$DEFS`": map[string]any{name: spec, …} `` in a map spec holds specs
+for `$REF` to name, as `` "`$DEFS`.name" ``, and is never matched against the
+data. The language-neutral
+[How-to guides](../DOCS.md#2-how-to-guides) show each of the six at work.
 
 A spec that names a checker `Validate` does not define is rejected before any
 data is read, and nothing is validated: `Validate` returns a copy of the data

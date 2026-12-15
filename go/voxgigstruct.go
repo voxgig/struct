@@ -3666,7 +3666,7 @@ var validate_CHILD Injector = func(
 		}
 
 		// For each key in tval, clone the child into parent
-		ckeys := KeysOf(tval)
+		ckeys := _ownkeys(inj, tval)
 		for _, ckey := range ckeys {
 			SetProp(inj.Parent, ckey, Clone(child))
 			inj.Keys.Append(ckey)
@@ -3753,7 +3753,7 @@ var validate_REST Injector = func(
 		tval := GetProp(inj.Dparent, inj.Path.List[len(inj.Path.List)-2])
 
 		if IsMap(tval) {
-			for _, ckey := range KeysOf(tval) {
+			for _, ckey := range _ownkeys(inj, tval) {
 				if !slices.Contains(inj.Keys.List, ckey) {
 					SetProp(inj.Parent, ckey, Clone(resttm))
 					inj.Keys.Append(ckey)
@@ -3803,12 +3803,105 @@ func _restmsg(path []string, problem string) string {
 	return "The $REST validator at field " + Pathify(path) + problem
 }
 
+// The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+// Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+var validate_MATCH Injector = func(
+	inj *Injection,
+	_val any,
+	ref *string,
+	store any,
+) any {
+	path := inj.Path.List
+
+	if M_KEYPRE != inj.Mode {
+		inj.Errs.Append(_keyonlymsg("$MATCH", path))
+		return nil
+	}
+
+	matchtm := _lookup(inj.Parent, inj.Key)
+	tval := GetProp(inj.Dparent, path[len(path)-2])
+	field := "The $MATCH validator at field " + Pathify(path, 1, 1)
+
+	inj.setval(nil)
+
+	// Patterns name keys, so the map is closed even when they find none.
+	inj.Prior.Named = true
+
+	if !IsMap(matchtm) {
+		inj.Errs.Append(field + " must be a map of patterns.")
+		return nil
+	}
+
+	pats := KeysOf(matchtm)
+	likes := make([]*regexp.Regexp, 0, len(pats))
+	for _, pat := range pats {
+		like := _likere(pat)
+		if nil == like {
+			inj.Errs.Append(field + " has an invalid pattern: " + pat + ".")
+			return nil
+		}
+		likes = append(likes, like)
+	}
+
+	if IsMap(tval) {
+		for _, ckey := range _ownkeys(inj, tval) {
+			if slices.Contains(inj.Keys.List, ckey) {
+				continue
+			}
+
+			found := []any{}
+			for pI, pat := range pats {
+				if likes[pI].MatchString(ckey) {
+					found = append(found, Clone(_lookup(matchtm, pat)))
+				}
+			}
+
+			if 0 < len(found) {
+				if 1 == len(found) {
+					SetProp(inj.Parent, ckey, found[0])
+				} else {
+					SetProp(inj.Parent, ckey, append([]any{"`$ALL`"}, found...))
+				}
+				inj.Keys.Append(ckey)
+			}
+		}
+	}
+
+	return nil
+}
+
+// Definitions a $REF can name, which the data is never matched against:
+// { '`$DEFS`': { name: spec, ... } }.
+var validate_DEFS Injector = func(
+	inj *Injection,
+	_val any,
+	ref *string,
+	store any,
+) any {
+	if M_KEYPRE != inj.Mode {
+		inj.Errs.Append(_keyonlymsg("$DEFS", inj.Path.List))
+		return nil
+	}
+
+	inj.setval(nil)
+	return nil
+}
+
+func _keyonlymsg(name string, path []string) string {
+	return "The " + name + " validator at field " + Pathify(path, 1) + " must be a key of a map."
+}
+
 // Set after Validate is defined: these validators call Validate.
 var validate_NOF Injector
 var validate_ALL Injector
 var validate_LEN Injector
 var validate_RANGE Injector
 var validate_LIKE Injector
+
+var validate_KEYS Injector
+var validate_CONTAINS Injector
+var validate_UNIQUE Injector
+var validate_IF Injector
 
 // Forward declaration for validate_EXACT
 var validate_EXACT Injector
@@ -3864,6 +3957,130 @@ func init_validate_count() {
 		store any,
 	) any {
 		return _validatebound(inj, store, "$LIKE")
+	}
+
+	// Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+	validate_KEYS = func(
+		inj *Injection,
+		_val any,
+		ref *string,
+		store any,
+	) any {
+		path := inj.Path.List
+
+		if M_KEYPRE != inj.Mode {
+			inj.Errs.Append(_keyonlymsg("$KEYS", path))
+			return nil
+		}
+
+		keyspec := denoval(_lookup(inj.Parent, inj.Key))
+		tval := GetProp(inj.Dparent, path[len(path)-2])
+
+		if IsMap(tval) {
+			for _, ckey := range _ownkeys(inj, tval) {
+				if !_admits(ckey, keyspec, inj, store) {
+					inj.Errs.Append("Expected key " + ckey +
+						" at field " + Pathify(path, 1, 1) +
+						" to match " + _specdesc(keyspec) + ".")
+				}
+			}
+		}
+
+		inj.setval(nil)
+		return nil
+	}
+
+	// The number of a list's items that a spec admits is within a count:
+	// ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+	validate_CONTAINS = func(
+		inj *Injection,
+		_val any,
+		ref *string,
+		store any,
+	) any {
+		return _validateitems(inj, store, "$CONTAINS")
+	}
+
+	// No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+	// its map items hold equal values there: ['`$UNIQUE`', key].
+	validate_UNIQUE = func(
+		inj *Injection,
+		_val any,
+		ref *string,
+		store any,
+	) any {
+		return _validateitems(inj, store, "$UNIQUE")
+	}
+
+	// The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+	// condition admits the value. The condition is read as a select query is.
+	validate_IF = func(
+		inj *Injection,
+		_val any,
+		ref *string,
+		store any,
+	) any {
+		if M_VAL != inj.Mode {
+			return nil
+		}
+
+		if !IsList(inj.Parent) || 0 != inj.KeyI {
+			inj.Errs.Append("The $IF validator at field " +
+				Pathify(inj.Path.List, 1, 1) +
+				" must be the first element of an array.")
+			return nil
+		}
+
+		cval := _slotval(inj)
+		prior := inj.Prior
+		nargs := Size(inj.Parent) - 1
+
+		inj.KeyI = len(inj.Keys.List)
+
+		if nargs < 2 || 3 < nargs {
+			_setslot(inj, cval)
+			inj.Errs.Append("The $IF validator at field " +
+				Pathify(inj.Path.List, 1, 1) +
+				" must have a condition, a spec, and at most one other spec.")
+			return SKIP
+		}
+
+		admitted := _admitsquery(cval, denoval(_lookup(inj.Parent, 1)), inj, store)
+
+		// Without an else, a value the condition refuses stands as it is.
+		if !admitted && 2 == nargs {
+			_setslot(inj, cval)
+			return SKIP
+		}
+
+		branchI := 3
+		if admitted {
+			branchI = 2
+		}
+		branch := CloneFlags(denoval(_lookup(inj.Parent, branchI)), map[string]bool{"wrap": true})
+
+		// The branch takes this list's place and is validated there. Neither this
+		// pass nor this element leaves a value for modify to check.
+		prior.Modify = nil
+
+		if nil == prior.Prior {
+			// A root has no enclosing loop to inject the branch, so validate it here.
+			vstore, _ := Merge([]any{map[string]any{}, store}, 1).(map[string]any)
+			if nil == vstore {
+				vstore = map[string]any{}
+			}
+			vstore[S_DTOP] = cval
+			if nil != inj.Meta {
+				vstore["meta"] = inj.Meta
+			}
+			out, _ := Validate(cval, branch, &Injection{Extra: vstore, Errs: inj.Errs})
+			_setslot(inj, out)
+		} else {
+			_setslot(inj, branch)
+			prior.KeyI--
+		}
+
+		return SKIP
 	}
 }
 
@@ -4229,6 +4446,134 @@ func _inrange(bound any, val any) bool {
 		(!haslt || v < lt)
 }
 
+// A spec as an error message shows it.
+func _specdesc(spec any) string {
+	return _valdesc([]any{spec})
+}
+
+// The list directives that read a list's items.
+func _validateitems(inj *Injection, store any, name string) any {
+	if M_VAL != inj.Mode {
+		return nil
+	}
+
+	if !IsList(inj.Parent) || 0 != inj.KeyI {
+		inj.Errs.Append("The " + name + " validator at field " +
+			Pathify(inj.Path.List, 1, 1) +
+			" must be the first element of an array.")
+		return nil
+	}
+
+	cval := _slotval(inj)
+
+	inj.KeyI = len(inj.Keys.List)
+
+	// As for the counting directives: SKIP keeps inject off the detached list.
+	_setslot(inj, cval)
+
+	inj.Path.List = inj.Path.List[:len(inj.Path.List)-1]
+
+	field := "The " + name + " validator at field " + Pathify(inj.Path.List, 1)
+	nargs := Size(inj.Parent) - 1
+	contains := "$CONTAINS" == name
+
+	if contains && 2 != nargs {
+		inj.Errs.Append(field + " must have a count and one spec.")
+		return SKIP
+	} else if !contains && 1 < nargs {
+		inj.Errs.Append(field + " must have at most one key.")
+		return SKIP
+	}
+
+	arg := _lookup(inj.Parent, 1)
+	items, _ := _asList(cval)
+	numitems := len(items)
+	lo, hi, countdesc := 0, 0, ""
+	validarg := false
+	argname := "key"
+	if contains {
+		lo, hi, countdesc = _nofcount(arg, numitems)
+		validarg = "" != countdesc
+		argname = "count"
+	} else {
+		skey, isstr := arg.(string)
+		validarg = 0 == nargs || (isstr && S_MT != skey)
+	}
+
+	if !validarg {
+		inj.Errs.Append(field + " has an invalid " + argname + ": " + Stringify(denoval(arg)) + ".")
+		return SKIP
+	}
+
+	found := denoval(cval)
+	if !IsList(cval) {
+		inj.Errs.Append(_invalidTypeMsg(inj.Path.List, S_list, Typename(Typify(found)), found, "V0510"))
+		return SKIP
+	}
+
+	if contains {
+		tval := denoval(_lookup(inj.Parent, 2))
+
+		admitted := 0
+		for iI := 0; iI < numitems; iI++ {
+			left := numitems - iI
+
+			// Stop once the items left cannot change the verdict.
+			if hi < admitted || admitted+left < lo || (lo <= admitted && admitted+left <= hi) {
+				break
+			}
+
+			if _admits(items[iI], tval, inj, store) {
+				admitted++
+			}
+		}
+
+		if admitted < lo || hi < admitted {
+			needtype := "a list containing " + countdesc + " of " + _specdesc(tval)
+			inj.Errs.Append(_invalidTypeMsg(inj.Path.List, needtype, Typename(Typify(found)), found, "V0520"))
+		}
+
+		return SKIP
+	}
+
+	// The values to compare, and the item each came from. With a key, an item
+	// that lacks it is not compared.
+	ukey, _ := arg.(string)
+	uvals := []any{}
+	uitems := []int{}
+	for iI, item := range items {
+		if 0 == nargs {
+			uvals = append(uvals, item)
+			uitems = append(uitems, iI)
+		} else if !IsMap(item) {
+			ipath := append(append(make([]string, 0, len(inj.Path.List)+1), inj.Path.List...), StrKey(iI))
+			inj.Errs.Append(_invalidTypeMsg(ipath, S_map, Typename(Typify(item)), item, "V0610"))
+		} else if uval := _lookup(item, ukey); NOVAL != uval {
+			uvals = append(uvals, uval)
+			uitems = append(uitems, iI)
+		}
+	}
+
+	for bI := 1; bI < len(uvals); bI++ {
+		for aI := 0; aI < bI; aI++ {
+			if _deepequal(uvals[aI], uvals[bI]) {
+				what := ukey
+				if 0 == nargs {
+					what = "items"
+				}
+				inj.Errs.Append("Expected unique " + what +
+					" at field " + Pathify(inj.Path.List, 1) +
+					", but " + strconv.Itoa(uitems[aI]) +
+					" and " + strconv.Itoa(uitems[bI]) +
+					" are both: " + Stringify(uvals[bI]) + ".")
+				return SKIP
+			}
+		}
+	}
+
+	return SKIP
+}
+
 func makeValidation(exact bool) Modify {
 	return func(
 		val any,
@@ -4281,7 +4626,7 @@ func makeValidation(exact bool) Modify {
 				return
 			}
 
-			ckeys := KeysOf(cval)
+			ckeys := _ownkeys(inj, cval)
 			pkeys := KeysOf(pval)
 
 			// Only a spec written as {} is open, even if named keys resolved away.
@@ -4337,23 +4682,6 @@ func makeValidation(exact bool) Modify {
 				}
 				inj.Errs.Append("Value " + pathmsg + fmt.Sprintf("%v", cval) +
 					" should equal " + fmt.Sprintf("%v", pval) + ".")
-			} else if pval == nil {
-				// Both nil: in Go, nil represents both null and undefined.
-				// For exact matching (Select), verify the key actually exists in the data.
-				keyExists := false
-				if m, ok := inj.Dparent.(map[string]any); ok {
-					if keyStr, ok := key.(string); ok {
-						_, keyExists = m[keyStr]
-					}
-				}
-				if !keyExists {
-					pathmsg := ""
-					if len(inj.Path.List) > 1 {
-						pathmsg = "at field " + Pathify(inj.Path.List, 1) + ": "
-					}
-					inj.Errs.Append("Value " + pathmsg + "undefined" +
-						" should equal " + fmt.Sprintf("%v", pval) + ".")
-				}
 			}
 		} else {
 			// Spec value was a default, copy over data
@@ -4459,6 +4787,12 @@ func Validate(
 		"$RANGE":    validate_RANGE,
 		"$LIKE":     validate_LIKE,
 		"$REST":     validate_REST,
+		"$KEYS":     validate_KEYS,
+		"$MATCH":    validate_MATCH,
+		"$CONTAINS": validate_CONTAINS,
+		"$UNIQUE":   validate_UNIQUE,
+		"$IF":       validate_IF,
+		"$DEFS":     validate_DEFS,
 	}
 
 	// Add any extra validation commands
@@ -4804,6 +5138,12 @@ func validateCollectExact(
 		"$RANGE":    validate_RANGE,
 		"$LIKE":     validate_LIKE,
 		"$REST":     validate_REST,
+		"$KEYS":     validate_KEYS,
+		"$MATCH":    validate_MATCH,
+		"$CONTAINS": validate_CONTAINS,
+		"$UNIQUE":   validate_UNIQUE,
+		"$IF":       validate_IF,
+		"$DEFS":     validate_DEFS,
 	}
 
 	for k, fn := range extra {
@@ -4819,7 +5159,7 @@ func validateCollectExact(
 		return
 	}
 
-	meta := map[string]any{S_BEXACT: true}
+	meta := map[string]any{S_BEXACT: true, S_BKEY: true}
 	TransformModifyHandler(data, spec, store, makeValidation(true), _validatehandler, errs, meta)
 }
 
@@ -4887,14 +5227,22 @@ func Select(children any, query any) []any {
 
 // Open every map in a select query, so a child may hold keys the query does
 // not name, but leave a directive's literals as written: what $EXACT
-// compares, and the count or bound of $NOF, $LEN and $RANGE.
+// compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+// maps $MATCH and $DEFS hold are not specs, though their members are.
 func _openquery(q any) {
 	if m, ok := q.(map[string]any); ok {
 		if nil == m[S_BOPEN] {
 			m[S_BOPEN] = true
 		}
-		for _, v := range m {
-			_openquery(v)
+		for _, key := range KeysOf(m) {
+			holder, isholder := m[key].(map[string]any)
+			if isholder && ("`$MATCH`" == key || "`$DEFS`" == key) {
+				for _, hkey := range KeysOf(holder) {
+					_openquery(holder[hkey])
+				}
+			} else {
+				_openquery(m[key])
+			}
 		}
 	} else if IsList(q) {
 		list := _listify(q)
@@ -4903,7 +5251,7 @@ func _openquery(q any) {
 			head, _ = list[0].(string)
 		}
 		exact := S_BEXACT == head
-		bounded := "`$NOF`" == head || "`$LEN`" == head || "`$RANGE`" == head
+		bounded := "`$NOF`" == head || "`$LEN`" == head || "`$RANGE`" == head || "`$CONTAINS`" == head
 		for i, v := range list {
 			literal := 0 < i && (exact || (bounded && 1 == i))
 			if !literal {
@@ -5470,8 +5818,13 @@ func _checknames(spec any, store map[string]any, path []string, errs *ListRef[an
 	}
 
 	restkey := "`$REST`"
-	if IsMap(spec) && NOVAL != _lookup(spec, restkey) && NOVAL != _lookup(spec, "`$CHILD`") {
-		errs.Append(_restmsg(path, " cannot be used with $CHILD."))
+	if IsMap(spec) && NOVAL != _lookup(spec, "`$CHILD`") {
+		if NOVAL != _lookup(spec, restkey) {
+			errs.Append(_restmsg(path, " cannot be used with $CHILD."))
+		}
+		if NOVAL != _lookup(spec, "`$MATCH`") {
+			errs.Append("The $MATCH validator at field " + Pathify(path) + " cannot be used with $CHILD.")
+		}
 	}
 
 	lastkey := StrKey(Size(spec) - 1)
@@ -5609,9 +5962,19 @@ func _keeps(val any, out any) bool {
 	return true
 }
 
+// The keys of a data map that are its own. The $KEY that select tags each
+// child with is not one of them, though a query can still name it.
+func _ownkeys(inj *Injection, val any) []string {
+	keys := KeysOf(val)
+	if tagged, _ := inj.Meta[S_BKEY].(bool); tagged {
+		return slices.DeleteFunc(keys, func(k string) bool { return S_DKEY == k })
+	}
+	return keys
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
-func _admits(val any, spec any, inj *Injection, store any) bool {
+func _admits(val any, spec any, inj *Injection, store any, meta ...map[string]any) bool {
 	terrs := ListRefCreate[any]()
 
 	vstore, _ := Merge([]any{map[string]any{}, store}, 1).(map[string]any)
@@ -5621,13 +5984,32 @@ func _admits(val any, spec any, inj *Injection, store any) bool {
 	vstore[S_DTOP] = val
 
 	// Validate reads its meta from extra.
-	if nil != inj.Meta {
-		vstore["meta"] = inj.Meta
+	vmeta := inj.Meta
+	if 0 < len(meta) && nil != meta[0] {
+		vmeta = meta[0]
+	}
+	if nil != vmeta {
+		vstore["meta"] = vmeta
 	}
 
 	out, _ := Validate(val, spec, &Injection{Extra: vstore, Errs: terrs})
 
 	return 0 == len(terrs.List) && _keeps(val, out)
+}
+
+// A condition admits a value as a select query would: its maps are open and
+// its literals are what the value has to equal.
+func _admitsquery(val any, cond any, inj *Injection, store any) bool {
+	query := Clone(cond)
+	_openquery(query)
+
+	meta := map[string]any{}
+	for k, v := range inj.Meta {
+		meta[k] = v
+	}
+	meta[S_BEXACT] = true
+
+	return _admits(val, query, inj, store, meta)
 }
 
 // The bounds of a $NOF count, and the words for it, which are "" when the
