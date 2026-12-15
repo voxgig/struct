@@ -152,7 +152,7 @@
          pathify join merge walk getpath setpath inject _injectstr _lookup
          strkey flatten filter getdef haskey escre
          re_compile re_find re_find_all re_replace re_test
-         _injecthandler _validatehandler _invalidTypeMsg _openquery _ownkeys _keyonlymsg _specdesc
+         _injecthandler _validatehandler _invalidTypeMsg _openquery _ownkeys _tagged _keyonlymsg _specdesc
          inj-descend inj-child inj-setval
          checkPlacement injectorArgs injectChild
          validate transform select jsonify FORMATTER
@@ -1606,13 +1606,18 @@
                                 akeys bkeys)))))))
 
 ;; Every member val has is in out, unchanged. A member only out has is a
-;; default the spec supplied, and is ignored.
-(defn- _keeps [val out]
-  (if (or (zero? (bit-and (bit-or T_list T_map) (typify val)))
-          (not= (islist val) (islist out))
-          (not (isnode out)))
-    (_deepequal val out)
-    (every? (fn [k] (and (_holds out k) (_keeps (_lookup val k) (_lookup out k)))) (keysof val))))
+;; default the spec supplied, and is ignored. So is the tag of a tagged
+;; record, which a closed spec passes over and does not give back.
+(defn- _keeps
+  ([val out] (_keeps val out false))
+  ([val out tagged]
+   (if (or (zero? (bit-and (bit-or T_list T_map) (typify val)))
+           (not= (islist val) (islist out))
+           (not (isnode out)))
+     (_deepequal val out)
+     (every? (fn [k] (or (and tagged (= S-DKEY k))
+                         (and (_holds out k) (_keeps (_lookup val k) (_lookup out k)))))
+             (keysof val)))))
 
 ;; A spec admits a value when validating the value against it finds no error
 ;; and gives back the value as it is. Any output keeps an absent value, which
@@ -1624,9 +1629,10 @@
          terrs (alist)
          vstore (merge (alist-of [(lhm) store]) 1)]
      (.put ^Map vstore S-DTOP tval)
-     (let [out (validate tval spec (doto (lhm) (.put "extra" vstore) (.put "errs" terrs)
-                                     (.put "meta" (getdef meta (ig inj :meta)))))]
-       (and (zero? (size terrs)) (or (not held) (_keeps val out)))))))
+     (let [vmeta (getdef meta (ig inj :meta))
+           out (validate tval spec (doto (lhm) (.put "extra" vstore) (.put "errs" terrs)
+                                     (.put "meta" vmeta)))]
+       (and (zero? (size terrs)) (or (not held) (_keeps val out (_tagged vmeta val))))))))
 
 ;; A condition admits a value as a select query would: its maps are open and
 ;; its literals are what the value has to equal.
@@ -1637,13 +1643,19 @@
     (setprop meta S-BEXACT true)
     (_admits val held query inj store meta)))
 
-;; The keys of a data map that are its own. The $KEY that select tags each
-;; child with is not one of them, though a query can still name it.
+;; The keys of a data map that are its own. The $KEY that select tags a
+;; record with is not one of the record's, though a query can still name it.
 (defn- _ownkeys [inj val]
   (let [keys (keysof val)]
-    (if (true? (getprop (ig inj :meta) S-BKEY))
+    (if (_tagged (ig inj :meta) val)
       (vec (remove #(= S-DKEY %) keys))
       keys)))
+
+;; A value is the record select tagged when it equals the one meta holds.
+;; No part of a record equals the whole, so a map inside it never is.
+(defn- _tagged [meta val]
+  (let [record (getprop meta S-BKEY)]
+    (boolean (and (some? record) (haskey val S-DKEY) (_deepequal val record)))))
 
 ;; The bounds of a $NOF count, and the words for it, which are absent when
 ;; the count is invalid. Without a max, the bound is the number of specs.
@@ -1848,7 +1860,10 @@
 
                 ;; size counts a string in UTF-16 units, not code points.
                 (not (cond
-                       islen (let [len (if (string? cval) (.codePointCount ^String cval 0 (.length ^String cval)) (size cval))]
+                       islen (let [len (cond
+                                         (string? cval) (.codePointCount ^String cval 0 (.length ^String cval))
+                                         (ismap cval) (count (_ownkeys inj cval))
+                                         :else (size cval))]
                                (and (<= lo len) (or (== -1 hi) (<= len hi))))
                        islike (re_test like cval)
                        :else (_inrange bound cval)))
@@ -2337,11 +2352,14 @@
                   (.put "$AND" select_AND) (.put "$OR" select_OR) (.put "$NOT" select_NOT)
                   (.put "$GT" select_CMP) (.put "$LT" select_CMP) (.put "$GTE" select_CMP)
                   (.put "$LTE" select_CMP) (.put "$LIKE" select_CMP))
-          q (clone query)]
+          q (clone query)
+          meta (doto (lhm) (.put S-BEXACT true))]
       (_openquery q)
       (doseq [child children]
         (let [errs (alist)
-              injdef (doto (lhm) (.put "errs" errs) (.put "meta" (doto (lhm) (.put S-BEXACT true) (.put S-BKEY true))) (.put "extra" extra))]
+              injdef (doto (lhm) (.put "errs" errs) (.put "meta" meta) (.put "extra" extra))]
+          ;; The record whose $KEY is the tag, and no key of its own.
+          (setprop meta S-BKEY child)
           (validate child (clone q) injdef)
           (when (= (size errs) 0) (.add results child))))
       results)))
