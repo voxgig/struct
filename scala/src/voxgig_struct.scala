@@ -1592,7 +1592,7 @@ object struct {
         // _validation reports the mismatch, once.
         Noval
       } else {
-        keysof(tval).foreach { ckey => setprop(parent, VStr(ckey), clone(childtm)); setprop(keys, VNum(size(keys).toDouble), VStr(ckey)) }
+        ownkeys(inj, tval).foreach { ckey => setprop(parent, VStr(ckey), clone(childtm)); setprop(keys, VNum(size(keys).toDouble), VStr(ckey)) }
         delprop(parent, key); Noval
       }
     } else if (inj.mode == M_VAL) {
@@ -1632,7 +1632,7 @@ object struct {
     if (inj.mode == M_KEYPRE) {
       val resttm = lookup_(parent, key)
       val tval = getprop(inj.dparent, getelem(path, VNum(-2.0)))
-      if (ismap(tval)) keysof(tval).foreach { ckey =>
+      if (ismap(tval)) ownkeys(inj, tval).foreach { ckey =>
         val named = keys match { case VList(b) => b.contains(VStr(ckey)); case _ => false }
         if (!named) { setprop(parent, VStr(ckey), clone(resttm)); setprop(keys, VNum(size(keys).toDouble), VStr(ckey)) }
       }
@@ -1888,6 +1888,232 @@ object struct {
 
   private def numval(n: Value): Double = n match { case VNum(x) => x; case _ => 0.0 }
 
+  // Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+  private val validateKeys: Injector = (inj, _v, _r, store) => {
+    val path = inj.path
+    if (inj.mode != M_KEYPRE) {
+      pushErr(inj, keyonlymsg("$KEYS", path))
+      Noval
+    } else {
+      val keyspec = lookup_(inj.parent, inj.key)
+      val tval = getprop(inj.dparent, getelem(path, VNum(-2.0)))
+
+      if (ismap(tval)) ownkeys(inj, tval).foreach { ckey =>
+        if (!admits(VStr(ckey), keyspec, inj, store))
+          pushErr(inj, "Expected key " + ckey + " at field " + pathify(path, VNum(1.0), VNum(1.0)) + " to match " + specdesc(keyspec) + ".")
+      }
+
+      injSetval(inj, Noval)
+      Noval
+    }
+  }
+
+  // The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+  // Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+  private val validateMatch: Injector = (inj, _v, _r, _s) => {
+    val parent = inj.parent; val path = inj.path; val keys = inj.keys
+    if (inj.mode != M_KEYPRE) {
+      pushErr(inj, keyonlymsg("$MATCH", path))
+      Noval
+    } else {
+      val matchtm = lookup_(parent, inj.key)
+      val tval = getprop(inj.dparent, getelem(path, VNum(-2.0)))
+      val field = "The $MATCH validator at field " + pathify(path, VNum(1.0), VNum(1.0))
+
+      injSetval(inj, Noval)
+
+      // Patterns name keys, so the map is closed even when they find none.
+      inj.prior.foreach(_.named = true)
+
+      if (!ismap(matchtm)) pushErr(inj, field + " must be a map of patterns.")
+      else {
+        val pats = keysof(matchtm)
+        val likes = ArrayBuffer.empty[Value]
+        val bad = pats.find { pat =>
+          likere(VStr(pat)) match {
+            case Some(like) => likes += like; false
+            case None => true
+          }
+        }
+
+        bad match {
+          case Some(pat) => pushErr(inj, field + " has an invalid pattern: " + pat + ".")
+          case None =>
+            if (ismap(tval)) ownkeys(inj, tval).foreach { ckey =>
+              val named = keys match { case VList(b) => b.contains(VStr(ckey)); case _ => false }
+              if (!named) {
+                val found = pats.indices
+                  .filter(pI => re_test(likes(pI), VStr(ckey)) == VBool(true))
+                  .map(pI => clone(lookup_(matchtm, VStr(pats(pI)))))
+
+                if (found.nonEmpty) {
+                  setprop(parent, VStr(ckey), if (found.length == 1) found.head else mkList(VStr("`$ALL`") +: found))
+                  setprop(keys, VNum(size(keys).toDouble), VStr(ckey))
+                }
+              }
+            }
+        }
+      }
+      Noval
+    }
+  }
+
+  // Definitions a $REF can name, which the data is never matched against:
+  // { '`$DEFS`': { name: spec, ... } }.
+  private val validateDefs: Injector = (inj, _v, _r, _s) => {
+    if (inj.mode != M_KEYPRE) pushErr(inj, keyonlymsg("$DEFS", inj.path))
+    else injSetval(inj, Noval)
+    Noval
+  }
+
+  private def keyonlymsg(name: String, path: Value): String =
+    "The " + name + " validator at field " + pathify(path, VNum(1.0)) + " must be a key of a map."
+
+  // A spec as an error message shows it.
+  private def specdesc(spec: Value): String = replaceTransformNames(stringify(spec))
+
+  // The number of a list's items that a spec admits is within a count:
+  // ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+  private val validateContains: Injector = (inj, _v, _r, store) => validateitems(inj, store, "$CONTAINS")
+
+  // No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+  // its map items hold equal values there: ['`$UNIQUE`', key].
+  private val validateUnique: Injector = (inj, _v, _r, store) => validateitems(inj, store, "$UNIQUE")
+
+  // The list directives that read a list's items.
+  private def validateitems(inj: Inj, store: Value, name: String): Value = {
+    val parent = inj.parent
+    if (inj.mode != M_VAL) Noval
+    else if (!islist(parent) || inj.keyi != 0) {
+      pushErr(inj, "The " + name + " validator at field " + pathify(inj.path, VNum(1.0), VNum(1.0)) + " must be the first element of an array.")
+      Noval
+    } else {
+      val cval = slotval(inj)
+      inj.keyi = size(inj.keys)
+
+      // As for the counting directives: SKIP keeps inject off the detached list.
+      injSetval(inj, cval, 2)
+
+      inj.path = slice(inj.path, VNum(-1.0))
+
+      val field = "The " + name + " validator at field " + pathify(inj.path, VNum(1.0))
+      val nargs = size(parent) - 1
+      val contains = name == "$CONTAINS"
+
+      if (if (contains) nargs != 2 else 1 < nargs) {
+        pushErr(inj, field + (if (contains) " must have a count and one spec." else " must have at most one key."))
+        SKIP
+      } else {
+        val arg = lookup_(parent, VNum(1.0))
+        val items = listItems(cval)
+        val numitems = items.length
+        val (lo, hi, countdesc) = if (contains) nofcount(arg, numitems) else (0.0, 0.0, Some(S_MT))
+        val validarg =
+          if (contains) countdesc.isDefined
+          else nargs == 0 || (arg match { case VStr(s) => s.nonEmpty; case _ => false })
+
+        if (!validarg) pushErr(inj, field + " has an invalid " + (if (contains) "count" else "key") + ": " + stringify(arg) + ".")
+        else if (!islist(cval)) pushErr(inj, invalidTypeMsg(inj.path, S_list, typify(cval), cval, "V0510"))
+        else if (contains) {
+          val tval = lookup_(parent, VNum(2.0))
+
+          var admitted = 0
+          var iI = 0
+
+          // Stop once the items left cannot change the verdict.
+          def decided: Boolean = {
+            val left = numitems - iI
+            hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi)
+          }
+
+          while (iI < numitems && !decided) {
+            if (admits(items(iI), tval, inj, store)) admitted += 1
+            iI += 1
+          }
+
+          if (admitted < lo || hi < admitted) {
+            val needtype = "a list containing " + countdesc.getOrElse(S_MT) + " of " + specdesc(tval)
+            pushErr(inj, invalidTypeMsg(inj.path, needtype, typify(cval), cval, "V0520"))
+          }
+        } else {
+          // The values to compare, and the item each came from. With a key, an item
+          // that lacks it is not compared.
+          val ukey = if (nargs == 0) Noval else arg
+          val uvals = ArrayBuffer.empty[Value]
+          val uitems = ArrayBuffer.empty[Int]
+          items.indices.foreach { iI =>
+            val item = items(iI)
+            if (isNoval(ukey)) { uvals += item; uitems += iI }
+            else if (!ismap(item)) {
+              val ipath = flatten(mkList(Seq(inj.path, VStr(strkey(VNum(iI.toDouble))))))
+              pushErr(inj, invalidTypeMsg(ipath, S_map, typify(item), item, "V0610"))
+            } else if (!isNoval(lookup_(item, ukey))) { uvals += lookup_(item, ukey); uitems += iI }
+          }
+
+          val dup = (1 until uvals.length).iterator
+            .flatMap(bI => (0 until bI).iterator.map(aI => (aI, bI)))
+            .find { case (aI, bI) => deepequal(uvals(aI), uvals(bI)) }
+
+          dup.foreach { case (aI, bI) =>
+            pushErr(inj, "Expected unique " + (if (isNoval(ukey)) "items" else jsString(ukey)) + " at field " + pathify(inj.path, VNum(1.0)) +
+              ", but " + uitems(aI) + " and " + uitems(bI) + " are both: " + stringify(uvals(bI)) + ".")
+          }
+        }
+        SKIP
+      }
+    }
+  }
+
+  // The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+  // condition admits the value. The condition is read as a select query is.
+  private val validateIf: Injector = (inj, _v, _r, store) => {
+    val parent = inj.parent
+    if (inj.mode != M_VAL) Noval
+    else if (!islist(parent) || inj.keyi != 0) {
+      pushErr(inj, "The $IF validator at field " + pathify(inj.path, VNum(1.0), VNum(1.0)) + " must be the first element of an array.")
+      Noval
+    } else {
+      val cval = slotval(inj)
+      val nargs = size(parent) - 1
+
+      inj.keyi = size(inj.keys)
+
+      if (nargs < 2 || 3 < nargs) {
+        injSetval(inj, cval, 2)
+        pushErr(inj, "The $IF validator at field " + pathify(inj.path, VNum(1.0), VNum(1.0)) + " must have a condition, a spec, and at most one other spec.")
+        SKIP
+      } else {
+        val admitted = admitsquery(cval, lookup_(parent, VNum(1.0)), inj, store)
+
+        // Without an else, a value the condition refuses stands as it is.
+        if (!admitted && nargs == 2) {
+          injSetval(inj, cval, 2)
+          SKIP
+        } else {
+          val branch = clone(lookup_(parent, VNum(if (admitted) 2.0 else 3.0)))
+
+          // The branch takes this list's place and is validated there. Neither this
+          // pass nor this element leaves a value for modify to check.
+          inj.prior.foreach(_.modify = None)
+
+          inj.prior.flatMap(_.prior) match {
+            case None =>
+              // A root has no enclosing loop to inject the branch, so validate it here.
+              val vstore = merge(mkList(Seq(emptyMap(), store)), VNum(1.0))
+              setprop(vstore, VStr(S_DTOP), cval)
+              val d = new InjDef; d.dExtra = vstore; d.dErrs = inj.errs; d.dMeta = inj.meta
+              val out = validate(cval, branch, IDef(d))
+              injSetval(inj, out, 2)
+            case Some(_) =>
+              injSetval(inj, branch, 2)
+              inj.prior.foreach(p => p.keyi = p.keyi - 1)
+          }
+          SKIP
+        }
+      }
+    }
+  }
+
   // Names a validate spec may use besides its checkers: transform's that it keeps, and $OPEN.
   private val VALIDATE_NAMES = Seq("$TOP", "$SPEC", "$BT", "$DS", "$WHEN", "$ANNO", "$REF", "$FORMAT", "$APPLY", "$OPEN")
 
@@ -1907,8 +2133,10 @@ object struct {
           else if (size(spec) != 2) push(restmsg(mkList(path), " must have exactly one spec."))
           checknames(lookup_(spec, VNum(1.0)), store, path :+ VNum(1.0), errs)
         } else if (!head.contains("$EXACT")) {
-          if (ismap(spec) && !isNoval(lookup_(spec, VStr(restkey))) && !isNoval(lookup_(spec, VStr("`$CHILD`"))))
-            push(restmsg(mkList(path), " cannot be used with $CHILD."))
+          if (ismap(spec) && !isNoval(lookup_(spec, VStr("`$CHILD`")))) {
+            if (!isNoval(lookup_(spec, VStr(restkey)))) push(restmsg(mkList(path), " cannot be used with $CHILD."))
+            if (!isNoval(lookup_(spec, VStr("`$MATCH`")))) push("The $MATCH validator at field " + pathify(mkList(path)) + " cannot be used with $CHILD.")
+          }
           val lastkey = if (islist(spec)) Some(strkey(VNum((size(spec) - 1).toDouble))) else None
           keysof(spec).foreach { key =>
             if (ismap(spec) && key != restkey) checknames(VStr(key), store, path, errs)
@@ -1963,15 +2191,34 @@ object struct {
     else if (0 == ((T_list | T_map) & typify(v)) || islist(v) != islist(out) || !isnode(out)) deepequal(v, out)
     else keysof(v).forall(k => keeps(lookup_(v, VStr(k)), lookup_(out, VStr(k))))
 
+  // The keys of a data map that are its own. The $KEY that select tags each
+  // child with is not one of them, though a query can still name it.
+  private def ownkeys(inj: Inj, v: Value): Seq[String] = {
+    val keys = keysof(v)
+    if (getprop(inj.meta, VStr(S_BKEY)) == VBool(true)) keys.filter(_ != S_DKEY) else keys
+  }
+
   // A spec admits a value when validating the value against it finds no error
   // and gives back the value as it is.
-  private def admits(v: Value, spec: Value, inj: Inj, store: Value): Boolean = {
+  private def admits(v: Value, spec: Value, inj: Inj, store: Value, meta: Value = Noval): Boolean = {
     val terrs = emptyList()
     val vstore = merge(mkList(Seq(emptyMap(), store)), VNum(1.0))
     setprop(vstore, VStr(S_DTOP), v)
-    val d = new InjDef; d.dExtra = vstore; d.dErrs = terrs; d.dMeta = inj.meta
+    val d = new InjDef; d.dExtra = vstore; d.dErrs = terrs; d.dMeta = getdef(meta, inj.meta)
     val out = validate(v, spec, IDef(d))
     size(terrs) == 0 && keeps(v, out)
+  }
+
+  // A condition admits a value as a select query would: its maps are open and
+  // its literals are what the value has to equal.
+  private def admitsquery(v: Value, cond: Value, inj: Inj, store: Value): Boolean = {
+    val query = clone(cond)
+    openquery(query)
+
+    val meta = merge(mkList(Seq(emptyMap(), inj.meta)), VNum(1.0))
+    setprop(meta, VStr(S_BEXACT), VBool(true))
+
+    admits(v, query, inj, store, meta)
   }
 
   // The bounds of a $NOF count, and the words for it, which are absent when
@@ -2036,7 +2283,7 @@ object struct {
           else if (ismap(cval)) {
             if (!ismap(pval)) pushErr(inj, invalidTypeMsg(inj.path, typename(ptype), ctype, cval, "V0020"))
             else {
-              val ckeys = keysof(cval)
+              val ckeys = ownkeys(inj, cval)
               val pkeys = keysof(pval)
               // Only a spec written as {} is open, even if named keys resolved away.
               if ((pkeys.nonEmpty || inj.named) && !(getprop(pval, VStr(S_BOPEN)) == VBool(true))) {
@@ -2095,6 +2342,12 @@ object struct {
     put("$RANGE", VFunc(validateRange))
     put("$LIKE", VFunc(validateLike))
     put("$REST", VFunc(validateRest))
+    put("$KEYS", VFunc(validateKeys))
+    put("$MATCH", VFunc(validateMatch))
+    put("$CONTAINS", VFunc(validateContains))
+    put("$UNIQUE", VFunc(validateUnique))
+    put("$IF", VFunc(validateIf))
+    put("$DEFS", VFunc(validateDefs))
     val store = merge(mkList(Seq(base, if (isNoval(extra)) emptyMap() else extra, mkMap(Seq((S_DERRS, errs))))), VNum(1.0))
     val meta = inj match { case IDef(d) if !isNoval(d.dMeta) => d.dMeta; case _ => emptyMap() }
     setprop(meta, VStr(S_BEXACT), getprop(meta, VStr(S_BEXACT), VBool(false)))
@@ -2218,7 +2471,7 @@ object struct {
         val errs = emptyList()
         val d = new InjDef
         d.dErrs = errs
-        d.dMeta = { val m = emptyMap(); setprop(m, VStr(S_BEXACT), VBool(true)); m }
+        d.dMeta = { val m = emptyMap(); setprop(m, VStr(S_BEXACT), VBool(true)); setprop(m, VStr(S_BKEY), VBool(true)); m }
         d.dExtra = extra
         validate(child, clone(q), IDef(d))
         if (size(errs) == 0) setprop(results, VNum(size(results).toDouble), child)
@@ -2229,15 +2482,21 @@ object struct {
 
   // Open every map in a select query, so a child may hold keys the query does
   // not name, but leave a directive's literals as written: what $EXACT
-  // compares, and the count or bound of $NOF, $LEN and $RANGE.
+  // compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+  // maps $MATCH and $DEFS hold are not specs, though their members are.
   private def openquery(q: Value): Unit = q match {
     case VMap(_) =>
       setprop(q, VStr(S_BOPEN), getprop(q, VStr(S_BOPEN), VBool(true)))
-      keysof(q).foreach(key => openquery(lookup_(q, VStr(key))))
+      keysof(q).foreach { key =>
+        val member = lookup_(q, VStr(key))
+        val holder = (key == "`$MATCH`" || key == "`$DEFS`") && ismap(member)
+        if (holder) keysof(member).foreach(hkey => openquery(lookup_(member, VStr(hkey))))
+        else openquery(member)
+      }
     case VList(b) =>
       val head = b.headOption.getOrElse(Noval)
       val exact = head == VStr(S_BEXACT)
-      val bounded = head == VStr("`$NOF`") || head == VStr("`$LEN`") || head == VStr("`$RANGE`")
+      val bounded = head == VStr("`$NOF`") || head == VStr("`$LEN`") || head == VStr("`$RANGE`") || head == VStr("`$CONTAINS`")
       b.indices.foreach { i =>
         if (0 == i || !(exact || (bounded && 1 == i))) openquery(b(i))
       }

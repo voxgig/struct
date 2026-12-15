@@ -101,6 +101,13 @@ validate(VNum(42.0), jt(VStr("`$RANGE`"),
 validate(VStr("ABC-12"), jt(VStr("`$LIKE`"),
   VStr("^[A-Z]{3}-[0-9]+$"), VStr("`$STRING`")))                            // ABC-12
 
+// validate: `$UNIQUE` refuses a repeated item, `$MATCH` types the keys a pattern finds
+validate(jt(VStr("a"), VStr("b"), VStr("a")), jt(VStr("`$UNIQUE`")))
+  // throws: Expected unique items at field <root>, but 0 and 2 are both: a.
+validate(jm(VStr("id"), VNum(1.0), VStr("x-trace"), VStr("abc")),
+  jm(VStr("id"), VStr("`$INTEGER`"),
+     VStr("`$MATCH`"), jm(VStr("^x-"), VStr("`$STRING`"))))                 // {id:1,x-trace:abc}
+
 // select: MongoDB-style query over children
 select(jt(jm(VStr("a"), VNum(1.0)), jm(VStr("a"), VNum(2.0))),
        jm(VStr("a"), jm(VStr("`$GT`"), VNum(1.0))))                // [{$KEY:1,a:2}]
@@ -114,6 +121,35 @@ anything but a number. `min` and `max` include their bound, while `gt` and
 `lt` exclude it. `$LIKE` takes a pattern, matched with `java.util.regex`
 anywhere in the value unless anchored, and fails on anything but a string.
 Each takes at most one spec, which must also admit the value.
+
+Six more checkers read a map's keys or a list's items. `` `$KEYS` `` as a key
+holds when every key name of the data map is a string its spec admits, so
+`` jm(VStr("`$KEYS`"), jt(VStr("`$LIKE`"), VStr("^[a-z_]+$"))) `` refuses
+`{name:Ada,X-Id:3}` with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map. `` `$MATCH` `` as a key holds a map of patterns to
+specs, and checks each key the spec does not name against the spec of every
+pattern that finds it. A key the spec names is checked by its own spec alone,
+and a map spec with `$MATCH` stays closed to other keys unless `$OPEN` or
+`$REST` opens it.
+
+`` jt(VStr("`$CONTAINS`"), n, spec) `` holds when the value is a list and the
+number of its items the spec admits is within `n`, a count written as for
+`$NOF`. The spec fills no defaults, and a literal in it is a default rather
+than a value to equal, so equality is written with `$EXACT`.
+`` jt(VStr("`$UNIQUE`")) `` holds when no two items of the list are equal, by
+the JSON equality `$EXACT` uses; `` jt(VStr("`$UNIQUE`"), VStr("id")) ``
+compares the values the map items hold at `id`, and an item without the key is
+not compared.
+
+`` jt(VStr("`$IF`"), cond, then, else) `` validates the value against `then`
+when `cond`, read as a `select` query, admits it, and otherwise against
+`else`, if given. The chosen spec takes the directive's place, so its defaults
+apply and its errors carry their own fields. `` `$DEFS` `` as a key holds a map
+of specs for `$REF` to name, as `` `$DEFS`.name ``, and is never matched
+against the data. Inside `select`, the `$KEY` tag on each child is not one of
+its own keys, so `$REST`, `$KEYS`, `$MATCH` and a map closed with
+`` `$OPEN`: false `` pass over it.
 
 ## Testing
 
@@ -130,7 +166,7 @@ omni's immutable `Json` into this port's mutable `ArrayBuffer` /
 node, and the arguments go back to omni after the call, which is what
 `match.args` asserts on in `minor/setpath` and `merge/integrity`.
 
-Every group the corpus defines runs — 1808 entries in 82 groups —
+Every group the corpus defines runs — 2044 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set. Keep it
 green, keep `python3 ../tools/check_parity.py` green, and add no runtime

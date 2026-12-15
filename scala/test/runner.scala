@@ -466,7 +466,7 @@ object Runner {
       val d = new InjDef; d.dMeta = getprop(injm, VStr("meta"))
       validate(vget(vin, "data"), vget(vin, "spec"), if (isNullish(injm)) INone else IDef(d))
     }))
-    Seq("directive", "nof", "all", "len", "range", "like", "rest", "unknown").foreach { gn =>
+    Seq("directive", "nof", "all", "len", "range", "like", "rest", "keys", "match", "contains", "unique", "if", "defs", "unknown").foreach { gn =>
       runSet("validate." + gn, getprop(validates, VStr(gn)), arg1(vin => validate(vget(vin, "data"), vget(vin, "spec"))), false)
     }
     runValidateLocal()
