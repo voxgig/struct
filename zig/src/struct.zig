@@ -2681,6 +2681,12 @@ fn dispatchCmd(allocator: Allocator, cmd: []const u8, store: JsonValue, inj: *In
         if (std.mem.eql(u8, cmd, "$RANGE")) return try validateBound(allocator, inj, "$RANGE");
         if (std.mem.eql(u8, cmd, "$LIKE")) return try validateBound(allocator, inj, "$LIKE");
         if (std.mem.eql(u8, cmd, "$REST")) return try cmdValidateRest(allocator, inj);
+        if (std.mem.eql(u8, cmd, "$KEYS")) return try cmdValidateKeys(allocator, inj);
+        if (std.mem.eql(u8, cmd, "$MATCH")) return try cmdValidateMatch(allocator, inj);
+        if (std.mem.eql(u8, cmd, "$CONTAINS")) return try validateItems(allocator, inj, "$CONTAINS");
+        if (std.mem.eql(u8, cmd, "$UNIQUE")) return try validateItems(allocator, inj, "$UNIQUE");
+        if (std.mem.eql(u8, cmd, "$IF")) return try cmdValidateIf(allocator, inj);
+        if (std.mem.eql(u8, cmd, "$DEFS")) return try cmdValidateDefs(allocator, inj);
         if (std.mem.eql(u8, cmd, "$CHILD")) return try cmdValidateChildCmd(allocator, inj, store);
     }
 
@@ -2987,11 +2993,9 @@ fn validateCount(allocator: Allocator, inj: *Injection, name: []const u8, counte
     for (tvals, 0..) |tval, tI| {
         const left = numtvals - @as(i64, @intCast(tI));
 
-        // Stop once the specs left cannot change the verdict.
-        const decided = bounds.hi < admitted or admitted + left < bounds.lo or (bounds.lo <= admitted and admitted + left <= bounds.hi);
-        if (decided) break;
+        if (decided(bounds, admitted, left)) break;
 
-        if (try admits(allocator, cval, tval, inj)) admitted += 1;
+        if (try admits(allocator, cval, tval, inj, null)) admitted += 1;
     }
 
     if (admitted < bounds.lo or bounds.hi < admitted) {
@@ -3058,7 +3062,7 @@ fn validateBound(allocator: Allocator, inj: *Injection, name: []const u8) anyerr
 
     const val: JsonValue = cval orelse .null;
 
-    if (3 == elems.len and !(try admits(allocator, cval, elems[2], inj))) {
+    if (3 == elems.len and !(try admits(allocator, cval, elems[2], inj, null))) {
         try inj.errs.append(try invalidTypeMsg(allocator, inj.path, try valdesc(allocator, elems[2..]), val));
         return .null;
     }
@@ -3303,16 +3307,28 @@ fn keeps(val: ?JsonValue, out: ?JsonValue) bool {
 
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
-fn admits(allocator: Allocator, val: ?JsonValue, spec: JsonValue, inj: *Injection) anyerror!bool {
-    // validateValue reads the meta, and with it the exact flag, from injdef.
-    const injdef: JsonValue = if (inj.meta == .object) blk: {
-        const d = try JsonValue.makeMap(allocator);
-        try d.object.put("meta", inj.meta);
-        break :blk d;
-    } else .null;
+fn admits(allocator: Allocator, val: ?JsonValue, spec: JsonValue, inj: *Injection, meta: ?JsonValue) anyerror!bool {
+    var terrs = std.array_list.Managed([]const u8).init(allocator);
+    const out = try validateInto(allocator, val, spec, meta orelse inj.meta, &terrs);
+    return 0 == terrs.items.len and keeps(val, out);
+}
 
-    const result = try validateValue(allocator, val, spec, injdef);
-    return result.err == null and keeps(val, result.out);
+// A condition admits a value as a select query would: its maps are open and
+// its literals are what the value has to equal.
+fn admitsquery(allocator: Allocator, val: ?JsonValue, cond: JsonValue, inj: *Injection) anyerror!bool {
+    const query = try clone(allocator, cond);
+    try openquery(query);
+
+    const meta = try JsonValue.makeMap(allocator);
+    try mergeIntoMap(meta, inj.meta);
+    try meta.object.put(S_BEXACT, JsonValue{ .bool = true });
+
+    return try admits(allocator, val, query, inj, meta);
+}
+
+// The specs or items left cannot change a count's verdict.
+fn decided(bounds: NofCount, admitted: i64, left: i64) bool {
+    return bounds.hi < admitted or admitted + left < bounds.lo or (bounds.lo <= admitted and admitted + left <= bounds.hi);
 }
 
 // A $NOF count's bounds, and the words for it, which are null when the count
@@ -3412,6 +3428,12 @@ const VALIDATE_CHECKERS = [_][]const u8{
     "$RANGE",
     "$LIKE",
     "$REST",
+    "$KEYS",
+    "$MATCH",
+    "$CONTAINS",
+    "$UNIQUE",
+    "$IF",
+    "$DEFS",
     S_DERRS,
 };
 
@@ -3475,8 +3497,13 @@ fn checknames(
             }
         },
         .object => |obj| {
-            if (obj.get(restkey) != null and obj.get("`$CHILD`") != null) {
-                try errs.append(try restmsg(allocator, path, " cannot be used with $CHILD."));
+            if (obj.get("`$CHILD`") != null) {
+                if (obj.get(restkey) != null) {
+                    try errs.append(try restmsg(allocator, path, " cannot be used with $CHILD."));
+                }
+                if (obj.get("`$MATCH`") != null) {
+                    try errs.append(try std.fmt.allocPrint(allocator, "The $MATCH validator at field {s} cannot be used with $CHILD.", .{try pathifySlice(allocator, path)}));
+                }
             }
             const keys = try keysof(allocator, spec);
             for (keys.array.data.items) |k| {
@@ -3554,15 +3581,10 @@ fn cmdValidateChildCmd(allocator: Allocator, inj: *Injection, store: JsonValue) 
 
         if (tval == .object) {
             // For each key in data, clone the child spec into the parent.
-            const ckeys = try keysof(allocator, tval);
-            if (ckeys == .array) {
-                for (ckeys.array.data.items) |ck| {
-                    if (ck == .string) {
-                        try inj.parent.object.put(ck.string, try clone(allocator, child));
-                        // Append to keys for further processing.
-                        inj.keys = appendSlice(allocator, []const u8, inj.keys, ck.string) catch inj.keys;
-                    }
-                }
+            for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ck| {
+                try inj.parent.object.put(ck, try clone(allocator, child));
+                // Append to keys for further processing.
+                inj.keys = appendSlice(allocator, []const u8, inj.keys, ck) catch inj.keys;
             }
         }
 
@@ -3629,14 +3651,10 @@ fn cmdValidateRest(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
         const tval = getprop(allocator, inj.dparent, JsonValue{ .string = pkey }, .null) catch .null;
 
         if (tval == .object) {
-            const ckeys = try keysof(allocator, tval);
-            for (ckeys.array.data.items) |ck| {
-                const named = for (inj.keys) |k| {
-                    if (std.mem.eql(u8, k, ck.string)) break true;
-                } else false;
-                if (!named) {
-                    _ = try setprop(allocator, inj.parent, ck, try clone(allocator, resttm));
-                    inj.keys = try appendSlice(allocator, []const u8, inj.keys, ck.string);
+            for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ck| {
+                if (!keyin(inj.keys, ck)) {
+                    _ = try setprop(allocator, inj.parent, JsonValue{ .string = ck }, try clone(allocator, resttm));
+                    inj.keys = try appendSlice(allocator, []const u8, inj.keys, ck);
                 }
             }
         }
@@ -3679,6 +3697,332 @@ fn cmdValidateRest(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
 
     p.key_i = p.key_i -% 1;
     return .null;
+}
+
+// Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+fn cmdValidateKeys(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
+    if (inj.mode != M_KEYPRE) {
+        try inj.errs.append(try keyonlymsg(allocator, "$KEYS", inj.path));
+        return .null;
+    }
+
+    const keyspec = lookupLiteral(inj.parent, inj.key) orelse .null;
+    const pkey = if (inj.path.len >= 2) inj.path[inj.path.len - 2] else S_DTOP;
+    const tval = getprop(allocator, inj.dparent, JsonValue{ .string = pkey }, .null) catch .null;
+
+    if (tval == .object) {
+        for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ckey| {
+            if (!(try admits(allocator, JsonValue{ .string = ckey }, keyspec, inj, null))) {
+                try inj.errs.append(try std.fmt.allocPrint(
+                    allocator,
+                    "Expected key {s} at field {s} to match {s}.",
+                    .{ ckey, try pathifySlice(allocator, pathrange(inj.path, 1, 1)), try specdesc(allocator, keyspec) },
+                ));
+            }
+        }
+    }
+
+    _ = try inj.setval(.null, 0);
+    return .null;
+}
+
+// The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+// Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+fn cmdValidateMatch(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
+    if (inj.mode != M_KEYPRE) {
+        try inj.errs.append(try keyonlymsg(allocator, "$MATCH", inj.path));
+        return .null;
+    }
+
+    const matchtm = lookupLiteral(inj.parent, inj.key) orelse .null;
+    const pkey = if (inj.path.len >= 2) inj.path[inj.path.len - 2] else S_DTOP;
+    const tval = getprop(allocator, inj.dparent, JsonValue{ .string = pkey }, .null) catch .null;
+    const field = try std.fmt.allocPrint(
+        allocator,
+        "The $MATCH validator at field {s}",
+        .{try pathifySlice(allocator, pathrange(inj.path, 1, 1))},
+    );
+
+    _ = try inj.setval(.null, 0);
+
+    // Patterns name keys, so the map is closed even when they find none.
+    if (inj.prior) |prior| prior.named = true;
+
+    if (matchtm != .object) {
+        try inj.errs.append(try std.fmt.allocPrint(allocator, "{s} must be a map of patterns.", .{field}));
+        return .null;
+    }
+
+    const pats = (try keysof(allocator, matchtm)).array.data.items;
+    for (pats) |pat| {
+        if (null == likere(pat)) {
+            try inj.errs.append(try std.fmt.allocPrint(allocator, "{s} has an invalid pattern: {s}.", .{ field, pat.string }));
+            return .null;
+        }
+    }
+
+    if (tval == .object) {
+        for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ckey| {
+            if (keyin(inj.keys, ckey)) continue;
+            if (try matchspec(allocator, matchtm, pats, ckey)) |found| {
+                _ = try setprop(allocator, inj.parent, JsonValue{ .string = ckey }, found);
+                inj.keys = try appendSlice(allocator, []const u8, inj.keys, ckey);
+            }
+        }
+    }
+
+    return .null;
+}
+
+// The spec a key gets from the patterns that find it: a clone of the one
+// spec, or of each under $ALL. Null when no pattern finds the key.
+fn matchspec(allocator: Allocator, matchtm: JsonValue, pats: []const JsonValue, ckey: []const u8) anyerror!?JsonValue {
+    const found = try JsonValue.makeList(allocator);
+    for (pats) |pat| {
+        if (re_test(pat.string, ckey)) {
+            try found.array.append(try clone(allocator, matchtm.object.get(pat.string) orelse .null));
+        }
+    }
+
+    const items_ = found.array.data.items;
+    if (0 == items_.len) return null;
+    if (1 == items_.len) return items_[0];
+    try found.array.data.insert(0, JsonValue{ .string = "`$ALL`" });
+    return found;
+}
+
+// Definitions a $REF can name, which the data is never matched against:
+// { '`$DEFS`': { name: spec, ... } }.
+fn cmdValidateDefs(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
+    if (inj.mode != M_KEYPRE) {
+        try inj.errs.append(try keyonlymsg(allocator, "$DEFS", inj.path));
+        return .null;
+    }
+
+    _ = try inj.setval(.null, 0);
+    return .null;
+}
+
+fn keyonlymsg(allocator: Allocator, name: []const u8, path: []const []const u8) anyerror![]const u8 {
+    return try std.fmt.allocPrint(
+        allocator,
+        "The {s} validator at field {s} must be a key of a map.",
+        .{ name, try pathifySlice(allocator, pathrange(path, 1, 0)) },
+    );
+}
+
+// A spec as an error message shows it.
+fn specdesc(allocator: Allocator, spec: JsonValue) anyerror![]const u8 {
+    return try transformNames(allocator, try stringify(allocator, spec, null));
+}
+
+// The list directives that read a list's items: ['`$CONTAINS`', count, spec],
+// where the count is as for $NOF, and ['`$UNIQUE`'] or ['`$UNIQUE`', key].
+fn validateItems(allocator: Allocator, inj: *Injection, name: []const u8) anyerror!JsonValue {
+    if (inj.mode != M_VAL) return .null;
+
+    if (inj.parent != .array or inj.key_i != 0) {
+        try inj.errs.append(try std.fmt.allocPrint(
+            allocator,
+            "The {s} validator at field {s} must be the first element of an array.",
+            .{ name, try pathifySlice(allocator, pathrange(inj.path, 1, 1)) },
+        ));
+        return .null;
+    }
+
+    const cval = slotval(inj);
+
+    inj.key_i = inj.keys.len;
+
+    // As for the counting directives: skip keeps inject off the detached list.
+    try setslot(allocator, inj, cval);
+    inj.skip = true;
+
+    inj.path = inj.path[0 .. inj.path.len - 1];
+
+    const field = try std.fmt.allocPrint(
+        allocator,
+        "The {s} validator at field {s}",
+        .{ name, try pathifySlice(allocator, pathrange(inj.path, 1, 0)) },
+    );
+    const elems = inj.parent.array.data.items;
+    const nargs = elems.len - 1;
+    const contains = std.mem.eql(u8, name, "$CONTAINS");
+
+    if (if (contains) 2 != nargs else 1 < nargs) {
+        const need: []const u8 = if (contains) " must have a count and one spec." else " must have at most one key.";
+        try inj.errs.append(try std.fmt.allocPrint(allocator, "{s}{s}", .{ field, need }));
+        return .null;
+    }
+
+    const arg: JsonValue = if (0 < nargs) elems[1] else .null;
+    const val: JsonValue = cval orelse .null;
+    const items_: []const JsonValue = if (val == .array) val.array.data.items else &[_]JsonValue{};
+    const numitems: i64 = @intCast(items_.len);
+    const bounds: NofCount = if (contains) try nofcount(allocator, arg, numitems) else .{ .lo = 0, .hi = 0, .desc = S_MT };
+    const validarg = if (contains) null != bounds.desc else 0 == nargs or (arg == .string and 0 < arg.string.len);
+
+    if (!validarg) {
+        const argname: []const u8 = if (contains) "count" else "key";
+        try inj.errs.append(try std.fmt.allocPrint(
+            allocator,
+            "{s} has an invalid {s}: {s}.",
+            .{ field, argname, try stringify(allocator, arg, null) },
+        ));
+        return .null;
+    }
+
+    if (val != .array) {
+        try inj.errs.append(try invalidTypeMsg(allocator, inj.path, S_list, val));
+        return .null;
+    }
+
+    if (contains) {
+        const tval = elems[2];
+
+        var admitted: i64 = 0;
+        for (items_, 0..) |item, iI| {
+            if (decided(bounds, admitted, numitems - @as(i64, @intCast(iI)))) break;
+            if (try admits(allocator, item, tval, inj, null)) admitted += 1;
+        }
+
+        if (admitted < bounds.lo or bounds.hi < admitted) {
+            const need = try std.fmt.allocPrint(allocator, "a list containing {s} of {s}", .{ bounds.desc.?, try specdesc(allocator, tval) });
+            try inj.errs.append(try invalidTypeMsg(allocator, inj.path, need, val));
+        }
+
+        return .null;
+    }
+
+    // The values to compare, and the item each came from. With a key, an item
+    // that lacks it is not compared.
+    const ukey: ?[]const u8 = if (0 == nargs) null else arg.string;
+    var uvals = std.array_list.Managed(JsonValue).init(allocator);
+    var uitems = std.array_list.Managed(usize).init(allocator);
+    for (items_, 0..) |item, iI| {
+        if (ukey) |k| {
+            if (item != .object) {
+                const ipath = try appendSlice(allocator, []const u8, inj.path, try strkey(allocator, JsonValue{ .integer = @intCast(iI) }));
+                try inj.errs.append(try invalidTypeMsg(allocator, ipath, S_map, item));
+            } else if (lookupLiteral(item, k)) |v| {
+                try uvals.append(v);
+                try uitems.append(iI);
+            }
+        } else {
+            try uvals.append(item);
+            try uitems.append(iI);
+        }
+    }
+
+    if (firstdup(uvals.items)) |pair| {
+        try inj.errs.append(try std.fmt.allocPrint(
+            allocator,
+            "Expected unique {s} at field {s}, but {d} and {d} are both: {s}.",
+            .{
+                ukey orelse "items",
+                try pathifySlice(allocator, pathrange(inj.path, 1, 0)),
+                uitems.items[pair[0]],
+                uitems.items[pair[1]],
+                try stringify(allocator, uvals.items[pair[1]], null),
+            },
+        ));
+    }
+
+    return .null;
+}
+
+// The first pair of equal values: b from 1 up, and a from 0 below it.
+fn firstdup(vals: []const JsonValue) ?[2]usize {
+    var b: usize = 1;
+    while (b < vals.len) : (b += 1) {
+        for (vals[0..b], 0..) |aval, a| {
+            if (deepequal(aval, vals[b])) return .{ a, b };
+        }
+    }
+    return null;
+}
+
+// The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+// condition admits the value. The condition is read as a select query is.
+fn cmdValidateIf(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
+    if (inj.mode != M_VAL) return .null;
+
+    const prior = inj.prior orelse return .null;
+    if (inj.parent != .array or inj.key_i != 0) {
+        try inj.errs.append(try std.fmt.allocPrint(
+            allocator,
+            "The $IF validator at field {s} must be the first element of an array.",
+            .{try pathifySlice(allocator, pathrange(inj.path, 1, 1))},
+        ));
+        return .null;
+    }
+
+    const cval = slotval(inj);
+    const elems = inj.parent.array.data.items;
+    const nargs = elems.len - 1;
+
+    inj.key_i = inj.keys.len;
+
+    // The zig spelling of the canonical `return SKIP`, on every path below.
+    inj.skip = true;
+
+    if (nargs < 2 or 3 < nargs) {
+        try setslot(allocator, inj, cval);
+        try inj.errs.append(try std.fmt.allocPrint(
+            allocator,
+            "The $IF validator at field {s} must have a condition, a spec, and at most one other spec.",
+            .{try pathifySlice(allocator, pathrange(inj.path, 1, 1))},
+        ));
+        return .null;
+    }
+
+    const admitted = try admitsquery(allocator, cval, elems[1], inj);
+
+    // Without an else, a value the condition refuses stands as it is.
+    if (!admitted and 2 == nargs) {
+        try setslot(allocator, inj, cval);
+        return .null;
+    }
+
+    const branch = try clone(allocator, elems[if (admitted) 2 else 3]);
+
+    // The branch takes this list's place and is validated there. Neither this
+    // pass nor this element leaves a value for modify to check.
+    prior.modify = null;
+
+    if (null == prior.prior) {
+        // A root has no enclosing loop to inject the branch, so validate it here.
+        try setslot(allocator, inj, try validateInto(allocator, cval, branch, inj.meta, inj.errs));
+    } else {
+        _ = try inj.setval(branch, 2);
+        prior.key_i = prior.key_i -% 1;
+    }
+
+    return .null;
+}
+
+// The keys of a data map that are its own. The $KEY that select tags each
+// child with is not one of them, though a query can still name it.
+fn ownkeys(allocator: Allocator, tagged: bool, val: JsonValue) anyerror![]const []const u8 {
+    var own = std.array_list.Managed([]const u8).init(allocator);
+    for ((try keysof(allocator, val)).array.data.items) |k| {
+        if (!(tagged and std.mem.eql(u8, k.string, S_DKEY))) try own.append(k.string);
+    }
+    return own.items;
+}
+
+// The meta flag select sets for the $KEY tag.
+fn keytagged(meta: JsonValue) bool {
+    if (meta != .object) return false;
+    const flag = meta.object.get(S_BKEY) orelse return false;
+    return flag == .bool and flag.bool;
+}
+
+fn keyin(keys: []const []const u8, key: []const u8) bool {
+    for (keys) |k| {
+        if (std.mem.eql(u8, k, key)) return true;
+    }
+    return false;
 }
 
 // ============================================================================
@@ -4516,46 +4860,12 @@ pub fn validateWith(allocator: Allocator, data: JsonValue, spec: JsonValue, injd
 // validateWith over a value that may be absent. A missing value leaves $TOP
 // out of the store, so the checkers at the root find no value.
 fn validateValue(allocator: Allocator, data: ?JsonValue, spec: JsonValue, injdef: JsonValue) anyerror!ValidateResult {
-    const spec_clone = try clone(allocator, spec);
-    const data_clone: ?JsonValue = if (data) |d| try clone(allocator, d) else null;
-    const orig_spec = try clone(allocator, spec);
+    const meta: JsonValue = if (injdef == .object) injdef.object.get("meta") orelse .null else .null;
 
-    // Build store with data and spec.
-    const store = try allocator.create(MapRef);
-    store.* = .{ .data = .empty, .allocator = allocator };
-    if (data_clone) |d| try store.put(S_DTOP, d);
-    try store.put(S_DSPEC, orig_spec);
-    const store_val = JsonValue{ .object = store };
-
-    // Create root injection with validate_mode enabled.
-    // This causes dispatchCmd to handle $STRING, $NUMBER, etc.
     const errs = try allocator.create(std.array_list.Managed([]const u8));
     errs.* = std.array_list.Managed([]const u8).init(allocator);
 
-    const inj_init = try allocator.create(Injection);
-    inj_init.* = Injection{
-        .allocator = allocator,
-        .mode = 0, // triggers root init
-        .validate_mode = true,
-        .modify = validationModify,
-        .keys = try allocator.alloc([]const u8, 0),
-        .path = try allocator.alloc([]const u8, 0),
-        .nodes = try allocator.alloc(JsonValue, 0),
-        .dpath = try allocator.alloc([]const u8, 0),
-        .errs = errs,
-    };
-    if (injdef == .object) {
-        inj_init.meta = injdef.object.get("meta") orelse .null;
-        if (inj_init.meta == .object) {
-            if (inj_init.meta.object.get(S_BEXACT)) |exact| {
-                inj_init.exact_mode = exact == .bool and exact.bool;
-            }
-        }
-    }
-
-    // A spec that names an unknown checker validates nothing.
-    try checknames(allocator, spec, &[_][]const u8{}, errs, &[_][]const u8{}, false);
-    const result = if (0 < errs.items.len) try clone(allocator, data orelse .null) else try inject(allocator, spec_clone, store_val, inj_init);
+    const result = try validateInto(allocator, data, spec, meta, errs);
 
     if (errs.items.len > 0) {
         // Canonical is `throw new Error(join(errs, ' | '))` - the collected
@@ -4570,6 +4880,54 @@ fn validateValue(allocator: Allocator, data: ?JsonValue, spec: JsonValue, injdef
         return .{ .out = result, .err = msg.items };
     }
     return .{ .out = result, .err = null };
+}
+
+// Validate into an error list the caller holds, as canonical validate does
+// when it is given errs.
+fn validateInto(
+    allocator: Allocator,
+    data: ?JsonValue,
+    spec: JsonValue,
+    meta: JsonValue,
+    errs: *std.array_list.Managed([]const u8),
+) anyerror!JsonValue {
+    const spec_clone = try clone(allocator, spec);
+    const data_clone: ?JsonValue = if (data) |d| try clone(allocator, d) else null;
+    const orig_spec = try clone(allocator, spec);
+
+    // Build store with data and spec.
+    const store = try allocator.create(MapRef);
+    store.* = .{ .data = .empty, .allocator = allocator };
+    if (data_clone) |d| try store.put(S_DTOP, d);
+    try store.put(S_DSPEC, orig_spec);
+    const store_val = JsonValue{ .object = store };
+
+    // Create root injection with validate_mode enabled.
+    // This causes dispatchCmd to handle $STRING, $NUMBER, etc.
+    const inj_init = try allocator.create(Injection);
+    inj_init.* = Injection{
+        .allocator = allocator,
+        .mode = 0, // triggers root init
+        .validate_mode = true,
+        .modify = validationModify,
+        .keys = try allocator.alloc([]const u8, 0),
+        .path = try allocator.alloc([]const u8, 0),
+        .nodes = try allocator.alloc(JsonValue, 0),
+        .dpath = try allocator.alloc([]const u8, 0),
+        .errs = errs,
+        .meta = meta,
+    };
+    if (meta == .object) {
+        if (meta.object.get(S_BEXACT)) |exact| {
+            inj_init.exact_mode = exact == .bool and exact.bool;
+        }
+    }
+
+    // A spec that names an unknown checker validates nothing.
+    const numerrs = errs.items.len;
+    try checknames(allocator, spec, &[_][]const u8{}, errs, &[_][]const u8{}, false);
+    if (numerrs < errs.items.len) return try clone(allocator, data orelse .null);
+    return try inject(allocator, spec_clone, store_val, inj_init);
 }
 
 // Validation modify callback — runs after each injection step.
@@ -4614,18 +4972,17 @@ fn validationModify(allocator: Allocator, pval: JsonValue, key: []const u8, pare
             }
 
             // Closed: report unexpected keys.
-            const ckeys = keysof(allocator, cval) catch return;
-            if (ckeys == .array) {
+            const ckeys = ownkeys(allocator, keytagged(inj.meta), cval) catch return;
+            {
                 var bad = std.array_list.Managed([]const u8).init(allocator);
-                for (ckeys.array.data.items) |ck| {
-                    if (ck != .string) continue;
+                for (ckeys) |ck| {
                     // Literal presence: the shape DECLARES ck even when its value
                     // is JSON null. Canonical uses `NONE === _lookup`; haskey is
                     // Group A (value-based) and would drop records with a null
                     // field from an open ($AND) select. Test object key presence.
-                    const present = (pval == .object) and (pval.object.get(ck.string) != null);
+                    const present = (pval == .object) and (pval.object.get(ck) != null);
                     if (!present) {
-                        bad.append(ck.string) catch {};
+                        bad.append(ck) catch {};
                     }
                 }
                 if (bad.items.len > 0) {
@@ -4877,6 +5234,100 @@ fn selectBound(
     return data_val;
 }
 
+// $CONTAINS in a query: the number of the list's items the spec matches is
+// within the count.
+fn selectContains(
+    allocator: Allocator,
+    spec_val: JsonValue,
+    data_val: JsonValue,
+    errs: *std.array_list.Managed([]const u8),
+    path: []const []const u8,
+) anyerror!JsonValue {
+    const elems = spec_val.array.data.items;
+    const items_: []const JsonValue = if (data_val == .array) data_val.array.data.items else &[_]JsonValue{};
+    const numitems: i64 = @intCast(items_.len);
+    const bounds: NofCount = if (3 == elems.len) try nofcount(allocator, elems[1], numitems) else .{ .lo = 0, .hi = 0, .desc = null };
+    if (null == bounds.desc or data_val != .array) {
+        try errs.append("Invalid count or not a list.");
+        return data_val;
+    }
+
+    var matched: i64 = 0;
+    for (items_, 0..) |item, iI| {
+        if (decided(bounds, matched, numitems - @as(i64, @intCast(iI)))) break;
+        var terrs = std.array_list.Managed([]const u8).init(allocator);
+        _ = try validateExactMatch(allocator, elems[2], item, &terrs, path);
+        if (0 == terrs.items.len) matched += 1;
+    }
+
+    if (matched < bounds.lo or bounds.hi < matched) {
+        try errs.append(try std.fmt.allocPrint(
+            allocator,
+            "Count at {s}: {d} should be {s}.",
+            .{ try pathifySlice(allocator, path), matched, bounds.desc.? },
+        ));
+    }
+    return data_val;
+}
+
+// $UNIQUE in a query: no two of the list's items, or of the values its map
+// items hold at the key, are equal.
+fn selectUnique(
+    allocator: Allocator,
+    spec_val: JsonValue,
+    data_val: JsonValue,
+    errs: *std.array_list.Managed([]const u8),
+    path: []const []const u8,
+) anyerror!JsonValue {
+    const elems = spec_val.array.data.items;
+    const nargs = elems.len - 1;
+    const ukey: ?[]const u8 = if (1 == nargs and elems[1] == .string and 0 < elems[1].string.len) elems[1].string else null;
+    if (1 < nargs or (1 == nargs and null == ukey) or data_val != .array) {
+        try errs.append("Invalid key or not a list.");
+        return data_val;
+    }
+
+    var uvals = std.array_list.Managed(JsonValue).init(allocator);
+    for (data_val.array.data.items) |item| {
+        if (ukey) |k| {
+            if (item != .object) {
+                try errs.append(try std.fmt.allocPrint(allocator, "Item at {s} should be a map.", .{try pathifySlice(allocator, path)}));
+                return data_val;
+            }
+            if (lookupLiteral(item, k)) |v| try uvals.append(v);
+        } else {
+            try uvals.append(item);
+        }
+    }
+
+    if (null != firstdup(uvals.items)) {
+        try errs.append(try std.fmt.allocPrint(allocator, "Items at {s} should be unique.", .{try pathifySlice(allocator, path)}));
+    }
+    return data_val;
+}
+
+// $IF in a query: the value matches then when it matches the condition, and
+// else, if there is one, when it does not.
+fn selectIf(
+    allocator: Allocator,
+    spec_val: JsonValue,
+    data_val: JsonValue,
+    errs: *std.array_list.Managed([]const u8),
+    path: []const []const u8,
+) anyerror!JsonValue {
+    const elems = spec_val.array.data.items;
+    if (elems.len < 3 or 4 < elems.len) {
+        try errs.append("Invalid condition.");
+        return data_val;
+    }
+
+    var cerrs = std.array_list.Managed([]const u8).init(allocator);
+    _ = try validateExactMatch(allocator, elems[1], data_val, &cerrs, path);
+    if (0 == cerrs.items.len) return try validateExactMatch(allocator, elems[2], data_val, errs, path);
+    if (4 == elems.len) return try validateExactMatch(allocator, elems[3], data_val, errs, path);
+    return data_val;
+}
+
 /// Canonical `_invalidTypeMsg`:
 ///
 ///   'Expected ' +
@@ -5021,20 +5472,32 @@ pub fn select(allocator: Allocator, children: JsonValue, query: JsonValue) anyer
 
 // Open every map in a select query, so a child may hold keys the query does
 // not name, but leave a directive's literals as written: what $EXACT
-// compares, and the count or bound of $NOF, $LEN and $RANGE.
+// compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+// maps $MATCH and $DEFS hold are not specs, though their members are.
 fn openquery(q: JsonValue) anyerror!void {
     switch (q) {
         .object => |obj| {
             const open: JsonValue = obj.get(S_BOPEN) orelse .null;
             if (open == .null) try obj.put(S_BOPEN, JsonValue{ .bool = true });
             var it = obj.iterator();
-            while (it.next()) |kv| try openquery(kv.value_ptr.*);
+            while (it.next()) |kv| {
+                const key = kv.key_ptr.*;
+                const val = kv.value_ptr.*;
+                const holder = (std.mem.eql(u8, key, "`$MATCH`") or std.mem.eql(u8, key, "`$DEFS`")) and val == .object;
+                if (holder) {
+                    var hit = val.object.iterator();
+                    while (hit.next()) |hkv| try openquery(hkv.value_ptr.*);
+                } else {
+                    try openquery(val);
+                }
+            }
         },
         .array => |arr| {
             const elems = arr.data.items;
             const head: []const u8 = if (0 < elems.len and elems[0] == .string) elems[0].string else "";
             const exact = std.mem.eql(u8, head, S_BEXACT);
-            const bounded = std.mem.eql(u8, head, "`$NOF`") or std.mem.eql(u8, head, "`$LEN`") or std.mem.eql(u8, head, "`$RANGE`");
+            const bounded = std.mem.eql(u8, head, "`$NOF`") or std.mem.eql(u8, head, "`$LEN`") or
+                std.mem.eql(u8, head, "`$RANGE`") or std.mem.eql(u8, head, "`$CONTAINS`");
             for (elems, 0..) |elem, i| {
                 if (0 == i or !(exact or (bounded and 1 == i))) try openquery(elem);
             }
@@ -5094,7 +5557,12 @@ fn validateExactMatch(
         }
 
         const rest = spec_val.object.get("`$REST`");
-        if (!has_plain_key and rest == null) return data_val;
+        const keyspec = spec_val.object.get("`$KEYS`");
+        const matchtm = spec_val.object.get("`$MATCH`");
+        const open = spec_val.object.get(S_BOPEN);
+        const closed = if (open) |o| !(o == .bool and o.bool) else false;
+        const keyed = keyspec != null or matchtm != null or closed or spec_val.object.get("`$DEFS`") != null;
+        if (!has_plain_key and rest == null and !keyed) return data_val;
 
         if (data_val != .object) {
             try errs.append("type mismatch: expected object");
@@ -5128,13 +5596,50 @@ fn validateExactMatch(
             }
         }
 
-        // $REST checks each data key the query does not name.
-        if (rest) |rspec| {
-            var dit = data_val.object.iterator();
-            while (dit.next()) |kv| {
-                const k = kv.key_ptr.*;
+        // The data's own keys: select's $KEY tag is not one of them.
+        const own = try ownkeys(allocator, true, data_val);
+
+        if (keyspec) |kspec| {
+            for (own) |k| {
+                var terrs = std.array_list.Managed([]const u8).init(allocator);
+                _ = try validateExactMatch(allocator, kspec, JsonValue{ .string = k }, &terrs, path);
+                if (0 < terrs.items.len) {
+                    try errs.append(try std.fmt.allocPrint(allocator, "Key {s} at {s} not matched.", .{ k, try pathifySlice(allocator, path) }));
+                }
+            }
+        }
+
+        // $MATCH checks each key the query does not name that a pattern finds.
+        var found = std.array_list.Managed([]const u8).init(allocator);
+        if (matchtm) |mtm| {
+            if (mtm != .object) {
+                try errs.append("Invalid $MATCH.");
+                return data_val;
+            }
+            const pats = (try keysof(allocator, mtm)).array.data.items;
+            for (pats) |pat| {
+                if (null == likere(pat)) {
+                    try errs.append("Invalid $MATCH pattern.");
+                    return data_val;
+                }
+            }
+            for (own) |k| {
                 if (spec_val.object.get(k) != null) continue;
-                _ = try validateExactMatch(allocator, rspec, kv.value_ptr.*, errs, try appendSlice(allocator, []const u8, path, k));
+                if (try matchspec(allocator, mtm, pats, k)) |mspec| {
+                    try found.append(k);
+                    _ = try validateExactMatch(allocator, mspec, data_val.object.get(k).?, errs, try appendSlice(allocator, []const u8, path, k));
+                }
+            }
+        }
+
+        // $REST checks each data key neither named nor found, and a closed
+        // query refuses one.
+        for (own) |k| {
+            if (spec_val.object.get(k) != null or keyin(found.items, k)) continue;
+            if (rest) |rspec| {
+                _ = try validateExactMatch(allocator, rspec, data_val.object.get(k).?, errs, try appendSlice(allocator, []const u8, path, k));
+            } else if (closed) {
+                try errs.append(try std.fmt.allocPrint(allocator, "Unexpected key at {s}: {s}.", .{ try pathifySlice(allocator, path), k }));
             }
         }
         return data_val;
@@ -5156,6 +5661,12 @@ fn validateExactMatch(
                     return try selectBound(allocator, spec_val, data_val, errs, path, "$RANGE");
                 if (std.mem.eql(u8, first.string, "`$LIKE`"))
                     return try selectBound(allocator, spec_val, data_val, errs, path, "$LIKE");
+                if (std.mem.eql(u8, first.string, "`$CONTAINS`"))
+                    return try selectContains(allocator, spec_val, data_val, errs, path);
+                if (std.mem.eql(u8, first.string, "`$UNIQUE`"))
+                    return try selectUnique(allocator, spec_val, data_val, errs, path);
+                if (std.mem.eql(u8, first.string, "`$IF`"))
+                    return try selectIf(allocator, spec_val, data_val, errs, path);
             }
         }
         // Plain array spec: compare to data element-by-element. Length and

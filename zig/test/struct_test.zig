@@ -1365,6 +1365,36 @@ test "validate-rest" {
     try omni.rungroup(&r, "validate", "rest", omni.subres(wrap_validate), omni.Flags.nonull());
 }
 
+test "validate-keys" {
+    const r = try omni.makeRunner();
+    try omni.rungroup(&r, "validate", "keys", omni.subres(wrap_validate), omni.Flags.nonull());
+}
+
+test "validate-match" {
+    const r = try omni.makeRunner();
+    try omni.rungroup(&r, "validate", "match", omni.subres(wrap_validate), omni.Flags.nonull());
+}
+
+test "validate-contains" {
+    const r = try omni.makeRunner();
+    try omni.rungroup(&r, "validate", "contains", omni.subres(wrap_validate), omni.Flags.nonull());
+}
+
+test "validate-unique" {
+    const r = try omni.makeRunner();
+    try omni.rungroup(&r, "validate", "unique", omni.subres(wrap_validate), omni.Flags.nonull());
+}
+
+test "validate-if" {
+    const r = try omni.makeRunner();
+    try omni.rungroup(&r, "validate", "if", omni.subres(wrap_validate), omni.Flags.nonull());
+}
+
+test "validate-defs" {
+    const r = try omni.makeRunner();
+    try omni.rungroup(&r, "validate", "defs", omni.subres(wrap_validate), omni.Flags.nonull());
+}
+
 test "validate-unknown" {
     const r = try omni.makeRunner();
     try omni.rungroup(&r, "validate", "unknown", omni.subres(wrap_validate), omni.Flags.nonull());

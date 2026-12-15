@@ -180,7 +180,8 @@ const human = try S.stringify(allocator, v, null);   // {a:1,b:[2,3]}
 <!-- => "{a:1,b:[2,3]}" -->
 
 For more task recipes (`$EACH`, `$MERGE`, `$FORMAT`, `$NOF`, `$ALL`,
-`$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$EXACT`, …) see the language-neutral
+`$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`, `$CONTAINS`,
+`$UNIQUE`, `$IF`, `$DEFS`, `$EXACT`, …) see the language-neutral
 [How-to guides](../DOCS.md#2-how-to-guides) — the spec syntax is identical;
 only the host literals and the leading `allocator` differ.
 
@@ -217,6 +218,14 @@ Zig-specific points the signatures don't show:
   (`T_scalar | T_string`, …); `typename(t)` names the dominant bit.
   `typify(.null)` is `T_scalar | T_null`. The flags live at fixed bit
   positions matching TS (`T_any = (1<<31)-1`, `T_node = 1<<6`).
+- **`select` matches a query with a matcher of its own**, not through
+  `validate`. A literal in a query is a value to equal, inside `$CONTAINS`
+  and `$IF` too. The matcher reads `$KEYS`, `$MATCH`, `$CONTAINS`,
+  `$UNIQUE` and `$IF`, and passes over `$DEFS`, but it has no `$CHILD` and
+  no `$REF`, so a query cannot name a definition. The `$KEY` that `select`
+  tags each child with is not one of the child's keys for `$KEYS`, `$MATCH`,
+  `$REST` or a query closed with `` "`$OPEN`": false ``, though a query can
+  still name `$KEY`.
 - **`transform` takes `(allocator, data, spec)`** — there is no `extra`
   parameter in the public signature, so `$APPLY` here resolves
   function-typed slots already present in the data/spec rather than a
