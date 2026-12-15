@@ -372,8 +372,8 @@ equality `$EXACT` uses, so `["a","b","a"]` fails with
 `Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
 `` jt({"`$UNIQUE`", "id"}) `` compares the values the map items hold at `id`.
 `` jt({"`$IF`", cond, then, else}) `` validates the value against `then` when
-`cond`, read as a `select` query, admits it, and otherwise against `else`, if
-given. Its maps are open and a literal means equals, so with
+`cond` admits it, and otherwise against `else`, if given. The condition's
+maps are open and a literal in it means equals, so with
 `` jm({"kind", "card"}) `` as the condition and a `then` that requires a
 `number` string, `{kind:"card"}` fails with
 `Expected field number to be string, but found no value.`

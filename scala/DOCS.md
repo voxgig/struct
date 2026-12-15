@@ -143,8 +143,8 @@ compares the values the map items hold at `id`, and an item without the key is
 not compared.
 
 `` jt(VStr("`$IF`"), cond, then, else) `` validates the value against `then`
-when `cond`, read as a `select` query, admits it, and otherwise against
-`else`, if given. The chosen spec takes the directive's place, so its defaults
+when `cond`, whose maps are open and whose literals mean equals, admits it,
+and otherwise against `else`, if given. The chosen spec takes the directive's place, so its defaults
 apply and its errors carry their own fields. `` `$DEFS` `` as a key holds a map
 of specs for `$REF` to name, as `` `$DEFS`.name ``, and is never matched
 against the data. Inside `select`, the `$KEY` tag on each child is not one of

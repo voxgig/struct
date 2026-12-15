@@ -172,9 +172,9 @@ compares the values the map items hold there: an item without the key is not
 compared, a null it holds is, and an item that is not a map is an error at its
 own field.
 
-`$IF` validates the value against its second spec when the condition, read as
-a `select` query, admits it, and otherwise against the third, if given. The
-condition's maps are open and a literal in it means equals. The chosen spec
+`$IF` validates the value against its second spec when the condition admits
+it, and otherwise against the third, if given. The condition's maps are open
+and a literal in it means equals. The chosen spec
 validates the value as if written in place of the directive, so its defaults
 apply and its errors carry their own fields; without a third spec, a value the
 condition refuses stands as it is. `` "`$DEFS`" `` in a map spec holds specs

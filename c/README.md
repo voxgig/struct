@@ -562,8 +562,8 @@ items, or, with a key, no two map items holding equal values at that key, so
 `["a","b","a"]` fails with
 `Expected unique items at field <root>, but 0 and 2 are both: a.`
 `` ["`$IF`", cond, then, else?] `` validates the value against `then` when
-`cond`, read as a `voxgig_select` query, admits it, and otherwise against
-`else`, if given.
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given.
 
 A spec that names a checker `voxgig_validate` does not define is rejected
 before any data is read, and nothing is validated. The whole-string reference

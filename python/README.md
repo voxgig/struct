@@ -648,8 +648,8 @@ the value is a list and the number of its items the spec admits is within
 value is a list with no two equal items, or, with a key, no two dict items
 holding equal values at that key: an item without the key is not compared,
 while two `None` values at the key are equal. `` ['`$IF`', cond, then, else?] ``
-validates the value against `then` when `cond`, read as a `select` query,
-admits it, and otherwise against `else`, if the list holds one.
+validates the value against `then` when `cond`, whose maps are open and whose
+literals mean equals, admits it, and otherwise against `else`, if the list holds one.
 `` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF` to
 name, as `` '`$DEFS`.name' ``, and is never matched against the data.
 A spec that names any other checker, such as the misspelling

@@ -780,7 +780,7 @@ Quote inside a `validate` spec, e.g. `` '`$STRING`' ``.
 | `$MATCH`    | `` '`$MATCH`': {pattern: spec, …} `` in a map spec: each key the spec does not name satisfies the spec of every pattern that finds it. Other keys stay closed unless `$OPEN` or `$REST`. |
 | `$CONTAINS` | `` ['`$CONTAINS`', n, spec] ``: a list in which the number of items the spec admits is within `n`, a count written as for `$NOF`. |
 | `$UNIQUE`   | `` ['`$UNIQUE`', key?] ``: a list with no two equal items, or, with a key, no two map items holding equal values at that key. |
-| `$IF`       | `` ['`$IF`', cond, then, else?] ``: a value `then` admits when `cond`, read as a `select` query, admits it, and otherwise one `else` admits, if given. |
+| `$IF`       | `` ['`$IF`', cond, then, else?] ``: a value `then` admits when `cond`, whose maps are open and whose literals mean equals, admits it, and otherwise one `else` admits, if given. |
 | `$DEFS`     | `` '`$DEFS`': {name: spec, …} `` in a map spec: specs for `$REF` to name, as `` '`$DEFS`.name' ``, never matched against the data. |
 
 A spec admits a value when validating the value against it finds no error

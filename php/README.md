@@ -655,8 +655,8 @@ and passes over an item without it; a stored `null` is a value there. So
 `Invalid data: Expected unique items at field <root>, but 0 and 2 are both: a.`
 
 `` ['`$IF`', $cond, $then, $else?] `` validates the value against `$then`
-when `$cond`, read as a `select` query, admits it, and otherwise against
-`$else`, if given. The query's maps are open and a literal means equals:
+when `$cond` admits it, and otherwise against `$else`, if given. The
+condition's maps are open and a literal in it means equals:
 
 ```php
 $spec = ['`$IF`', ['kind' => 'card'],

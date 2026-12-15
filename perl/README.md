@@ -519,8 +519,8 @@ at the key is, and an item that is not a map is an error at its own field.
 
 `` jt('`$IF`', $cond, $then, $else) `` validates the value against `$then`
 when the condition admits it, and otherwise against `$else`, if given; with
-three elements, a value the condition refuses stands as it is. The condition
-is read as a `select` query: its maps are open and a literal means equals.
+three elements, a value the condition refuses stands as it is. The condition's
+maps are open and a literal in it means equals.
 The chosen spec validates the value in place of the directive, so its
 defaults apply and its errors carry their own fields.
 `` '`$DEFS`' => jm($name => $spec, …) `` holds specs for `$REF` to name, as

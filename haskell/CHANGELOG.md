@@ -12,7 +12,7 @@
 - New checkers: `$KEYS` types every key name of a map, `$MATCH` types the
   keys a pattern finds, `$CONTAINS` bounds how many items of a list a spec
   admits, `$UNIQUE` refuses equal list items, `$IF` picks a spec by a
-  condition read as a `select` query, and `$DEFS` holds specs for `$REF` to
+  condition whose maps are open and whose literals mean equals, and `$DEFS` holds specs for `$REF` to
   name.
 - `select` no longer counts the `$KEY` tag it adds to each child as one of the
   child's own keys, so `$REST` and a closed query map pass over it.

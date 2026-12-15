@@ -175,8 +175,8 @@ list holding two equal items, by the equality `$EXACT` uses, so
 as in `(s/jt "`$UNIQUE`" "id")`, it compares the values the map items hold
 there, and does not compare an item without the key.
 
-`$IF` takes a condition, a spec, and at most one other spec. The condition is
-read as a `select` query, so its maps are open and a literal means equals. The
+`$IF` takes a condition, a spec, and at most one other spec. The condition's
+maps are open and a literal in it means equals. The
 chosen spec validates the value as if written in place of the directive, so
 `(s/jm "kind" "card")` fails the preceding spec with
 `Expected field number to be string, but found no value.` Without an else, a

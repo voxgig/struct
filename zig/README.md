@@ -635,8 +635,8 @@ items, or, with a key, no two map items holding equal values at that key, so
 `Expected unique items at field <root>, but 0 and 2 are both: a.`
 
 `` ["`$IF`", cond, then, else?] `` validates the value against `then` when
-`cond`, read as a `select` query, admits it, and otherwise against `else`,
-if given. `` "`$DEFS`": { name: spec, … } `` in a map spec holds specs for
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given. `` "`$DEFS`": { name: spec, … } `` in a map spec holds specs for
 `$REF` to name, as `` "`$DEFS`.name" ``, and is never matched against the
 data.
 

@@ -623,8 +623,8 @@ key: `[a, b, a]` fails with
 without the key is not compared, while a `null` it holds is.
 
 `` ['`$IF`', cond, then, else?] `` validates the value against `then` when
-`cond`, read as a `select` query, admits it, and otherwise against `else`, if
-given. `` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF`
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given. `` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF`
 to name, as `` '`$DEFS`.name' ``, and is never matched against the data.
 
 A spec that names a checker this port does not define is rejected before

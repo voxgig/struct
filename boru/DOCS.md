@@ -227,8 +227,8 @@ Struct.validate (flex {root: {name: "a" kids: [{name: "b" kids: []}]}}) (flex {"
 ```
 
 `` ["`$IF`" cond then else] `` validates the value against `then` when the
-condition admits it, and against `else` when it does not. The condition is
-read as a `select` query: its maps are open and a literal means equals. The
+condition admits it, and against `else` when it does not. The condition's
+maps are open and a literal in it means equals. The
 chosen spec validates the value as if written in place of the directive, so
 its defaults apply and its errors carry their own fields: `{kind: "card"}`
 fails with `Expected field number to be string, but found no value.` Without

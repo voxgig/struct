@@ -130,7 +130,7 @@ demo = do
   tags <- jt [VStr "a", VStr "b"]
   putStrLn =<< stringify =<< validate INone tags =<< jt [VStr "`$UNIQUE`"]   -- [a,b]
 
-  -- validate: `$IF` picks a spec by a condition, read as a select query
+  -- validate: `$IF` picks a spec by a condition
   card <- jm [VStr "kind", VStr "card"]
   th <- jm [VStr "kind", VStr "`$STRING`", VStr "number", VStr "`$STRING`"]
   el <- jm [VStr "kind", VStr "`$STRING`", VStr "iban", VStr "`$STRING`"]
@@ -196,8 +196,8 @@ equality `$EXACT` uses, so `[a,b,a]` fails with
 item that is not a map is an error at its own field.
 
 A list led by `` "`$IF`" `` takes a condition, a spec, and at most one other
-spec. The condition is read as a `select` query (its maps are open and a
-literal means equals), and the value is validated against the first spec when the
+spec. The condition's maps are open and a literal in it means equals, and
+the value is validated against the first spec when the
 condition admits it, otherwise against the second. The chosen spec validates
 the value as if written in the directive's place, so a card without a number
 fails with `Expected field number to be string, but found no value.` Without

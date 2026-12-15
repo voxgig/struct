@@ -119,7 +119,7 @@ s.validate({'id': 1, 'x-trace': 'abc'},
 s.validate([1, 'a'], ['`\$CONTAINS`', {'min': 1}, '`\$STRING`']); // [1, a]
 s.validate([{'id': 1}, {'id': 2}], ['`\$UNIQUE`', 'id']);       // [{id: 1}, {id: 2}]
 
-// validate: `$IF` picks a spec by a condition read as a select query
+// validate: `$IF` picks a spec by a condition
 s.validate({'kind': 'card', 'number': '42'}, [
   '`\$IF`',
   {'kind': 'card'},

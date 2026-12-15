@@ -120,7 +120,7 @@ validate (jt [Num 1.0; Str "a"])
 validate (jt [jm [Str "id"; Num 1.0]; jm [Str "id"; Num 2.0]])
   (jt [Str "`$UNIQUE`"; Str "id"])  (* [{id:1},{id:2}] *)
 
-(* validate: `$IF` picks a spec by a condition read as a select query *)
+(* validate: `$IF` picks a spec by a condition *)
 validate (jm [Str "kind"; Str "card"; Str "number"; Str "4242"])
   (jt [Str "`$IF`"; jm [Str "kind"; Str "card"];
        jm [Str "kind"; Str "`$STRING`"; Str "number"; Str "`$STRING`"];
@@ -174,8 +174,8 @@ that key: `["a","b","a"]` fails with
 lacks the key is not compared, while a stored `Null` is.
 
 `` Str "`$IF`" `` takes a condition, a spec, and an optional third spec. The
-condition is read as a `select` query (its maps are open and a literal means
-equals), and the value is validated against the second item when the
+condition's maps are open and a literal in it means equals, and the value is
+validated against the second item when the
 condition admits it, else against the third. The chosen spec stands in place
 of the directive, so the preceding example fails for `{kind:card}` with
 `Expected field number to be string, but found no value.` Without a third

@@ -174,7 +174,8 @@ holding equal values at that key:
 
 A list led by `` .str "`$IF`" `` holds a condition, a spec, and an optional
 second spec. The value is validated against the first spec when the
-condition, read as a `select` query, admits it, and otherwise against the
+condition, whose maps are open and whose literals mean equals, admits it,
+and otherwise against the
 second, if given. A map spec key `` .str "`$DEFS`" `` holds specs for `$REF`
 to name, as `` .str "`$DEFS`.node" ``, and is never matched against the data.
 

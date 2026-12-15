@@ -631,8 +631,8 @@ JSON equality `$EXACT` uses, so `{ 'a', 'b', 'a' }` fails with
 item without the key is not compared.
 
 `` { '`$IF`', cond, then, else } `` validates the value against `then` when
-`cond`, read as a `select` query, admits it, and otherwise against `else`, if
-given. The chosen spec takes the directive's place, so its defaults apply and
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given. The chosen spec takes the directive's place, so its defaults apply and
 its errors carry their own fields. `` ['`$DEFS`'] = { name = spec, … } `` in a
 map spec holds specs for `$REF` to name, as `` '`$DEFS`.name' ``, and is never
 matched against the data. Inside `select`, the `$KEY` tag on each child is not
