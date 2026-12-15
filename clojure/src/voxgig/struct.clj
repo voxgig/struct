@@ -152,7 +152,7 @@
          pathify join merge walk getpath setpath inject _injectstr _lookup
          strkey flatten filter getdef haskey escre
          re_compile re_find re_find_all re_replace re_test
-         _injecthandler _validatehandler _invalidTypeMsg
+         _injecthandler _validatehandler _invalidTypeMsg _openquery _ownkeys _tagged _keyonlymsg _specdesc
          inj-descend inj-child inj-setval
          checkPlacement injectorArgs injectChild
          validate transform select jsonify FORMATTER
@@ -1510,7 +1510,7 @@
           ;; _validation reports the mismatch, once.
           (not (ismap tval)) nil
           :else
-          (do (doseq [ckey (keysof tval)] (setprop parent ckey (clone childtm)) (.add ^List keys ckey))
+          (do (doseq [ckey (_ownkeys inj tval)] (setprop parent ckey (clone childtm)) (.add ^List keys ckey))
               (delprop parent key) nil)))
 
       (= mode S-MVAL)
@@ -1548,7 +1548,7 @@
       (let [resttm (_lookup parent (ig inj :key))
             tval (getprop (ig inj :dparent) (getelem path -2))]
         (when (ismap tval)
-          (doseq [ckey (keysof tval)]
+          (doseq [ckey (_ownkeys inj tval)]
             (when-not (.contains ^List keys ckey)
               (setprop parent ckey (clone resttm))
               (.add ^List keys ckey))))
@@ -1606,24 +1606,56 @@
                                 akeys bkeys)))))))
 
 ;; Every member val has is in out, unchanged. A member only out has is a
-;; default the spec supplied, and is ignored.
-(defn- _keeps [val out]
-  (if (or (zero? (bit-and (bit-or T_list T_map) (typify val)))
-          (not= (islist val) (islist out))
-          (not (isnode out)))
-    (_deepequal val out)
-    (every? (fn [k] (and (_holds out k) (_keeps (_lookup val k) (_lookup out k)))) (keysof val))))
+;; default the spec supplied, and is ignored. So is the tag of a tagged
+;; record, which a closed spec passes over and does not give back.
+(defn- _keeps
+  ([val out] (_keeps val out false))
+  ([val out tagged]
+   (if (or (zero? (bit-and (bit-or T_list T_map) (typify val)))
+           (not= (islist val) (islist out))
+           (not (isnode out)))
+     (_deepequal val out)
+     (every? (fn [k] (or (and tagged (= S-DKEY k))
+                         (and (_holds out k) (_keeps (_lookup val k) (_lookup out k)))))
+             (keysof val)))))
 
 ;; A spec admits a value when validating the value against it finds no error
 ;; and gives back the value as it is. Any output keeps an absent value, which
 ;; goes down as NOARG so that the nested validation reads it as no value.
-(defn- _admits [val held spec inj store]
-  (let [tval (if held val NOARG)
-        terrs (alist)
-        vstore (merge (alist-of [(lhm) store]) 1)]
-    (.put ^Map vstore S-DTOP tval)
-    (let [out (validate tval spec (doto (lhm) (.put "extra" vstore) (.put "errs" terrs) (.put "meta" (ig inj :meta))))]
-      (and (zero? (size terrs)) (or (not held) (_keeps val out))))))
+(defn- _admits
+  ([val held spec inj store] (_admits val held spec inj store nil))
+  ([val held spec inj store meta]
+   (let [tval (if held val NOARG)
+         terrs (alist)
+         vstore (merge (alist-of [(lhm) store]) 1)]
+     (.put ^Map vstore S-DTOP tval)
+     (let [vmeta (getdef meta (ig inj :meta))
+           out (validate tval spec (doto (lhm) (.put "extra" vstore) (.put "errs" terrs)
+                                     (.put "meta" vmeta)))]
+       (and (zero? (size terrs)) (or (not held) (_keeps val out (_tagged vmeta val))))))))
+
+;; A condition admits a value as a select query would: its maps are open and
+;; its literals are what the value has to equal.
+(defn- _admitsquery [val held cnd inj store]
+  (let [query (clone cnd)
+        meta (merge (alist-of [(lhm) (ig inj :meta)]) 1)]
+    (_openquery query)
+    (setprop meta S-BEXACT true)
+    (_admits val held query inj store meta)))
+
+;; The keys of a data map that are its own. The $KEY that select tags a
+;; record with is not one of the record's, though a query can still name it.
+(defn- _ownkeys [inj val]
+  (let [keys (keysof val)]
+    (if (_tagged (ig inj :meta) val)
+      (vec (remove #(= S-DKEY %) keys))
+      keys)))
+
+;; A value is the record select tagged when it equals the one meta holds.
+;; No part of a record equals the whole, so a map inside it never is.
+(defn- _tagged [meta val]
+  (let [record (getprop meta S-BKEY)]
+    (boolean (and (some? record) (haskey val S-DKEY) (_deepequal val record)))))
 
 ;; The bounds of a $NOF count, and the words for it, which are absent when
 ;; the count is invalid. Without a max, the bound is the number of specs.
@@ -1828,7 +1860,10 @@
 
                 ;; size counts a string in UTF-16 units, not code points.
                 (not (cond
-                       islen (let [len (if (string? cval) (.codePointCount ^String cval 0 (.length ^String cval)) (size cval))]
+                       islen (let [len (cond
+                                         (string? cval) (.codePointCount ^String cval 0 (.length ^String cval))
+                                         (ismap cval) (count (_ownkeys inj cval))
+                                         :else (size cval))]
                                (and (<= lo len) (or (== -1 hi) (<= len hi))))
                        islike (re_test like cval)
                        :else (_inrange bound cval)))
@@ -1846,6 +1881,193 @@
 
 (defn- validate_LIKE [inj _val _ref store] (_validatebound inj store "$LIKE"))
 
+;; Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+(defn- validate_KEYS [inj _val _ref store]
+  (let [mode (ig inj :mode) key (ig inj :key) parent (ig inj :parent) path (ig inj :path)]
+    (if (not= mode S-MKEYPRE)
+      (do (.add ^List (ig inj :errs) (_keyonlymsg "$KEYS" path)) nil)
+      (let [keyspec (_lookup parent key)
+            tval (getprop (ig inj :dparent) (getelem path -2))]
+        (when (ismap tval)
+          (doseq [ckey (_ownkeys inj tval)]
+            (when-not (_admits ckey true keyspec inj store)
+              (.add ^List (ig inj :errs)
+                    (str "Expected key " ckey " at field " (pathify path 1 1) " to match " (_specdesc keyspec) ".")))))
+        (inj-setval inj nil)
+        nil))))
+
+;; The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+;; Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+(defn- validate_MATCH [inj _val _ref _store]
+  (let [mode (ig inj :mode) key (ig inj :key) parent (ig inj :parent)
+        ^List keys (ig inj :keys) path (ig inj :path)]
+    (if (not= mode S-MKEYPRE)
+      (do (.add ^List (ig inj :errs) (_keyonlymsg "$MATCH" path)) nil)
+      (let [matchtm (_lookup parent key)
+            tval (getprop (ig inj :dparent) (getelem path -2))
+            field (str "The $MATCH validator at field " (pathify path 1 1))]
+        (inj-setval inj nil)
+        ;; Patterns name keys, so the map is closed even when they find none.
+        (is! (ig inj :prior) :named true)
+        (if-not (ismap matchtm)
+          (.add ^List (ig inj :errs) (str field " must be a map of patterns."))
+          (let [pats (keysof matchtm)
+                likes (reduce (fn [likes pat]
+                                (let [like (_likere pat)]
+                                  (if (nil? like)
+                                    (do (.add ^List (ig inj :errs) (str field " has an invalid pattern: " pat "."))
+                                        (reduced nil))
+                                    (conj likes like))))
+                              [] pats)]
+            (when (and (some? likes) (ismap tval))
+              (doseq [ckey (_ownkeys inj tval)]
+                (when-not (.contains keys ckey)
+                  (let [found (alist-of (for [pI (range (size pats))
+                                              :when (re_test (nth likes pI) ckey)]
+                                          (clone (_lookup matchtm (nth pats pI)))))]
+                    (when (< 0 (size found))
+                      (setprop parent ckey (if (= 1 (size found))
+                                             (.get found 0)
+                                             (flatten (alist-of [(alist-of ["`$ALL`"]) found]))))
+                      (.add keys ckey))))))))
+        nil))))
+
+;; Definitions a $REF can name, which the data is never matched against:
+;; { '`$DEFS`': { name: spec, ... } }.
+(defn- validate_DEFS [inj _val _ref _store]
+  (if (not= (ig inj :mode) S-MKEYPRE)
+    (do (.add ^List (ig inj :errs) (_keyonlymsg "$DEFS" (ig inj :path))) nil)
+    (do (inj-setval inj nil) nil)))
+
+(defn- _keyonlymsg [name path]
+  (str "The " name " validator at field " (pathify path 1) " must be a key of a map."))
+
+;; A spec as an error message shows it.
+(defn- _specdesc [spec]
+  (re_replace R-TRANSFORM-NAME (stringify spec) (fn [g] (clojure.string/lower-case (nth g 1)))))
+
+;; The list directives that read a list's items.
+(defn- _validateitems [inj store name]
+  (let [mode (ig inj :mode) parent (ig inj :parent) keyI (ig inj :keyI)]
+    (cond
+      (not= mode S-MVAL) nil
+
+      (or (not (islist parent)) (not= keyI 0))
+      (do (.add ^List (ig inj :errs) (str "The " name " validator at field " (pathify (ig inj :path) 1 1) " must be the first element of an array.")) nil)
+
+      :else
+      (let [[cval held] (_slotval inj)]
+        (is! inj :keyI (size (ig inj :keys)))
+        ;; As for the counting directives: SKIP keeps inject off the detached list.
+        (_slotset inj cval held)
+        (is! inj :path (slice (ig inj :path) -1))
+        (let [errs ^List (ig inj :errs)
+              path (ig inj :path)
+              field (str "The " name " validator at field " (pathify path 1))
+              nargs (dec (size parent))
+              contains (= "$CONTAINS" name)
+              arg (_lookup parent 1)
+              numitems (if (islist cval) (size cval) 0)
+              [lo hi countdesc] (if contains (_nofcount arg numitems) [0 0 ""])
+              validarg (if contains
+                         (some? countdesc)
+                         (or (zero? nargs) (and (string? arg) (not= "" arg))))]
+          (cond
+            (if contains (not= 2 nargs) (< 1 nargs))
+            (.add errs (str field (if contains " must have a count and one spec." " must have at most one key.")))
+
+            (not validarg)
+            (.add errs (str field " has an invalid " (if contains "count" "key") ": " (stringify arg) "."))
+
+            (not (islist cval))
+            (.add errs (_invalidTypeMsg path S-list (typify cval) cval "V0510"))
+
+            contains
+            (let [tval (_lookup parent 2)
+                  admitted (loop [iI 0 admitted 0]
+                             (let [left (- numitems iI)]
+                               ;; Stop once the items left cannot change the verdict.
+                               (if (or (>= iI numitems) (< hi admitted) (< (+ admitted left) lo)
+                                       (and (<= lo admitted) (<= (+ admitted left) hi)))
+                                 admitted
+                                 (recur (inc iI) (if (_admits (.get ^List cval (int iI)) true tval inj store)
+                                                   (inc admitted) admitted)))))]
+              (when (or (< admitted lo) (< hi admitted))
+                (let [needtype (str "a list containing " countdesc " of " (_specdesc tval))]
+                  (.add errs (_invalidTypeMsg path needtype (typify cval) cval "V0520")))))
+
+            :else
+            ;; The values to compare, and the item each came from. With a key, an item
+            ;; that lacks it is not compared.
+            (let [ukey (when-not (zero? nargs) arg)
+                  pairs (reduce
+                         (fn [pairs iI]
+                           (let [item (.get ^List cval (int iI))]
+                             (cond
+                               (nil? ukey) (conj pairs [item iI])
+                               (not (ismap item))
+                               (let [ipath (flatten (alist-of [path (strkey iI)]))]
+                                 (.add errs (_invalidTypeMsg ipath S-map (typify item) item "V0610"))
+                                 pairs)
+                               (_holds item ukey) (conj pairs [(_lookup item ukey) iI])
+                               :else pairs)))
+                         [] (range numitems))
+                  dup (first (for [bI (range 1 (count pairs)) aI (range bI)
+                                   :when (_deepequal (first (nth pairs aI)) (first (nth pairs bI)))]
+                               [(nth pairs aI) (nth pairs bI)]))]
+              (when dup
+                (let [[[_ a] [bval b]] dup]
+                  (.add errs (str "Expected unique " (if (nil? ukey) "items" ukey) " at field " (pathify path 1)
+                                  ", but " a " and " b " are both: " (stringify bval) ".")))))))
+        SKIP))))
+
+;; Count the items that a spec admits: ['`$CONTAINS`', count, spec], where the
+;; count is as for $NOF.
+(defn- validate_CONTAINS [inj _val _ref store] (_validateitems inj store "$CONTAINS"))
+
+;; No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+;; its map items hold equal values there: ['`$UNIQUE`', key].
+(defn- validate_UNIQUE [inj _val _ref store] (_validateitems inj store "$UNIQUE"))
+
+;; The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+;; condition admits the value. The condition is read as a select query is.
+(defn- validate_IF [inj _val _ref store]
+  (let [mode (ig inj :mode) parent (ig inj :parent) keyI (ig inj :keyI)]
+    (cond
+      (not= mode S-MVAL) nil
+
+      (or (not (islist parent)) (not= keyI 0))
+      (do (.add ^List (ig inj :errs) (str "The $IF validator at field " (pathify (ig inj :path) 1 1) " must be the first element of an array.")) nil)
+
+      :else
+      (let [[cval held] (_slotval inj)
+            prior (ig inj :prior)
+            nargs (dec (size parent))]
+        (is! inj :keyI (size (ig inj :keys)))
+        (if (or (< nargs 2) (< 3 nargs))
+          (do (_slotset inj cval held)
+              (.add ^List (ig inj :errs) (str "The $IF validator at field " (pathify (ig inj :path) 1 1)
+                                              " must have a condition, a spec, and at most one other spec.")))
+          (let [admitted (_admitsquery cval held (_lookup parent 1) inj store)]
+            (if (and (not admitted) (= 2 nargs))
+              ;; Without an else, a value the condition refuses stands as it is.
+              (_slotset inj cval held)
+              (let [branch (clone (_lookup parent (if admitted 2 3)))]
+                ;; The branch takes this list's place and is validated there. Neither this
+                ;; pass nor this element leaves a value for modify to check.
+                (is! prior :modify nil)
+                (if (nil? (ig prior :prior))
+                  ;; A root has no enclosing loop to inject the branch, so validate it here.
+                  (let [vstore (merge (alist-of [(lhm) store]) 1)]
+                    (.put ^Map vstore S-DTOP cval)
+                    (let [out (validate cval branch
+                                        (doto (lhm) (.put "extra" vstore) (.put "errs" (ig inj :errs))
+                                              (.put "meta" (ig inj :meta))))]
+                      (inj-setval inj out 2)))
+                  (do (inj-setval inj (if (nil? branch) HELDNULL branch) 2)
+                      (is! prior :keyI (dec (ig prior :keyI)))))))))
+        SKIP))))
+
 (defn- _validation [pval key parent inj]
   (when (and (some? inj) (not (identical? pval SKIP)))
     (let [exact (getprop (ig inj :meta) S-BEXACT false)
@@ -1861,7 +2083,7 @@
                 (ismap cval)
                 (if-not (ismap pval)
                   (.add ^List (ig inj :errs) (_invalidTypeMsg (ig inj :path) (typename ptype) ctype cval "V0020"))
-                  (let [ckeys (keysof cval) pkeys (keysof pval)]
+                  (let [ckeys (_ownkeys inj cval) pkeys (keysof pval)]
                     ;; Only a spec written as {} is open, even if named keys resolved away.
                     (if (and (or (> (count pkeys) 0) (ig inj :named)) (not (true? (getprop pval "`$OPEN`"))))
                       ;; Literal presence: the shape DECLARES the key even when
@@ -1957,8 +2179,11 @@
 
        :else
        (do
-         (when (and (ismap spec) (_holds spec restkey) (_holds spec "`$CHILD`"))
-           (.add ^List errs (_restmsg (alist-of path) " cannot be used with $CHILD.")))
+         (when (and (ismap spec) (_holds spec "`$CHILD`"))
+           (when (_holds spec restkey)
+             (.add ^List errs (_restmsg (alist-of path) " cannot be used with $CHILD.")))
+           (when (_holds spec "`$MATCH`")
+             (.add ^List errs (str "The $MATCH validator at field " (pathify (alist-of path)) " cannot be used with $CHILD."))))
          (let [lastkey (when (islist spec) (strkey (dec (size spec))))]
            (doseq [key (keysof spec)]
              (when (and (ismap spec) (not= restkey key)) (_checknames key store path errs))
@@ -1980,7 +2205,9 @@
                     ["$ANY" validate_ANY] ["$CHILD" validate_CHILD]
                     ["$EXACT" validate_EXACT] ["$NOF" validate_NOF] ["$ALL" validate_ALL]
                     ["$LEN" validate_LEN] ["$RANGE" validate_RANGE] ["$LIKE" validate_LIKE]
-                    ["$REST" validate_REST]]]
+                    ["$REST" validate_REST]
+                    ["$KEYS" validate_KEYS] ["$MATCH" validate_MATCH] ["$CONTAINS" validate_CONTAINS]
+                    ["$UNIQUE" validate_UNIQUE] ["$IF" validate_IF] ["$DEFS" validate_DEFS]]]
        (.put base k v))
      (let [store (merge (alist-of [base (if (nil? extra) (lhm) extra) (doto (lhm) (.put "$ERRS" errs))]) 1)
            meta (getprop injdef "meta" (lhm))
@@ -2093,17 +2320,23 @@
 
 ;; Open every map in a select query, so a child may hold keys the query does
 ;; not name, but leave a directive's literals as written: what $EXACT
-;; compares, and the count or bound of $NOF, $LEN and $RANGE.
+;; compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+;; maps $MATCH and $DEFS hold are not specs, though their members are.
 (defn- _openquery [q]
   (cond
     (ismap q)
     (do (setprop q "`$OPEN`" (getprop q "`$OPEN`" true))
-        (doseq [key (keysof q)] (_openquery (_lookup q key))))
+        (doseq [key (keysof q)]
+          (let [holder (and (contains? #{"`$MATCH`" "`$DEFS`"} key) (ismap (_lookup q key)))]
+            (if holder
+              (doseq [hkey (keysof (_lookup q key))]
+                (_openquery (_lookup (_lookup q key) hkey)))
+              (_openquery (_lookup q key))))))
 
     (islist q)
     (let [head (_lookup q 0)
           exact (= "`$EXACT`" head)
-          bounded (contains? #{"`$NOF`" "`$LEN`" "`$RANGE`"} head)]
+          bounded (contains? #{"`$NOF`" "`$LEN`" "`$RANGE`" "`$CONTAINS`"} head)]
       (dotimes [i (size q)]
         (when (or (= 0 i) (not (or exact (and bounded (= 1 i)))))
           (_openquery (_lookup q i)))))))
@@ -2119,11 +2352,14 @@
                   (.put "$AND" select_AND) (.put "$OR" select_OR) (.put "$NOT" select_NOT)
                   (.put "$GT" select_CMP) (.put "$LT" select_CMP) (.put "$GTE" select_CMP)
                   (.put "$LTE" select_CMP) (.put "$LIKE" select_CMP))
-          q (clone query)]
+          q (clone query)
+          meta (doto (lhm) (.put S-BEXACT true))]
       (_openquery q)
       (doseq [child children]
         (let [errs (alist)
-              injdef (doto (lhm) (.put "errs" errs) (.put "meta" (doto (lhm) (.put S-BEXACT true))) (.put "extra" extra))]
+              injdef (doto (lhm) (.put "errs" errs) (.put "meta" meta) (.put "extra" extra))]
+          ;; The record whose $KEY is the tag, and no key of its own.
+          (setprop meta S-BKEY child)
           (validate child (clone q) injdef)
           (when (= (size errs) 0) (.add results child))))
       results)))

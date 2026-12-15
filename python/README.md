@@ -617,6 +617,7 @@ $MERGE   $EACH    $PACK    $REF     $FORMAT  $APPLY
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
 $NOF   $ALL    $LEN      $RANGE    $LIKE      $REST
+$KEYS  $MATCH  $CONTAINS $UNIQUE   $IF        $DEFS
 ```
 
 `` ['`$NOF`', n, spec, …] `` holds when as many specs admit the value as `n`
@@ -636,6 +637,21 @@ include their bound, while `'gt'` and `'lt'` exclude it.
 `` '`$REST`': spec `` in a map spec checks each key the spec does not name;
 `` ['`$REST`', spec] `` as a list spec's last item checks each item after
 the named ones.
+`` '`$KEYS`': spec `` in a map spec holds when every key name of the data
+dict is a `str` the spec admits; it neither opens nor closes the map.
+`` '`$MATCH`': {pattern: spec, …} `` in a map spec checks the value of each
+key the spec does not name against the spec of every pattern that finds the
+key, with Python's `re` as for `$LIKE`; the map stays closed to other keys
+unless `$OPEN` or `$REST` opens it. `` ['`$CONTAINS`', n, spec] `` holds when
+the value is a list and the number of its items the spec admits is within
+`n`, a count written as for `$NOF`. `` ['`$UNIQUE`', key?] `` holds when the
+value is a list with no two equal items, or, with a key, no two dict items
+holding equal values at that key: an item without the key is not compared,
+while two `None` values at the key are equal. `` ['`$IF`', cond, then, else?] ``
+validates the value against `then` when `cond`, whose maps are open and whose
+literals mean equals, admits it, and otherwise against `else`, if the list holds one.
+`` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF` to
+name, as `` '`$DEFS`.name' ``, and is never matched against the data.
 A spec that names any other checker, such as the misspelling
 `` '`$string`' ``, is rejected before any data is read. See the
 [top-level README](../README.md) for what each checker accepts.
@@ -656,8 +672,11 @@ and `__UNDEF__`.
 Inside a dict or list, `validate` distinguishes a stored `None` from a
 missing key by the key's presence: `$NULL`, `$NIL` and `$ANY` keep a null the
 data holds in the output, and the list directives `$EXACT`, `$NOF`, `$ALL`,
-`$LEN`, `$RANGE`, and `$LIKE` read it as a value. The absent-versus-null rule
-is in [`UNDEF_SPEC.md`](../design/UNDEF_SPEC.md).
+`$LEN`, `$RANGE`, `$LIKE`, `$CONTAINS`, `$UNIQUE`, and `$IF` read it as a
+value. `` ['`$UNIQUE`', key] `` passes over an item that lacks the key but
+compares a `None` stored there, and `$IF` has an else only when its list holds
+four elements, so a fourth element of `None` is an else. The
+absent-versus-null rule is in [`UNDEF_SPEC.md`](../design/UNDEF_SPEC.md).
 
 ### Walk uses keyword arguments
 

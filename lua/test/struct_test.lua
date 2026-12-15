@@ -1322,6 +1322,152 @@ describe("struct", function()
     )
   end)
 
+  test("validate-keys", function()
+    runsetflags(validateSpec["keys"], { null = false }, function(vin)
+      return validate(vin.data, vin.spec)
+    end)
+  end)
+
+  test("validate-match", function()
+    runsetflags(
+      dropentries(validateSpec["match"], {
+        -- A null map member arrives absent, as in validate-rest.
+        {
+          at = 24,
+          why = "$MATCH admitting a null map member",
+          is = function(entry)
+            return "`$NIL`" == entryin(entry, "spec.`$MATCH`.^x-")
+              and isnull(entryin(entry, "data.x-a"))
+          end,
+        },
+        {
+          at = 25,
+          why = "$MATCH refusing a null map member",
+          is = function(entry)
+            return "`$STRING`" == entryin(entry, "spec.`$MATCH`.^x-")
+              and isnull(entryin(entry, "data.x-a"))
+          end,
+        },
+      }),
+      { null = false },
+      function(vin)
+        return validate(vin.data, vin.spec)
+      end
+    )
+  end)
+
+  test("validate-contains", function()
+    runsetflags(
+      dropentries(validateSpec["contains"], {
+        -- A null list element arrives as the string "null".
+        {
+          at = 25,
+          why = "$CONTAINS counting a null list element",
+          is = function(entry)
+            return "`$NULL`" == entryin(entry, "spec.2") and isnull(entryin(entry, "data.0"))
+          end,
+        },
+        {
+          at = 27,
+          why = "$CONTAINS refusing a null list element",
+          is = function(entry)
+            return "`$STRING`" == entryin(entry, "spec.2") and isnull(entryin(entry, "data.0"))
+          end,
+        },
+      }),
+      { null = false },
+      function(vin)
+        return validate(vin.data, vin.spec)
+      end
+    )
+  end)
+
+  test("validate-unique", function()
+    runsetflags(
+      dropentries(validateSpec["unique"], {
+        -- A null list element arrives as the string "null", a null map member absent.
+        {
+          at = 8,
+          why = "$UNIQUE giving back a null list element",
+          is = function(entry)
+            return "`$UNIQUE`" == entryin(entry, "spec.0") and isnull(entryin(entry, "data.3"))
+          end,
+        },
+        {
+          at = 10,
+          why = "$UNIQUE comparing maps that differ by a null member",
+          is = function(entry)
+            return "`$UNIQUE`" == entryin(entry, "spec.0") and isnull(entryin(entry, "data.1.b"))
+          end,
+        },
+        {
+          at = 15,
+          why = "$UNIQUE giving back a lone null",
+          is = function(entry)
+            return "`$UNIQUE`" == entryin(entry, "spec.0") and isnull(entryin(entry, "data.0"))
+          end,
+        },
+        {
+          at = 25,
+          why = "$UNIQUE comparing null key values",
+          is = function(entry)
+            return "id" == entryin(entry, "spec.1") and isnull(entryin(entry, "data.1.id"))
+          end,
+        },
+        {
+          at = 26,
+          why = "$UNIQUE keeping a null key value",
+          is = function(entry)
+            return "id" == entryin(entry, "spec.1") and isnull(entryin(entry, "data.0.id"))
+          end,
+        },
+        {
+          at = 38,
+          why = "$UNIQUE refusing a null key",
+          is = function(entry)
+            return "`$UNIQUE`" == entryin(entry, "spec.0") and isnull(entryin(entry, "spec.1"))
+          end,
+        },
+      }),
+      { null = false },
+      function(vin)
+        return validate(vin.data, vin.spec)
+      end
+    )
+  end)
+
+  test("validate-if", function()
+    runsetflags(
+      dropentries(validateSpec["if"], {
+        -- A null map member arrives absent, so `$NULL` never meets it.
+        {
+          at = 26,
+          why = "$IF giving back a null map member through else",
+          is = function(entry)
+            return "`$NULL`" == entryin(entry, "spec.3.a") and isnull(entryin(entry, "data.a"))
+          end,
+        },
+        {
+          at = 27,
+          why = "$IF giving back a null map member through then",
+          is = function(entry)
+            return "`$NULL`" == entryin(entry, "spec.2.a") and isnull(entryin(entry, "data.a"))
+          end,
+        },
+      }),
+      { null = false },
+      function(vin)
+        return validate(vin.data, vin.spec)
+      end
+    )
+  end)
+
+  test("validate-defs", function()
+    runsetflags(validateSpec["defs"], { null = false }, function(vin)
+      return validate(vin.data, vin.spec)
+    end)
+  end)
+
   test("validate-unknown", function()
     runsetflags(validateSpec.unknown, { null = false }, function(vin)
       return validate(vin.data, vin.spec)

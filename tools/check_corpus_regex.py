@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that every regex pattern in the shared test corpus stays inside the
+r"""Check that every regex pattern in the shared test corpus stays inside the
 RE2 subset.
 
 The contract is documented in /design/REGEX.md: every port must support at least the
@@ -9,9 +9,9 @@ hand-rolled matchers (C), so the corpus must not use features RE2 itself
 rejects.
 
 This script:
-  1. Reads `$LIKE` patterns, the only user-supplied pattern slots in the API:
-     the value under select's `$LIKE` key, and the pattern of validate's
-     `['$LIKE', pattern, spec?]` list.
+  1. Reads the user-supplied pattern slots in the API: the value under
+     select's `$LIKE` key, the pattern of validate's
+     `['$LIKE', pattern, spec?]` list, and each key of a `$MATCH` map.
   2. Re-parses build/test/test.json (the compiled corpus) and extracts every
      one of them.
   3. For each candidate pattern, rejects features that RE2 cannot compile:
@@ -52,14 +52,16 @@ _FORBIDDEN = [
 
 
 def collect_like_patterns(node, into):
-    """Walk `node` and append every `$LIKE` pattern to `into`: the value under
-    a `$LIKE` key (select's operator), and the second element of a list that
-    starts with `$LIKE` (validate's checker)."""
+    """Walk `node` and append every pattern to `into`: the value under a
+    `$LIKE` key (select's operator), the second element of a list that starts
+    with `$LIKE` (validate's checker), and the keys of a `$MATCH` map."""
     if isinstance(node, list) and node and node[0] in ("`$LIKE`", "$LIKE"):
         if 1 < len(node) and isinstance(node[1], str):
             into.append(node[1])
     if isinstance(node, dict):
         for k, v in node.items():
+            if k in ("`$MATCH`", "$MATCH") and isinstance(v, dict):
+                into.extend(v)
             if k == "`$LIKE`" or k == "$LIKE":
                 if isinstance(v, str):
                     into.append(v)

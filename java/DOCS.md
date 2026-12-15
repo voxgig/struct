@@ -178,10 +178,11 @@ Struct.jsonify(Struct.jm("a", 1, "b", Struct.jt(2, 3)));
 <!-- => "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}" -->
 
 For more task recipes (rename fields, `$EACH`, `$MERGE`, `$FORMAT`, `$NOF`,
-`$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$EXACT`, …) see the
+`$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`, `$CONTAINS`,
+`$UNIQUE`, `$IF`, `$DEFS`, `$EXACT`, …) see the
 language-neutral [How-to guides](../DOCS.md#2-how-to-guides) — the spec
-syntax is identical; only the host literals differ. A `$LIKE` pattern is
-matched by `java.util.regex`.
+syntax is identical; only the host literals differ. A `$LIKE` pattern, and
+each `$MATCH` key, is matched by `java.util.regex`.
 
 ---
 

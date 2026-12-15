@@ -1,6 +1,6 @@
 {
   "name": "@voxgig/struct-js",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "JSON data structure manipulations — JavaScript port",
   "main": "src/struct.js",
   "type": "commonjs",

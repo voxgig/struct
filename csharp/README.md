@@ -6,11 +6,11 @@
 > 15 type bit-flags, 3 mode constants (`M_KEYPRE`/`M_KEYPOST`/`M_VAL`),
 > `SKIP`/`DELETE` sentinels, and the `InjectState` machinery.
 > `Inject`/`Transform`/`Validate`/`Select` all dispatch through the
-> canonical injector machinery: 11 transform commands, 10 validate
+> canonical injector machinery: 11 transform commands, 26 validate
 > checkers, 4 select operators.
 >
-> Passes the full shared corpus (1808/1808). The xUnit suite
-> (`StructTest.cs`, 118 tests) is the green-bar regression baseline;
+> Passes the full shared corpus (2085/2085). The xUnit suite
+> (`StructTest.cs`, 121 tests) is the green-bar regression baseline;
 > the `CorpusScoreboard` test mirrors the Java/C++ runners and writes
 > `corpus-scoreboard.json` after each run with per-`.aon`-file pass
 > counts. The committed baseline lives at `test-baseline.json`.
@@ -519,6 +519,7 @@ $MERGE   $EACH    $PACK    $REF     $FORMAT  $APPLY
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
 $NOF   $ALL    $LEN      $RANGE    $LIKE      $REST
+$KEYS  $MATCH  $CONTAINS $UNIQUE   $IF        $DEFS
 ```
 
 `` StructUtils.Jt("`$NOF`", n, spec, …) `` holds when as many specs admit the
@@ -543,6 +544,27 @@ A `` "`$REST`" `` key in a map spec checks each key the spec does not name,
 as in `` StructUtils.Jm("name", "`$STRING`", "`$REST`", "`$INTEGER`") ``.
 `` StructUtils.Jt("`$REST`", spec) `` as a list spec's last item checks each
 item after the named ones.
+
+A `` "`$KEYS`" `` key in a map spec checks every key name of the data map as a
+string the spec admits, as in
+`` StructUtils.Jm("`$KEYS`", StructUtils.Jt("`$LIKE`", "^[a-z_]+$")) ``. It
+neither opens nor closes the map. A `` "`$MATCH`" `` key maps patterns to
+specs, as in
+`` StructUtils.Jm("id", "`$INTEGER`", "`$MATCH`", StructUtils.Jm("^x-", "`$STRING`")) ``:
+the value of each key the spec does not name must satisfy the spec of every
+pattern that finds the key, matched as `$LIKE` matches. The map stays closed
+to other keys unless `$OPEN` or `$REST` opens it.
+
+`` StructUtils.Jt("`$CONTAINS`", n, spec) `` holds when the value is a list
+and the number of its items the spec admits is within `n`, a count written as
+for `$NOF`. `` StructUtils.Jt("`$UNIQUE`") `` holds when no two items of a
+list are equal, by the equality `$EXACT` uses, and
+`` StructUtils.Jt("`$UNIQUE`", key) `` when no two map items hold equal values
+at that key. `` StructUtils.Jt("`$IF`", cond, then, else?) `` validates the
+value against `then` when `cond`, read as a `Select` query, admits it, and
+otherwise against `else`, if given. A `` "`$DEFS`" `` key in a map spec holds
+specs for `$REF` to name, as `` "`$DEFS`.name" ``, and is never matched
+against the data.
 
 A spec that names a checker `Validate` does not define is rejected before
 any data is read, and nothing is validated. The whole-string reference

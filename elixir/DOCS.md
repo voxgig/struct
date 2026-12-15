@@ -115,6 +115,19 @@ S.validate("a-1", S.jt(["`$LIKE`", "^[a-z]+-[0-9]+$"]))  # "a-1"
 S.validate(S.jm(["name", "Ada", "age", 36]), S.jm(["name", "`$STRING`", "`$REST`", "`$INTEGER`"]))  # {age:36,name:Ada}
 S.validate(S.jt(["a", 1, 2]), S.jt(["`$STRING`", S.jt(["`$REST`", "`$INTEGER`"])]))  # [a,1,2]
 
+# validate: `$KEYS` checks every key name, `$MATCH` the keys a pattern finds
+S.validate(S.jm(["a", 1, "b_c", 2]), S.jm(["`$KEYS`", S.jt(["`$LIKE`", "^[a-z_]+$"])]))  # {a:1,b_c:2}
+S.validate(S.jm(["id", 1, "x-a", "s"]), S.jm(["id", "`$INTEGER`", "`$MATCH`", S.jm(["^x-", "`$STRING`"])]))  # {id:1,x-a:s}
+
+# validate: `$CONTAINS` counts the items a spec admits, `$UNIQUE` refuses equal items
+S.validate(S.jt([1, "a", 2]), S.jt(["`$CONTAINS`", S.jm(["min", 1]), "`$STRING`"]))  # [1,a,2]
+S.validate(S.jt([S.jm(["id", 1]), S.jm(["id", 2])]), S.jt(["`$UNIQUE`", "id"]))  # [{id:1},{id:2}]
+
+# validate: `$IF` chooses a spec by a condition, `$DEFS` holds specs for `$REF`
+S.validate(S.jm(["kind", "card", "number", "4"]), S.jt(["`$IF`", S.jm(["kind", "card"]),
+  S.jm(["kind", "`$STRING`", "number", "`$STRING`"]), S.jm(["kind", "`$STRING`", "iban", "`$STRING`"])]))  # {kind:card,number:4}
+S.validate(S.jm(["a", 1]), S.jm(["`$DEFS`", S.jm(["num", "`$NUMBER`"]), "a", S.jt(["`$REF`", "`$DEFS`.num"])]))  # {a:1}
+
 # select: MongoDB-style query over children
 S.select(S.jt([S.jm(["a", 1]), S.jm(["a", 2])]), S.jm(["a", S.jm(["`$GT`", 1])]))
 ```
@@ -138,6 +151,36 @@ spec does not name, and as a list spec's last item it checks each item after
 the named ones. Anywhere else, or beside `$CHILD`, it fails before any data
 is read.
 
+`` "`$KEYS`" `` in a map spec checks every key name of the data map as a
+string, so `S.jm(["B", 1])` fails that first spec with
+`Expected key B at field <root> to match [like,^[a-z_]+$].` It neither opens
+nor closes the map. `` "`$MATCH`" `` maps a pattern to a spec, and checks the
+value of each key the spec does not name against every pattern that finds the
+key; the core `Regex` compiles each pattern, as for `$LIKE`. A key the spec
+names is checked by its own spec alone, and a map spec with `$MATCH` stays
+closed to other keys unless `$OPEN` or `$REST` opens it. `$MATCH` beside
+`$CHILD` fails before any data is read.
+
+`$CONTAINS` takes a count written as for `$NOF` and one spec, and fails on
+anything but a list whose number of items the spec admits is within the
+count. The spec fills no defaults in the items, and a literal in it is a
+default rather than a value to equal, so equality is written with `$EXACT`.
+`$UNIQUE` refuses a list holding two equal items, by the equality `$EXACT`
+uses, so `S.jt(["a", "b", "a"])` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key it
+compares the values the map items hold there: an item without the key is not
+compared, a null it holds is, and an item that is not a map is an error at its
+own field.
+
+`$IF` validates the value against its second spec when the condition admits
+it, and otherwise against the third, if given. The condition's maps are open
+and a literal in it means equals. The chosen spec
+validates the value as if written in place of the directive, so its defaults
+apply and its errors carry their own fields; without a third spec, a value the
+condition refuses stands as it is. `` "`$DEFS`" `` in a map spec holds specs
+for `$REF` to name, as `` "`$DEFS`.num" ``, and is never matched against the
+data.
+
 ## Testing
 
 `make test` runs the shared corpus (`../build/test/test.json`) through the port
@@ -147,7 +190,7 @@ the same code every other port runs. omni is consumed as a local checkout
 `test/runner.exs` finds via `$OMNI_HOME` or beside this repository, and is
 loaded only there: `make lint` compiles `lib/` alone (register 4.13).
 
-Every group the corpus defines runs — 1808 entries in 82 groups —
+Every group the corpus defines runs — 2085 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set.
 

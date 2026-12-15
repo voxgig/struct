@@ -915,6 +915,48 @@ class TestStruct(unittest.TestCase):
             lambda vin: validate(vin.get('data'), vin.get('spec')),
         )
 
+    def test_validate_keys(self):
+        runsetflags(
+            spec['validate']['keys'],
+            {'null': False},
+            lambda vin: validate(vin.get('data'), vin.get('spec')),
+        )
+
+    def test_validate_match(self):
+        runsetflags(
+            spec['validate']['match'],
+            {'null': False},
+            lambda vin: validate(vin.get('data'), vin.get('spec')),
+        )
+
+    def test_validate_contains(self):
+        runsetflags(
+            spec['validate']['contains'],
+            {'null': False},
+            lambda vin: validate(vin.get('data'), vin.get('spec')),
+        )
+
+    def test_validate_unique(self):
+        runsetflags(
+            spec['validate']['unique'],
+            {'null': False},
+            lambda vin: validate(vin.get('data'), vin.get('spec')),
+        )
+
+    def test_validate_if(self):
+        runsetflags(
+            spec['validate']['if'],
+            {'null': False},
+            lambda vin: validate(vin.get('data'), vin.get('spec')),
+        )
+
+    def test_validate_defs(self):
+        runsetflags(
+            spec['validate']['defs'],
+            {'null': False},
+            lambda vin: validate(vin.get('data'), vin.get('spec')),
+        )
+
     def test_validate_unknown(self):
         runsetflags(
             spec['validate']['unknown'],

@@ -593,7 +593,8 @@ $MERGE   $EACH    $PACK    $REF     $FORMAT  $APPLY
 ```
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
-$NOF   $ALL    $LEN      $RANGE    $LIKE      $REST
+$NOF   $ALL    $LEN      $RANGE    $LIKE      $REST     $KEYS
+$MATCH $CONTAINS $UNIQUE $IF       $DEFS
 ```
 
 `` ["`$NOF`", n, spec, …] `` holds when as many specs admit the value as `n`
@@ -617,6 +618,27 @@ unclosed `(`, is an invalid pattern.
 `` "`$REST`": spec `` in a map spec checks each key the spec does not name;
 `` ["`$REST`", spec] `` as a list spec's last item checks each item after
 the named ones.
+
+`` "`$KEYS`": spec `` in a map spec holds when every key name of the data
+map is a string the spec admits. It neither opens nor closes the map.
+`` "`$MATCH`": { pattern: spec, … } `` in a map spec checks the value of each
+key the spec does not name against the spec of every pattern that finds the
+key, with the same engine as `$LIKE`. The map stays closed to other keys
+unless `$OPEN` or `$REST` opens it, and `$REST` then checks only the keys
+neither named nor found.
+
+`` ["`$CONTAINS`", n, spec] `` holds when the value is a list and the number
+of its items the spec admits is within `n`, a count written as for `$NOF`.
+`` ["`$UNIQUE`", key?] `` holds when the value is a list with no two equal
+items, or, with a key, no two map items holding equal values at that key, so
+`["a", "b", "a"]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.`
+
+`` ["`$IF`", cond, then, else?] `` validates the value against `then` when
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given. `` "`$DEFS`": { name: spec, … } `` in a map spec holds specs for
+`$REF` to name, as `` "`$DEFS`.name" ``, and is never matched against the
+data.
 
 A spec that names a checker `validate` does not define is rejected before
 any data is read, and nothing is validated: `out` is a copy of the data and

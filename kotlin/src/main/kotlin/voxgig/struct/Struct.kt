@@ -33,6 +33,7 @@ object Struct {
     const val S_DTOP: String = "\$TOP"
     const val S_DSPEC: String = "\$SPEC"
     const val S_DKEY: String = "\$KEY"
+    private const val S_BKEY: String = "`\$KEY`"
     private const val S_FUNCVIZ: String = "<function>"
 
     const val M_KEYPRE: Int = 1
@@ -2273,7 +2274,7 @@ object Struct {
                         // _validation reports the mismatch, once.
                         return@Injector UNDEF
                     }
-                    val ckeys = keysof(tval)
+                    val ckeys = _ownkeys(inj, tval)
                     for (ck in ckeys) {
                         setprop(inj.parent, ck, clone(childtm))
                         inj.keys.add(ck)
@@ -2332,7 +2333,7 @@ object Struct {
                 val resttm = lookup(inj.parent, inj.key)
                 val tval = getprop(inj.dparent, getelem(inj.path, -2))
                 if (ismap(tval)) {
-                    for (ckey in keysof(tval)) {
+                    for (ckey in _ownkeys(inj, tval)) {
                         if (ckey !in inj.keys) {
                             setprop(inj.parent, ckey, clone(resttm))
                             inj.keys.add(ckey)
@@ -2595,7 +2596,12 @@ object Struct {
 
         val inbound =
             if (islen) {
-                val len = if (cval is String) cval.codePointCount(0, cval.length) else size(cval)
+                val len =
+                    when {
+                        cval is String -> cval.codePointCount(0, cval.length)
+                        ismap(cval) -> _ownkeys(inj, cval).size
+                        else -> size(cval)
+                    }
                 lo <= len && (-1L == hi || len <= hi)
             } else if (islike) {
                 reTest(like!!, cval as String)
@@ -2697,6 +2703,283 @@ object Struct {
             (UNDEF === lt || value < (lt as Number).toDouble())
     }
 
+    // Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+    val validate_KEYS: Injector =
+        Injector { inj, _, _, store ->
+            if (M_KEYPRE != inj.mode) {
+                inj.errs.add(_keyonlymsg("\$KEYS", inj.path))
+                return@Injector UNDEF
+            }
+
+            val keyspec = lookup(inj.parent, inj.key)
+            val tval = getprop(inj.dparent, getelem(inj.path, -2))
+
+            if (ismap(tval)) {
+                for (ckey in _ownkeys(inj, tval)) {
+                    if (!_admits(ckey, keyspec, inj, store)) {
+                        inj.errs.add(
+                            "Expected key " + ckey + " at field " + pathify(inj.path, 1, 1) + " to match " + _specdesc(keyspec) + ".",
+                        )
+                    }
+                }
+            }
+
+            inj.setval(UNDEF)
+            UNDEF
+        }
+
+    // The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+    // Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+    val validate_MATCH: Injector =
+        Injector { inj, _, _, _ ->
+            if (M_KEYPRE != inj.mode) {
+                inj.errs.add(_keyonlymsg("\$MATCH", inj.path))
+                return@Injector UNDEF
+            }
+
+            val parent = inj.parent
+            val keys = inj.keys
+            val matchtm = lookup(parent, inj.key)
+            val tval = getprop(inj.dparent, getelem(inj.path, -2))
+            val field = "The \$MATCH validator at field " + pathify(inj.path, 1, 1)
+
+            inj.setval(UNDEF)
+
+            // Patterns name keys, so the map is closed even when they find none.
+            inj.prior?.named = true
+
+            if (!ismap(matchtm)) {
+                inj.errs.add("$field must be a map of patterns.")
+                return@Injector UNDEF
+            }
+
+            val pats = keysof(matchtm)
+            val likes = mutableListOf<String>()
+            for (pat in pats) {
+                val like = _likere(pat)
+                if (null == like) {
+                    inj.errs.add("$field has an invalid pattern: $pat.")
+                    return@Injector UNDEF
+                }
+                likes.add(like)
+            }
+
+            if (ismap(tval)) {
+                for (ckey in _ownkeys(inj, tval)) {
+                    if (ckey in keys) continue
+
+                    val found = mutableListOf<Any?>()
+                    for (pI in pats.indices) {
+                        if (reTest(likes[pI], ckey)) found.add(clone(lookup(matchtm, pats[pI])))
+                    }
+
+                    if (found.isNotEmpty()) {
+                        setprop(parent, ckey, if (1 == found.size) found[0] else flatten(listOf(listOf("`\$ALL`"), found)))
+                        keys.add(ckey)
+                    }
+                }
+            }
+
+            UNDEF
+        }
+
+    // Definitions a $REF can name, which the data is never matched against:
+    // { '`$DEFS`': { name: spec, ... } }.
+    val validate_DEFS: Injector =
+        Injector { inj, _, _, _ ->
+            if (M_KEYPRE != inj.mode) {
+                inj.errs.add(_keyonlymsg("\$DEFS", inj.path))
+                return@Injector UNDEF
+            }
+
+            inj.setval(UNDEF)
+            UNDEF
+        }
+
+    private fun _keyonlymsg(
+        name: String,
+        path: Any?,
+    ): String = "The " + name + " validator at field " + pathify(path, 1) + " must be a key of a map."
+
+    // A spec as an error message shows it.
+    private fun _specdesc(spec: Any?): String = lowernames(stringify(spec))
+
+    // The number of a list's items that a spec admits is within a count:
+    // ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+    val validate_CONTAINS: Injector = Injector { inj, _, _, store -> _validateitems(inj, store, "\$CONTAINS") }
+
+    // No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+    // its map items hold equal values there: ['`$UNIQUE`', key].
+    val validate_UNIQUE: Injector = Injector { inj, _, _, store -> _validateitems(inj, store, "\$UNIQUE") }
+
+    // The list directives that read a list's items.
+    private fun _validateitems(
+        inj: Injection,
+        store: Any?,
+        name: String,
+    ): Any? {
+        if (M_VAL != inj.mode) return UNDEF
+
+        val parent = inj.parent
+
+        if (!islist(parent) || 0 != inj.keyI) {
+            inj.errs.add("The " + name + " validator at field " + pathify(inj.path, 1, 1) + " must be the first element of an array.")
+            return UNDEF
+        }
+
+        val cval = _slotval(inj)
+
+        inj.keyI = size(inj.keys)
+
+        // As for the counting directives: SKIP keeps inject off the detached list.
+        inj.setval(cval, 2)
+
+        @Suppress("UNCHECKED_CAST")
+        inj.path = slice(inj.path, -1, null) as MutableList<String>
+
+        val field = "The " + name + " validator at field " + pathify(inj.path, 1)
+        val nargs = size(parent) - 1
+        val contains = "\$CONTAINS" == name
+
+        if (if (contains) 2 != nargs else 1 < nargs) {
+            inj.errs.add(field + (if (contains) " must have a count and one spec." else " must have at most one key."))
+            return SKIP
+        }
+
+        val arg = lookup(parent, 1)
+        val numitems = if (islist(cval)) size(cval) else 0
+        val (lo, hi, countdesc) = if (contains) _nofcount(arg, numitems) else Triple(0L, 0L, "")
+        val validarg =
+            if (contains) {
+                null != countdesc
+            } else {
+                0 == nargs || (arg is String && "" != arg)
+            }
+
+        if (!validarg) {
+            inj.errs.add(field + " has an invalid " + (if (contains) "count" else "key") + ": " + stringify(arg) + ".")
+            return SKIP
+        }
+
+        if (!islist(cval)) {
+            inj.errs.add(_invalidTypeMsg(inj.path, "list", typify(cval), cval, "V0510"))
+            return SKIP
+        }
+
+        val items = cval as List<*>
+
+        if (contains) {
+            val tval = lookup(parent, 2)
+
+            var admitted = 0
+            for (iI in 0 until numitems) {
+                val left = numitems - iI
+
+                // Stop once the items left cannot change the verdict.
+                if (hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi)) break
+
+                if (_admits(items[iI], tval, inj, store)) admitted++
+            }
+
+            if (admitted < lo || hi < admitted) {
+                val needtype = "a list containing " + countdesc + " of " + _specdesc(tval)
+                inj.errs.add(_invalidTypeMsg(inj.path, needtype, typify(cval), cval, "V0520"))
+            }
+
+            return SKIP
+        }
+
+        // The values to compare, and the item each came from. With a key, an item
+        // that lacks it is not compared.
+        val ukey = if (0 == nargs) null else arg as String
+        val uvals = mutableListOf<Any?>()
+        val uitems = mutableListOf<Int>()
+        for (iI in 0 until numitems) {
+            val item = items[iI]
+            if (null == ukey) {
+                uvals.add(item)
+                uitems.add(iI)
+            } else if (!ismap(item)) {
+                val ipath = inj.path + strkey(iI)
+                inj.errs.add(_invalidTypeMsg(ipath, "map", typify(item), item, "V0610"))
+            } else if (UNDEF !== lookup(item, ukey)) {
+                uvals.add(lookup(item, ukey))
+                uitems.add(iI)
+            }
+        }
+
+        for (bI in 1 until uvals.size) {
+            for (aI in 0 until bI) {
+                if (_deepequal(uvals[aI], uvals[bI])) {
+                    inj.errs.add(
+                        "Expected unique " + (ukey ?: "items") + " at field " + pathify(inj.path, 1) +
+                            ", but " + uitems[aI] + " and " + uitems[bI] + " are both: " + stringify(uvals[bI]) + ".",
+                    )
+                    return SKIP
+                }
+            }
+        }
+
+        return SKIP
+    }
+
+    // The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+    // condition admits the value. The condition is read as a select query is.
+    val validate_IF: Injector =
+        Injector { inj, _, _, store ->
+            if (M_VAL != inj.mode) return@Injector UNDEF
+
+            val parent = inj.parent
+
+            if (!islist(parent) || 0 != inj.keyI) {
+                inj.errs.add("The \$IF validator at field " + pathify(inj.path, 1, 1) + " must be the first element of an array.")
+                return@Injector UNDEF
+            }
+
+            val cval = _slotval(inj)
+            val prior = inj.prior ?: return@Injector UNDEF
+            val nargs = size(parent) - 1
+
+            inj.keyI = size(inj.keys)
+
+            if (nargs < 2 || 3 < nargs) {
+                inj.setval(cval, 2)
+                inj.errs.add(
+                    "The \$IF validator at field " + pathify(inj.path, 1, 1) +
+                        " must have a condition, a spec, and at most one other spec.",
+                )
+                return@Injector SKIP
+            }
+
+            val admitted = _admitsquery(cval, lookup(parent, 1), inj, store)
+
+            // Without an else, a value the condition refuses stands as it is.
+            if (!admitted && 2 == nargs) {
+                inj.setval(cval, 2)
+                return@Injector SKIP
+            }
+
+            val branch = clone(lookup(parent, if (admitted) 2 else 3))
+
+            // The branch takes this list's place and is validated there. Neither this
+            // pass nor this element leaves a value for modify to check.
+            prior.modify = null
+
+            if (null == prior.prior) {
+                // A root has no enclosing loop to inject the branch, so validate it here.
+                @Suppress("UNCHECKED_CAST")
+                val vstore = merge(mutableListOf(linkedMapOf<String, Any?>(), store), 1) as MutableMap<String, Any?>
+                vstore[S_DTOP] = cval
+                val out = validate(cval, branch, linkedMapOf("extra" to vstore, "errs" to inj.errs, "meta" to inj.meta))
+                inj.setval(out, 2)
+            } else {
+                inj.setval(branch, 2)
+                prior.keyI--
+            }
+
+            SKIP
+        }
+
     // Names a validate spec may use besides its checkers: transform's that it keeps, and $OPEN.
     private val VALIDATE_NAMES =
         listOf("\$TOP", "\$SPEC", "\$BT", "\$DS", "\$WHEN", "\$ANNO", "\$REF", "\$FORMAT", "\$APPLY", "\$OPEN")
@@ -2734,8 +3017,13 @@ object Struct {
         }
 
         val restkey = "`\$REST`"
-        if (ismap(spec) && UNDEF !== lookup(spec, restkey) && UNDEF !== lookup(spec, "`\$CHILD`")) {
-            errs.add(_restmsg(path, " cannot be used with \$CHILD."))
+        if (ismap(spec) && UNDEF !== lookup(spec, "`\$CHILD`")) {
+            if (UNDEF !== lookup(spec, restkey)) {
+                errs.add(_restmsg(path, " cannot be used with \$CHILD."))
+            }
+            if (UNDEF !== lookup(spec, "`\$MATCH`")) {
+                errs.add("The \$MATCH validator at field " + pathify(path) + " cannot be used with \$CHILD.")
+            }
         }
 
         val lastkey = if (islist(spec)) strkey(size(spec) - 1) else null
@@ -2794,10 +3082,12 @@ object Struct {
     }
 
     // Every member `value` has is in `out`, unchanged. A member only `out` has
-    // is a default the spec supplied, and is ignored.
+    // is a default the spec supplied, and is ignored. So is the tag of a tagged
+    // record, which a closed spec passes over and does not give back.
     private fun _keeps(
         value: Any?,
         out: Any?,
+        tagged: Boolean = false,
     ): Boolean {
         if (UNDEF === value) return true
 
@@ -2806,10 +3096,30 @@ object Struct {
         }
 
         for (k in keysof(value)) {
-            if (!_keeps(lookup(value, k), lookup(out, k))) return false
+            if (!(tagged && S_DKEY == k) && !_keeps(lookup(value, k), lookup(out, k))) return false
         }
 
         return true
+    }
+
+    // The keys of a data map that are its own. The $KEY that select tags a
+    // record with is not one of the record's, though a query can still name it.
+    private fun _ownkeys(
+        inj: Injection,
+        value: Any?,
+    ): List<String> {
+        val keys = keysof(value)
+        return if (_tagged(inj.meta, value)) keys.filter { S_DKEY != it } else keys
+    }
+
+    // A value is the record select tagged when it equals the one meta holds.
+    // No part of a record equals the whole, so a map inside it never is.
+    private fun _tagged(
+        meta: Any?,
+        value: Any?,
+    ): Boolean {
+        val record = getprop(meta, S_BKEY, UNDEF)
+        return UNDEF !== record && haskey(value, S_DKEY) && _deepequal(value, record)
     }
 
     // A spec admits a value when validating the value against it finds no error
@@ -2819,6 +3129,7 @@ object Struct {
         spec: Any?,
         inj: Injection,
         store: Any?,
+        meta: Map<String, Any?>? = null,
     ): Boolean {
         val terrs = mutableListOf<Any?>()
 
@@ -2826,6 +3137,7 @@ object Struct {
         val vstore = merge(mutableListOf(linkedMapOf<String, Any?>(), store), 1) as MutableMap<String, Any?>
         vstore[S_DTOP] = value
 
+        val vmeta = meta ?: inj.meta
         val out =
             validate(
                 value,
@@ -2833,11 +3145,29 @@ object Struct {
                 linkedMapOf<String, Any?>(
                     "extra" to vstore,
                     "errs" to terrs,
-                    "meta" to inj.meta,
+                    "meta" to vmeta,
                 ),
             )
 
-        return terrs.isEmpty() && _keeps(value, out)
+        return terrs.isEmpty() && _keeps(value, out, _tagged(vmeta, value))
+    }
+
+    // A condition admits a value as a select query would: its maps are open and
+    // its literals are what the value has to equal.
+    private fun _admitsquery(
+        value: Any?,
+        cond: Any?,
+        inj: Injection,
+        store: Any?,
+    ): Boolean {
+        val query = clone(cond)
+        _openquery(query)
+
+        @Suppress("UNCHECKED_CAST")
+        val meta = merge(mutableListOf(linkedMapOf<String, Any?>(), inj.meta), 1) as MutableMap<String, Any?>
+        meta["`\$EXACT`"] = true
+
+        return _admits(value, query, inj, store, meta)
     }
 
     // The bounds of a $NOF count, and the words for it, which are null when the
@@ -2904,7 +3234,7 @@ object Struct {
                     inj.errs.add(_invalidTypeMsg(inj.path, typename(ptype), ctype, cval, "V0020"))
                     return@Modify
                 }
-                val ckeys = keysof(cval)
+                val ckeys = _ownkeys(inj, cval)
                 val pkeys = keysof(pval)
                 // Only a spec written as {} is open, even if named keys resolved away.
                 if ((size(pkeys) > 0 || inj.named) && getprop(pval, "`\$OPEN`") != true) {
@@ -2936,7 +3266,8 @@ object Struct {
                     merge(mergeArgs)
                 }
             } else if (exact) {
-                if (cval != pval) {
+                // TS !==: numbers compare by value, so a Long tag equals a Double literal.
+                if (cval != pval && !(cval is Number && pval is Number && cval.toDouble() == pval.toDouble())) {
                     val pathmsg = if (size(inj.path) > 1) "at field " + pathify(inj.path, 1) + ": " else ""
                     inj.errs.add("Value " + pathmsg + jsString(cval) + " should equal " + jsString(pval) + ".")
                 }
@@ -3019,6 +3350,12 @@ object Struct {
         baseStore["\$RANGE"] = validate_RANGE
         baseStore["\$LIKE"] = validate_LIKE
         baseStore["\$REST"] = validate_REST
+        baseStore["\$KEYS"] = validate_KEYS
+        baseStore["\$MATCH"] = validate_MATCH
+        baseStore["\$CONTAINS"] = validate_CONTAINS
+        baseStore["\$UNIQUE"] = validate_UNIQUE
+        baseStore["\$IF"] = validate_IF
+        baseStore["\$DEFS"] = validate_DEFS
 
         val mergeList = mutableListOf<Any?>(baseStore)
         if (extraRaw is Map<*, *>) mergeList.add(extraRaw)
@@ -3229,6 +3566,10 @@ object Struct {
         val results = mutableListOf<Any?>()
         for (child in childList) {
             val errs = mutableListOf<Any?>()
+
+            // The record whose $KEY is the tag, and no key of its own.
+            setprop(meta, S_BKEY, child)
+
             val opts = linkedMapOf<String, Any?>("errs" to errs, "meta" to meta, "extra" to extra)
             try {
                 validate(child, clone(q), opts)
@@ -3242,17 +3583,25 @@ object Struct {
 
     // Open every map in a select query, so a child may hold keys the query does
     // not name, but leave a directive's literals as written: what $EXACT
-    // compares, and the count or bound of $NOF, $LEN and $RANGE.
+    // compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+    // maps $MATCH and $DEFS hold are not specs, though their members are.
     private fun _openquery(q: Any?) {
         if (q is Map<*, *>) {
             setprop(q, "`\$OPEN`", getprop(q, "`\$OPEN`", true))
             for (key in keysof(q)) {
-                _openquery(q[key])
+                val holder = ("`\$MATCH`" == key || "`\$DEFS`" == key) && ismap(q[key])
+                if (holder) {
+                    for (hkey in keysof(q[key])) {
+                        _openquery(lookup(q[key], hkey))
+                    }
+                } else {
+                    _openquery(q[key])
+                }
             }
         } else if (q is List<*>) {
             val head = q.firstOrNull()
             val exact = "`\$EXACT`" == head
-            val bounded = "`\$NOF`" == head || "`\$LEN`" == head || "`\$RANGE`" == head
+            val bounded = "`\$NOF`" == head || "`\$LEN`" == head || "`\$RANGE`" == head || "`\$CONTAINS`" == head
             for (i in q.indices) {
                 if (0 == i || !(exact || (bounded && 1 == i))) {
                     _openquery(q[i])

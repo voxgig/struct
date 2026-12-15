@@ -3169,7 +3169,29 @@ inline Value transform(const Value& data, const Value& spec, const Value& option
 // Validate injectors
 // ===========================================================================
 
+namespace selectors {
+inline void openquery(const Value& q);
+} // namespace selectors
+
 namespace validators {
+
+inline bool deepequal(const Value& a, const Value& b);
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+inline bool tagged(const std::shared_ptr<Map>& meta, const Value& val) {
+  Value* record = meta ? meta->find(S_BKEY()) : nullptr;
+  return record && !record->is_undef() && haskey(val, Value(S_DKEY())) && deepequal(val, *record);
+}
+
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
+inline std::vector<std::string> ownkeys(const Injection& inj, const Value& val) {
+  auto keys = keysof(val);
+  if (tagged(inj.meta, val))
+    keys.erase(std::remove(keys.begin(), keys.end(), S_DKEY()), keys.end());
+  return keys;
+}
 
 inline Value STRING_FN(Injection& inj, const Value& val, const std::string& ref,
                        const Value& store) {
@@ -3230,7 +3252,7 @@ inline Value CHILD_FN(Injection& inj, const Value& val, const std::string& ref,
       // _validation reports the mismatch, once.
       return Value::undef();
     }
-    auto ckeys = keysof(tval);
+    auto ckeys = ownkeys(inj, tval);
     for (const auto& ck : ckeys) {
       setprop(inj.parent, Value(ck), clone(childtm));
       if (inj.keys)
@@ -3294,7 +3316,7 @@ inline Value REST_FN(Injection& inj, const Value& val, const std::string& ref, c
     Value tval = getprop(inj.dparent, pkey);
 
     if (ismap(tval) && inj.keys) {
-      for (const auto& ck : keysof(tval)) {
+      for (const auto& ck : ownkeys(inj, tval)) {
         if (std::find(inj.keys->begin(), inj.keys->end(), ck) == inj.keys->end()) {
           setprop(inj.parent, Value(ck), clone(resttm));
           inj.keys->push_back(ck);
@@ -3400,8 +3422,9 @@ inline bool deepequal(const Value& a, const Value& b) {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-inline bool keeps(const Value& val, const Value& out) {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+inline bool keeps(const Value& val, const Value& out, bool tagged = false) {
   if (val.is_undef())
     return true;
 
@@ -3413,7 +3436,7 @@ inline bool keeps(const Value& val, const Value& out) {
     return deepequal(val, out);
 
   for (const auto& k : keysof(val)) {
-    if (!keeps(lookup_v(val, Value(k)), lookup_v(out, Value(k))))
+    if (!(tagged && S_DKEY() == k) && !keeps(lookup_v(val, Value(k)), lookup_v(out, Value(k))))
       return false;
   }
 
@@ -3422,7 +3445,8 @@ inline bool keeps(const Value& val, const Value& out) {
 
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
-inline bool admits(const Value& val, const Value& spec, Injection& inj, const Value& store) {
+inline bool admits(const Value& val, const Value& spec, Injection& inj, const Value& store,
+                   const std::shared_ptr<Map>& meta = nullptr) {
   auto vstore = std::shared_ptr<Map>(new Map());
   if (store.is_map()) {
     for (const auto& [k, v] : *store.as_map())
@@ -3434,12 +3458,29 @@ inline bool admits(const Value& val, const Value& spec, Injection& inj, const Va
   auto opts = std::shared_ptr<Map>(new Map());
   opts->set("extra", Value(vstore));
   opts->set("errs", Value(terrs));
-  if (inj.meta)
-    opts->set("meta", Value(inj.meta));
+  const std::shared_ptr<Map>& vmeta = meta ? meta : inj.meta;
+  if (vmeta)
+    opts->set("meta", Value(vmeta));
 
   Value out = validate(val, spec, Value(opts));
 
-  return terrs->empty() && keeps(val, out);
+  return terrs->empty() && keeps(val, out, tagged(vmeta, val));
+}
+
+// A condition admits a value as a select query would: its maps are open and
+// its literals are what the value has to equal.
+inline bool admitsquery(const Value& val, const Value& cond, Injection& inj, const Value& store) {
+  Value query = clone(cond);
+  selectors::openquery(query);
+
+  auto meta = std::shared_ptr<Map>(new Map());
+  if (inj.meta) {
+    for (const auto& [k, v] : *inj.meta)
+      meta->set(k, v);
+  }
+  meta->set(S_BEXACT(), Value(true));
+
+  return admits(val, query, inj, store, meta);
 }
 
 // The bounds of a $NOF count, and the words for it. False when the count is
@@ -3773,7 +3814,10 @@ inline Value validatebound(Injection& inj, const Value& store, const std::string
     return SKIP();
   }
 
-  int64_t len = islen ? (cval.is_string() ? codepoints(cval.as_string()) : size(cval)) : 0;
+  int64_t len = islen ? (cval.is_string() ? codepoints(cval.as_string())
+                         : ismap(cval) ? static_cast<int64_t>(validators::ownkeys(inj, cval).size())
+                                       : size(cval))
+                      : 0;
   bool inbound = islen    ? lo <= len && (-1 == hi || len <= hi)
                  : islike ? re_test(like, cval.as_string())
                           : inrange(bound, cval);
@@ -3801,6 +3845,306 @@ inline Value RANGE_FN(Injection& inj, const Value& val, const std::string& ref,
 
 inline Value LIKE_FN(Injection& inj, const Value& val, const std::string& ref, const Value& store) {
   return validatebound(inj, store, "$LIKE");
+}
+
+inline std::string keyonlymsg(const std::string& name, const std::vector<std::string>& path) {
+  return "The " + name + " validator at field " + pathify(pathlist(path), 1) +
+         " must be a key of a map.";
+}
+
+// A spec as an error message shows it.
+inline std::string specdesc(const Value& spec) {
+  return describe_alternatives({spec});
+}
+
+// Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+inline Value KEYS_FN(Injection& inj, const Value& val, const std::string& ref, const Value& store) {
+  if (M_KEYPRE != inj.mode) {
+    inj.errs->push_back(Value(keyonlymsg("$KEYS", inj.path)));
+    return Value::undef();
+  }
+
+  Value keyspec = lookup_v(inj.parent, Value(inj.key));
+  Value pkey = inj.path.size() >= 2 ? Value(inj.path[inj.path.size() - 2]) : Value::undef();
+  Value tval = getprop(inj.dparent, pkey);
+
+  if (ismap(tval)) {
+    for (const auto& ckey : ownkeys(inj, tval)) {
+      if (!admits(Value(ckey), keyspec, inj, store)) {
+        inj.errs->push_back(Value("Expected key " + ckey + " at field " +
+                                  pathify(pathlist(inj.path), 1, 1) + " to match " +
+                                  specdesc(keyspec) + "."));
+      }
+    }
+  }
+
+  inj.setval(Value::undef());
+  return Value::undef();
+}
+
+// The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+// Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+inline Value MATCH_FN(Injection& inj, const Value& val, const std::string& ref,
+                      const Value& store) {
+  if (M_KEYPRE != inj.mode) {
+    inj.errs->push_back(Value(keyonlymsg("$MATCH", inj.path)));
+    return Value::undef();
+  }
+
+  Value matchtm = lookup_v(inj.parent, Value(inj.key));
+  Value pkey = inj.path.size() >= 2 ? Value(inj.path[inj.path.size() - 2]) : Value::undef();
+  Value tval = getprop(inj.dparent, pkey);
+  std::string field = "The $MATCH validator at field " + pathify(pathlist(inj.path), 1, 1);
+
+  inj.setval(Value::undef());
+
+  // Patterns name keys, so the map is closed even when they find none.
+  if (inj.prior)
+    inj.prior->named = true;
+
+  if (!ismap(matchtm)) {
+    inj.errs->push_back(Value(field + " must be a map of patterns."));
+    return Value::undef();
+  }
+
+  auto pats = keysof(matchtm);
+  std::vector<std::regex> likes;
+  for (const auto& pat : pats) {
+    std::regex like;
+    if (!likere(Value(pat), like)) {
+      inj.errs->push_back(Value(field + " has an invalid pattern: " + pat + "."));
+      return Value::undef();
+    }
+    likes.push_back(like);
+  }
+
+  if (ismap(tval) && inj.keys) {
+    for (const auto& ckey : ownkeys(inj, tval)) {
+      if (std::find(inj.keys->begin(), inj.keys->end(), ckey) != inj.keys->end())
+        continue;
+
+      std::vector<Value> found;
+      for (size_t pI = 0; pI < pats.size(); pI++) {
+        if (re_test(likes[pI], ckey))
+          found.push_back(clone(lookup_v(matchtm, Value(pats[pI]))));
+      }
+
+      if (!found.empty()) {
+        Value placed = found[0];
+        if (1 < found.size()) {
+          auto all = std::make_shared<List>();
+          all->push_back(Value("`$ALL`"));
+          all->insert(all->end(), found.begin(), found.end());
+          placed = Value(all);
+        }
+        setprop(inj.parent, Value(ckey), placed);
+        inj.keys->push_back(ckey);
+      }
+    }
+  }
+
+  return Value::undef();
+}
+
+// Definitions a $REF can name, which the data is never matched against:
+// { '`$DEFS`': { name: spec, ... } }.
+inline Value DEFS_FN(Injection& inj, const Value& val, const std::string& ref, const Value& store) {
+  if (M_KEYPRE != inj.mode) {
+    inj.errs->push_back(Value(keyonlymsg("$DEFS", inj.path)));
+    return Value::undef();
+  }
+
+  inj.setval(Value::undef());
+  return Value::undef();
+}
+
+// The list directives that read a list's items.
+inline Value validateitems(Injection& inj, const Value& store, const std::string& name) {
+  if (inj.mode != M_VAL)
+    return Value::undef();
+
+  if (!inj.parent.is_list() || inj.keyI != 0) {
+    inj.errs->push_back(Value("The " + name + " validator at field " +
+                              pathify(pathlist(inj.path), 1, 1) +
+                              " must be the first element of an array."));
+    return Value::undef();
+  }
+
+  Value cval = slotval(inj);
+
+  inj.keyI = static_cast<int>(inj.keys ? inj.keys->size() : 0);
+
+  // As for the counting directives: SKIP keeps inject off the detached list.
+  inj.setval(cval, 2);
+
+  if (!inj.path.empty())
+    inj.path.pop_back();
+
+  std::string field = "The " + name + " validator at field " + pathify(pathlist(inj.path), 1);
+  int64_t nargs = size(inj.parent) - 1;
+  bool contains = "$CONTAINS" == name;
+
+  if (contains ? 2 != nargs : 1 < nargs) {
+    inj.errs->push_back(Value(
+        field + (contains ? " must have a count and one spec." : " must have at most one key.")));
+    return SKIP();
+  }
+
+  Value arg = lookup_v(inj.parent, Value(int64_t(1)));
+  int64_t numitems = cval.is_list() ? size(cval) : 0;
+  int64_t lo = 0;
+  int64_t hi = 0;
+  std::string countdesc;
+  bool validarg = contains ? nofcount(arg, numitems, lo, hi, countdesc)
+                           : 0 == nargs || (arg.is_string() && !arg.as_string().empty());
+
+  if (!validarg) {
+    inj.errs->push_back(Value(field + " has an invalid " + (contains ? "count" : "key") + ": " +
+                              stringify(arg) + "."));
+    return SKIP();
+  }
+
+  if (!cval.is_list()) {
+    inj.errs->push_back(Value(invalid_type_msg(inj.path, "list", typify(cval), cval, "V0510")));
+    return SKIP();
+  }
+
+  const List& items = *cval.as_list();
+
+  if (contains) {
+    Value tval = lookup_v(inj.parent, Value(int64_t(2)));
+
+    int64_t admitted = 0;
+    for (int64_t iI = 0; iI < numitems; iI++) {
+      int64_t left = numitems - iI;
+
+      // Stop once the items left cannot change the verdict.
+      if (hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi))
+        break;
+
+      if (admits(items[static_cast<size_t>(iI)], tval, inj, store))
+        admitted++;
+    }
+
+    if (admitted < lo || hi < admitted) {
+      std::string needtype = "a list containing " + countdesc + " of " + specdesc(tval);
+      inj.errs->push_back(Value(invalid_type_msg(inj.path, needtype, typify(cval), cval, "V0520")));
+    }
+
+    return SKIP();
+  }
+
+  // The values to compare, and the item each came from. With a key, an item
+  // that lacks it is not compared.
+  Value ukey = 0 == nargs ? Value::undef() : arg;
+  std::vector<Value> uvals;
+  std::vector<int64_t> uitems;
+  for (int64_t iI = 0; iI < numitems; iI++) {
+    const Value& item = items[static_cast<size_t>(iI)];
+    if (ukey.is_undef()) {
+      uvals.push_back(item);
+      uitems.push_back(iI);
+    } else if (!ismap(item)) {
+      std::vector<std::string> ipath = inj.path;
+      ipath.push_back(std::to_string(iI));
+      inj.errs->push_back(Value(invalid_type_msg(ipath, "map", typify(item), item, "V0610")));
+    } else if (!lookup_v(item, ukey).is_undef()) {
+      uvals.push_back(lookup_v(item, ukey));
+      uitems.push_back(iI);
+    }
+  }
+
+  for (size_t bI = 1; bI < uvals.size(); bI++) {
+    for (size_t aI = 0; aI < bI; aI++) {
+      if (deepequal(uvals[aI], uvals[bI])) {
+        inj.errs->push_back(Value(
+            "Expected unique " + (ukey.is_undef() ? std::string("items") : ukey.as_string()) +
+            " at field " + pathify(pathlist(inj.path), 1) + ", but " + std::to_string(uitems[aI]) +
+            " and " + std::to_string(uitems[bI]) + " are both: " + stringify(uvals[bI]) + "."));
+        return SKIP();
+      }
+    }
+  }
+
+  return SKIP();
+}
+
+// The number of a list's items that a spec admits is within a count:
+// ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+inline Value CONTAINS_FN(Injection& inj, const Value& val, const std::string& ref,
+                         const Value& store) {
+  return validateitems(inj, store, "$CONTAINS");
+}
+
+// No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+// its map items hold equal values there: ['`$UNIQUE`', key].
+inline Value UNIQUE_FN(Injection& inj, const Value& val, const std::string& ref,
+                       const Value& store) {
+  return validateitems(inj, store, "$UNIQUE");
+}
+
+// The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+// condition admits the value. The condition is read as a select query is.
+inline Value IF_FN(Injection& inj, const Value& val, const std::string& ref, const Value& store) {
+  if (inj.mode != M_VAL)
+    return Value::undef();
+
+  if (!inj.parent.is_list() || inj.keyI != 0) {
+    inj.errs->push_back(Value("The $IF validator at field " + pathify(pathlist(inj.path), 1, 1) +
+                              " must be the first element of an array."));
+    return Value::undef();
+  }
+
+  Value cval = slotval(inj);
+  Injection* prior = inj.prior;
+  int64_t nargs = size(inj.parent) - 1;
+
+  inj.keyI = static_cast<int>(inj.keys ? inj.keys->size() : 0);
+
+  if (nargs < 2 || 3 < nargs) {
+    inj.setval(cval, 2);
+    inj.errs->push_back(Value("The $IF validator at field " + pathify(pathlist(inj.path), 1, 1) +
+                              " must have a condition, a spec, and at most one other spec."));
+    return SKIP();
+  }
+
+  bool admitted = admitsquery(cval, lookup_v(inj.parent, Value(int64_t(1))), inj, store);
+
+  // Without an else, a value the condition refuses stands as it is.
+  if (!admitted && 2 == nargs) {
+    inj.setval(cval, 2);
+    return SKIP();
+  }
+
+  Value branch = clone(lookup_v(inj.parent, Value(int64_t(admitted ? 2 : 3))));
+
+  // The branch takes this list's place and is validated there. Neither this
+  // pass nor this element leaves a value for modify to check.
+  prior->modify = nullptr;
+
+  if (nullptr == prior->prior) {
+    // A root has no enclosing loop to inject the branch, so validate it here.
+    auto vstore = std::shared_ptr<Map>(new Map());
+    if (store.is_map()) {
+      for (const auto& [k, v] : *store.as_map())
+        vstore->set(k, v);
+    }
+    vstore->set(S_DTOP(), cval);
+
+    auto opts = std::shared_ptr<Map>(new Map());
+    opts->set("extra", Value(vstore));
+    opts->set("errs", Value(inj.errs));
+    if (inj.meta)
+      opts->set("meta", Value(inj.meta));
+
+    Value out = validate(cval, branch, Value(opts));
+    inj.setval(out, 2);
+  } else {
+    inj.setval(branch, 2);
+    prior->keyI--;
+  }
+
+  return SKIP();
 }
 
 // Names a validate spec may use besides its checkers: transform's that it keeps, and $OPEN.
@@ -3879,9 +4223,13 @@ inline void checknames(const Value& spec, const Value& store, std::vector<std::s
   }
 
   const std::string restkey = "`$REST`";
-  if (spec.is_map() && !lookup_v(spec, Value(restkey)).is_undef() &&
-      !lookup_v(spec, Value("`$CHILD`")).is_undef())
-    errs.push_back(Value(restmsg(pathlist(path), " cannot be used with $CHILD.")));
+  if (spec.is_map() && !lookup_v(spec, Value("`$CHILD`")).is_undef()) {
+    if (!lookup_v(spec, Value(restkey)).is_undef())
+      errs.push_back(Value(restmsg(pathlist(path), " cannot be used with $CHILD.")));
+    if (!lookup_v(spec, Value("`$MATCH`")).is_undef())
+      errs.push_back(Value("The $MATCH validator at field " + pathify(pathlist(path)) +
+                           " cannot be used with $CHILD."));
+  }
 
   auto keys = keysof(spec);
   for (size_t i = 0; i < keys.size(); i++) {
@@ -3931,7 +4279,7 @@ inline void _validation(const Value& pval, const Value& key, const Value& parent
           Value(invalid_type_msg(inj.path, typename_str(ptype), ctype, cval, "V0020")));
       return;
     }
-    auto ckeys = keysof(cval);
+    auto ckeys = validators::ownkeys(inj, cval);
     auto pkeys = keysof(pval);
     Value open_v = getprop(pval, Value(S_BOPEN()));
     bool is_open = open_v.is_bool() && open_v.as_bool();
@@ -4076,6 +4424,12 @@ inline Value validate(const Value& data, const Value& spec, const Value& options
   baseStore->set("$RANGE", Value(Injector(validators::RANGE_FN)));
   baseStore->set("$LIKE", Value(Injector(validators::LIKE_FN)));
   baseStore->set("$REST", Value(Injector(validators::REST_FN)));
+  baseStore->set("$KEYS", Value(Injector(validators::KEYS_FN)));
+  baseStore->set("$MATCH", Value(Injector(validators::MATCH_FN)));
+  baseStore->set("$CONTAINS", Value(Injector(validators::CONTAINS_FN)));
+  baseStore->set("$UNIQUE", Value(Injector(validators::UNIQUE_FN)));
+  baseStore->set("$IF", Value(Injector(validators::IF_FN)));
+  baseStore->set("$DEFS", Value(Injector(validators::DEFS_FN)));
 
   auto mergeList = std::make_shared<List>();
   mergeList->push_back(Value(baseStore));
@@ -4305,18 +4659,27 @@ inline Value CMP_FN(Injection& inj, const Value& val, const std::string& ref, co
 
 // Open every map in a select query, so a child may hold keys the query does
 // not name, but leave a directive's literals as written: what $EXACT
-// compares, and the count or bound of $NOF, $LEN and $RANGE.
+// compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+// maps $MATCH and $DEFS hold are not specs, though their members are.
 inline void openquery(const Value& q) {
   if (ismap(q)) {
     Value cur = getprop(q, Value(S_BOPEN()));
     setprop(q, Value(S_BOPEN()), cur.is_undef() ? Value(true) : cur);
-    for (const auto& entry : *q.as_map())
-      openquery(entry.second);
+    for (const auto& entry : *q.as_map()) {
+      bool holder = ("`$MATCH`" == entry.first || "`$DEFS`" == entry.first) && ismap(entry.second);
+      if (holder) {
+        for (const auto& member : *entry.second.as_map())
+          openquery(member.second);
+      } else {
+        openquery(entry.second);
+      }
+    }
   } else if (islist(q)) {
     auto l = q.as_list();
     std::string head = !l->empty() && (*l)[0].is_string() ? (*l)[0].as_string() : "";
     bool exact = S_BEXACT() == head;
-    bool bounded = "`$NOF`" == head || "`$LEN`" == head || "`$RANGE`" == head;
+    bool bounded =
+        "`$NOF`" == head || "`$LEN`" == head || "`$RANGE`" == head || "`$CONTAINS`" == head;
     for (size_t i = 0; i < l->size(); i++) {
       if (0 == i || !(exact || (bounded && 1 == i)))
         openquery((*l)[i]);
@@ -4368,6 +4731,9 @@ inline std::vector<Value> select(const Value& children, const Value& query) {
 
   std::vector<Value> results;
   for (const auto& child : childList) {
+    // The record whose $KEY is the tag, and no key of its own.
+    meta->set(S_BKEY(), child);
+
     auto errs_list = std::make_shared<List>();
     auto opts = std::shared_ptr<Map>(new Map());
     opts->set("errs", Value(errs_list));

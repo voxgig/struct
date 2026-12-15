@@ -20,6 +20,21 @@
   feature. The Perl, Rust, and other ports replicate the behaviour
   faithfully; the gap is purely in the TS docstring.
 
+- **A list-form checker written as a map key.** Under `validate`,
+  `` { a: { '`$LIKE`': '^x' } } `` is a map spec with a field named
+  `` `$LIKE` ``, so data `{ a: 'xyz' }` fails with `Expected field a to be
+  map`. Inside an `$IF` condition the same spec only refuses the value, so
+  the other branch is taken and nothing is reported. `$KEYS` and `$MATCH`
+  report the reverse mistake, a key-only checker in a list; none of `$NOF`,
+  `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$CONTAINS`, `$UNIQUE` and `$IF` reports
+  this one. A `select` query reads the key form of `$LIKE` as its operator.
+
+- **A closed map keeps its `$OPEN` key in what `validate` returns.**
+  `` validate({ b: 2 }, { b: 2, '`$OPEN`': false }) `` gives
+  `` { b: 2, '`$OPEN`': false } ``, where the `` '`$OPEN`': true `` of an open
+  map is removed. Every port does the same, so the answer is the same
+  everywhere, and no corpus entry holds `$OPEN` in an expected value.
+
 - **Edge cases no corpus entry reaches, where ports still differ.** List
   keys, a numeric `getpath` part, a null written back into a list, a `2.0`
   count and one `$CHILD` error per failure are pinned and agree in every
@@ -33,9 +48,8 @@
   - `$COPY` of a null in the single-null ports (Elixir and boru at least):
     `transform([null,1], ['$COPY','$COPY'])` loses the null that TypeScript
     keeps.
-  - Go's `select` drops a child that lacks a key checked with `$NIL` or
-    `$ANY`, and a checker injected into part of a string over a null gives
-    `x` where TypeScript gives `xnull`.
+  - In Go, a checker injected into part of a string over a null gives `x`
+    where TypeScript gives `xnull`.
   - Ruby's `getpath(store, ['x', ''])` without injection options returns the
     store; Haskell's `jm('', v)` drops the empty key; Swift's `setpath`
     returns nothing for a numeric path; Zig's `delprop` panics on a NaN map
@@ -54,20 +68,45 @@
     Elixir. `$LEN` counts code points in every port and does not go through
     `size`. A string that is not valid UTF-8 falls back to its bytes in Lua
     and PHP.
-  - Zig's `select` has its own matcher: it knows `$EXACT`, `$NOF`, `$ALL`,
-    `$LEN`, `$RANGE`, `$LIKE`, `$REST`, the type checkers and the select
-    operators, but not `$CHILD`. The C# runner does not run `select.nullkey`.
-  - A `$LIKE` pattern an engine cannot read is an invalid pattern only where
-    the engine refuses it. The in-tree engines refuse few: in OCaml, Haskell
-    and Lean an unclosed `(` or `[` runs to the end and a stray `)` ends the
-    pattern, so `a)b` matches `abc`, and C, Lua, Rust and Zig compile
-    constructs outside the subset, reading some, such as `(?=a)` and `\1`,
-    as literal text. There such a pattern is a mismatch or a different match.
+  - Zig's `select` has its own matcher. It knows the type checkers, `$EXACT`,
+    `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`,
+    `$CONTAINS`, `$UNIQUE`, `$IF`, the map form of `$CHILD` and the select
+    operators, but not `$REF` or the list form of `$CHILD`, and `$FUNCTION`
+    and `$INSTANCE` pass any value there. It drops a child that lacks a key
+    the query names, whatever the query gives for the key, where TypeScript
+    keeps one that a null, `$NIL`, `$ANY` or a none-of admits. The C# runner
+    does not run `select.nullkey`.
+  - A whole number a host holds as a float: TypeScript has one number type,
+    so `1.0` is `1`. Python, PHP and Ruby type a float `1.0` as a decimal, so
+    a `select` query or an `$IF` condition that gives `1.0` refuses data `1`,
+    and the other way round. Clojure does the same when a caller hands it a
+    Double beside a Long. `$UNIQUE` counts the two as equal in every port.
+  - A `$LIKE` or `$MATCH` pattern an engine cannot read is an invalid pattern
+    only where the engine refuses it. The in-tree engines refuse few: in
+    OCaml, Haskell and Lean an unclosed `(` or `[` runs to the end and a stray
+    `)` ends the pattern, so `a)b` matches `abc`, and C, Lua, Rust and Zig
+    compile constructs outside the subset, reading some, such as `(?=a)` and
+    `\1`, as literal text. There such a pattern is a mismatch or a different
+    match.
   - A `$REF` to a null in the spec: TypeScript reads the path as `getpath`
     reads any path, so the null is no value and the field is dropped, as in
     every other port but PHP, which reads the null literally and keeps it.
     No corpus entry pins this, because `transform.ref` runs with the null
     flag on, which turns a null in a spec into text.
+  - Zig's open map takes each of the data's members as it is, where
+    TypeScript merges the data into the validated spec. So what validation
+    adds inside a member of an open map is missing in Zig:
+    `` validate({ p: { n: 3 } }, { p: { c: 3, n: 3 }, '`$OPEN`': true }) ``
+    gives `{ p: { c: 3, n: 3 } }` in TypeScript and `{ p: { n: 3 } }` in Zig.
+    Which data passes is the same.
+  - A `select` comparison over a value that is not a number. `$GT`, `$LT`,
+    `$GTE` and `$LTE` use JavaScript's own operators in TypeScript, which
+    convert: a string that holds a number compares as that number, and other
+    text, a list or a missing key is neither above nor below a number.
+    JavaScript, Rust and C# agree. Python and Lua raise the host's error for
+    any of those values. PHP and Perl admit a child whose value is other
+    text, a list or missing, and C one whose value is other text or a list.
+    The other ports refuse a string that holds a number.
 
 
 ## Documented JS-fidelity gaps

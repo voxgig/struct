@@ -3,18 +3,19 @@
 > Kotlin/JVM port of the canonical TypeScript implementation.
 >
 > **Status: complete.** Carries the **full** TS-canonical public API and
-> passes the shared corpus in full (1808/1808). All 52 functions, 15 type
+> passes the shared corpus in full (2085/2085). All 52 functions, 15 type
 > bit-flags, 3 mode constants (`M_KEYPRE`/`M_KEYPOST`/`M_VAL`),
 > `SKIP`/`DELETE` sentinels, and the `Injection` state machine.
 > `inject()`/`transform()`/`validate()`/`select()` all dispatch through
 > the canonical injector machinery: 10 transform commands
 > (`$DELETE`/`$COPY`/`$KEY`/`$ANNO`/`$MERGE`/`$EACH`/`$PACK`/`$REF`/
-> `$FORMAT`/`$APPLY`), 11 validate checkers (`$STRING`/`$TYPE`/`$ANY`/
-> `$CHILD`/`$EXACT`/`$NOF`/`$ALL`/`$LEN`/`$RANGE`/`$LIKE`/`$REST`), and 4
+> `$FORMAT`/`$APPLY`), 17 validate checkers (`$STRING`/`$TYPE`/`$ANY`/
+> `$CHILD`/`$EXACT`/`$NOF`/`$ALL`/`$LEN`/`$RANGE`/`$LIKE`/`$REST`/`$KEYS`/
+> `$MATCH`/`$CONTAINS`/`$UNIQUE`/`$IF`/`$DEFS`), and 4
 > select operators (`$AND`/`$OR`/`$NOT`/`$CMP`).
 > `python3 ../tools/check_parity.py` reports it `ok`.
 >
-> Passes the shared corpus (1808/1808), run on
+> Passes the shared corpus (2085/2085), run on
 > [voxgig/omni](https://github.com/voxgig/omni) — the shared test runner,
 > consumed as a local checkout. Run it with `./gradlew test` from `kotlin/`.
 
@@ -565,11 +566,13 @@ implemented as `Injector` values (`transform_DELETE`, `transform_COPY`,
 Inside backticks in a `validate` spec (implemented as `validate_STRING`,
 `validate_TYPE`, `validate_ANY`, `validate_CHILD`, `validate_EXACT`,
 `validate_NOF`, `validate_ALL`, `validate_LEN`, `validate_RANGE`,
-`validate_LIKE`, `validate_REST`):
+`validate_LIKE`, `validate_REST`, `validate_KEYS`, `validate_MATCH`,
+`validate_CONTAINS`, `validate_UNIQUE`, `validate_IF`, `validate_DEFS`):
 
 `$STRING`, `$NUMBER`, `$INTEGER`, `$DECIMAL`, `$BOOLEAN`, `$NULL`,
 `$NIL`, `$MAP`, `$LIST`, `$FUNCTION`, `$INSTANCE`, `$ANY`, `$CHILD`,
-`$EXACT`, `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`.
+`$EXACT`, `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`,
+`$MATCH`, `$CONTAINS`, `$UNIQUE`, `$IF`, `$DEFS`.
 (`$NUMBER`..`$INSTANCE` all share `validate_TYPE`.)
 
 `$NOF` and `$ALL` are list directives. `` ['`$NOF`', n, spec, …] `` holds
@@ -594,6 +597,36 @@ and `lt` exclude it. A `$LIKE` pattern matches anywhere unless anchored.
 `` ['`$REST`', spec] `` as a list spec's last item checks each item after
 the named ones.
 
+`` '`$KEYS`': spec `` in a map spec holds when every key name of the data
+map is a string the spec admits, so `{a: 1, X-Id: 2}` against
+`` {'`$KEYS`': ['`$LIKE`', '^[a-z]']} `` fails with
+`Expected key X-Id at field <root> to match [like,^[a-z]].` It neither opens
+nor closes the map. `` '`$MATCH`': {pattern: spec, …} `` in a map spec
+checks the value of each key the spec does not name against the spec of
+every pattern that finds the key, with the `Regex` that `$LIKE` uses. A key
+the spec names is checked by its own spec alone, and the map stays closed to
+other keys unless `$OPEN` or `$REST` opens it:
+
+```kotlin
+val spec = linkedMapOf("id" to "`\$INTEGER`", "`\$MATCH`" to linkedMapOf("^x-" to "`\$STRING`"))
+Struct.validate(linkedMapOf("id" to 1, "x-trace" to "abc"), spec) // {id=1, x-trace=abc}
+Struct.validate(linkedMapOf("id" to 1, "x-trace" to 7), spec)
+// throws: Expected field x-trace to be string, but found integer: 7.
+```
+
+`` ['`$CONTAINS`', n, spec] `` holds when the value is a list and the
+number of its items the spec admits is within `n`, a count written as for
+`$NOF`. `` ['`$UNIQUE`', key?] `` holds when the value is a list with no two
+equal items, or, with a key, no two map items holding equal values at that
+key: `[a, b, a]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` An item
+without the key is not compared, while a `null` it holds is.
+
+`` ['`$IF`', cond, then, else?] `` validates the value against `then` when
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given. `` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF`
+to name, as `` '`$DEFS`.name' ``, and is never matched against the data.
+
 A spec that names a checker this port does not define is rejected before
 any data is read, and nothing is validated. The message is
 `Unknown validator $FOO at field a.`
@@ -608,7 +641,7 @@ any data is read, and nothing is validated. The message is
 
 The Kotlin port is **Complete**: it implements the entire canonical public
 surface, `check_parity.py` reports it `ok`, and it passes the shared corpus
-in full (1808/1808). Treat behavioural authority as resting with the
+in full (2085/2085). Treat behavioural authority as resting with the
 canonical TypeScript and the shared corpus.
 
 ### `null` conventions
@@ -619,7 +652,7 @@ distinct sentinel `Struct.UNDEF` (a private `Any()` identity) represents
 Group A readers (`getprop`, `getelem`, `haskey`, `isempty`, `isnode`)
 treat a stored `null` as no value; Group B processors (`clone`, `merge`,
 `walk`, `transform`, …) preserve it literally. REPORT.md lists Kotlin as
-"already Group A"; the shared corpus passes 1808/1808 assertions here.
+"already Group A"; the shared corpus passes 2085/2085 entries here.
 
 ### Object model
 
@@ -698,6 +731,6 @@ sources only, since omni has its own source set. Tests live in
 [`src/test/kotlin/voxgig/struct/`](./src/test/kotlin/voxgig/struct/) and run
 the shared corpus from [`../build/test/`](../build/test/) on
 [voxgig/omni](https://github.com/voxgig/omni). `StructCorpusTest` runs every
-group the corpus defines — 1808 entries in 82 groups;
+group the corpus defines — 2085 entries in 88 groups;
 `ClientTest` runs the two `check` entries; `StructTests` holds what the corpus
 shape cannot express. JVM target 17.

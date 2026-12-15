@@ -1,4 +1,4 @@
-// Validate checkers — 19 injectors plus the top-level `validate`
+// Validate checkers — 26 injectors plus the top-level `validate`
 // driver, the `_validation` modify hook, and the validate-mode
 // `_validatehandler`. Mirrors canonical TS `validate*`.
 
@@ -93,7 +93,7 @@ public func validate_CHILD(_ inj: Injection, _ val: Value, _ ref: String, _ stor
       // _validation reports the mismatch, once.
       return .noval
     }
-    let ckeys = keysof(tval)
+    let ckeys = _ownkeys(inj, tval)
     for ck in ckeys {
       _setprop(parent, .string(ck), clone(childtm))
       inj.keys.append(ck)
@@ -160,7 +160,7 @@ public func validate_REST(_ inj: Injection, _ val: Value, _ ref: String, _ store
     let tval = getprop(inj.dparent, .string(pkey))
 
     if tval.isMap {
-      for ckey in keysof(tval) where !inj.keys.contains(ckey) {
+      for ckey in _ownkeys(inj, tval) where !inj.keys.contains(ckey) {
         _setprop(parent, .string(ckey), clone(resttm))
         inj.keys.append(ckey)
       }
@@ -424,7 +424,10 @@ private func _validatebound(_ inj: Injection, _ store: Value, _ name: String) ->
     return .sentinel(SKIP)
   }
 
-  let len = islen ? (cval.asString?.unicodeScalars.count ?? size(cval)) : 0
+  let len =
+    islen
+    ? (cval.asString?.unicodeScalars.count
+      ?? (ismap(cval) ? _ownkeys(inj, cval).count : size(cval))) : 0
   let inbound =
     islen
     ? lo <= len && (-1 == hi || len <= hi)
@@ -511,6 +514,308 @@ private func _inrange(_ bound: Value, _ val: Value) -> Bool {
     && (nil == gt || gt! < v) && (nil == lt || v < lt!)
 }
 
+// MARK: - validate_KEYS / MATCH / DEFS
+
+// Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+public func validate_KEYS(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value) -> Value {
+  let path = inj.path
+
+  if inj.mode != M_KEYPRE {
+    inj.errs.items.append(.string(_keyonlymsg("$KEYS", path)))
+    return .noval
+  }
+
+  let keyspec = lookup(inj.parent, .string(inj.key))
+  let pkey = path.count >= 2 ? path[path.count - 2] : ""
+  let tval = getprop(inj.dparent, .string(pkey))
+
+  if tval.isMap {
+    for ckey in _ownkeys(inj, tval) where !_admits(.string(ckey), keyspec, inj, store) {
+      inj.errs.items.append(
+        .string(
+          "Expected key " + ckey + " at field " + pathify(_pathlist(path), 1, 1) + " to match "
+            + _specdesc(keyspec) + "."))
+    }
+  }
+
+  inj.setval(.noval)
+  return .noval
+}
+
+// The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+// Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+public func validate_MATCH(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value) -> Value {
+  let parent = inj.parent
+  let path = inj.path
+
+  if inj.mode != M_KEYPRE {
+    inj.errs.items.append(.string(_keyonlymsg("$MATCH", path)))
+    return .noval
+  }
+
+  let matchtm = lookup(parent, .string(inj.key))
+  let pkey = path.count >= 2 ? path[path.count - 2] : ""
+  let tval = getprop(inj.dparent, .string(pkey))
+  let field = "The $MATCH validator at field " + pathify(_pathlist(path), 1, 1)
+
+  inj.setval(.noval)
+
+  // Patterns name keys, so the map is closed even when they find none.
+  inj.prior?.named = true
+
+  if !matchtm.isMap {
+    inj.errs.items.append(.string(field + " must be a map of patterns."))
+    return .noval
+  }
+
+  let pats = keysof(matchtm)
+  var likes: [NSRegularExpression] = []
+  for pat in pats {
+    guard let like = _likere(.string(pat)) else {
+      inj.errs.items.append(.string(field + " has an invalid pattern: " + pat + "."))
+      return .noval
+    }
+    likes.append(like)
+  }
+
+  if tval.isMap {
+    for ckey in _ownkeys(inj, tval) where !inj.keys.contains(ckey) {
+      let crange = NSRange(location: 0, length: (ckey as NSString).length)
+      var found: [Value] = []
+      for pI in 0..<pats.count where nil != likes[pI].firstMatch(in: ckey, range: crange) {
+        found.append(clone(lookup(matchtm, .string(pats[pI]))))
+      }
+
+      if !found.isEmpty {
+        _setprop(
+          parent, .string(ckey), 1 == found.count ? found[0] : .list([.string("`$ALL`")] + found))
+        inj.keys.append(ckey)
+      }
+    }
+  }
+
+  return .noval
+}
+
+// Definitions a $REF can name, which the data is never matched against:
+// { '`$DEFS`': { name: spec, ... } }.
+public func validate_DEFS(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value) -> Value {
+  if inj.mode != M_KEYPRE {
+    inj.errs.items.append(.string(_keyonlymsg("$DEFS", inj.path)))
+    return .noval
+  }
+
+  inj.setval(.noval)
+  return .noval
+}
+
+private func _keyonlymsg(_ name: String, _ path: [String]) -> String {
+  return "The " + name + " validator at field " + pathify(_pathlist(path), 1)
+    + " must be a key of a map."
+}
+
+private func _pathlist(_ path: [String]) -> Value {
+  return .list(VList(path.map { Value.string($0) }))
+}
+
+// A spec as an error message shows it.
+private func _specdesc(_ spec: Value) -> String {
+  return _valdesc([spec])
+}
+
+// MARK: - validate_CONTAINS / UNIQUE
+
+// The number of a list's items that a spec admits is within a count:
+// ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+public func validate_CONTAINS(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value)
+  -> Value
+{
+  return _validateitems(inj, store, "$CONTAINS")
+}
+
+// No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+// its map items hold equal values there: ['`$UNIQUE`', key].
+public func validate_UNIQUE(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value) -> Value
+{
+  return _validateitems(inj, store, "$UNIQUE")
+}
+
+// The list directives that read a list's items.
+private func _validateitems(_ inj: Injection, _ store: Value, _ name: String) -> Value {
+  let parent = inj.parent
+  if inj.mode != M_VAL { return .noval }
+
+  if !parent.isList || inj.keyI != 0 {
+    inj.errs.items.append(
+      .string(
+        "The " + name + " validator at field " + pathify(_pathlist(inj.path), 1, 1)
+          + " must be the first element of an array."))
+    return .noval
+  }
+
+  let cval = _slotval(inj)
+  inj.keyI = inj.keys.count
+
+  // As for the counting directives: SKIP keeps inject off the detached list.
+  inj.setval(cval, ancestor: 2)
+
+  if !inj.path.isEmpty { inj.path = Array(inj.path.dropLast()) }
+
+  let field = "The " + name + " validator at field " + pathify(_pathlist(inj.path), 1)
+  let nargs = size(parent) - 1
+  let contains = "$CONTAINS" == name
+
+  if contains ? 2 != nargs : 1 < nargs {
+    inj.errs.items.append(
+      .string(
+        field + (contains ? " must have a count and one spec." : " must have at most one key.")))
+    return .sentinel(SKIP)
+  }
+
+  let arg = lookup(parent, .int(1))
+  let citems = cval.asList?.items ?? []
+  let numitems = citems.count
+  let (lo, hi, countdesc) = contains ? _nofcount(arg, numitems) : (0, 0, S_MT)
+  let validarg =
+    contains
+    ? nil != countdesc
+    : 0 == nargs || (nil != arg.asString && .string(S_MT) != arg)
+
+  if !validarg {
+    inj.errs.items.append(
+      .string(
+        field + " has an invalid " + (contains ? "count" : "key") + ": " + stringify(arg) + "."))
+    return .sentinel(SKIP)
+  }
+
+  if !cval.isList {
+    inj.errs.items.append(.string(invalidTypeMsg(inj.path, S_list, typify(cval), cval, "V0510")))
+    return .sentinel(SKIP)
+  }
+
+  if contains {
+    let tval = lookup(parent, .int(2))
+
+    var admitted = 0
+    for iI in 0..<numitems {
+      let left = numitems - iI
+
+      // Stop once the items left cannot change the verdict.
+      if hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi) {
+        break
+      }
+
+      if _admits(citems[iI], tval, inj, store) {
+        admitted += 1
+      }
+    }
+
+    if admitted < lo || hi < admitted {
+      let needtype = "a list containing " + (countdesc ?? "") + " of " + _specdesc(tval)
+      inj.errs.items.append(
+        .string(invalidTypeMsg(inj.path, needtype, typify(cval), cval, "V0520")))
+    }
+
+    return .sentinel(SKIP)
+  }
+
+  // The values to compare, and the item each came from. With a key, an item
+  // that lacks it is not compared.
+  let ukey: String? = 0 == nargs ? nil : arg.asString
+  var uvals: [Value] = []
+  var uitems: [Int] = []
+  for (iI, item) in citems.enumerated() {
+    if let k = ukey {
+      if !item.isMap {
+        let ipath = inj.path + [String(iI)]
+        inj.errs.items.append(
+          .string(invalidTypeMsg(ipath, S_map, typify(item), item, "V0610")))
+      } else if !lookup(item, .string(k)).isNoval {
+        uvals.append(lookup(item, .string(k)))
+        uitems.append(iI)
+      }
+    } else {
+      uvals.append(item)
+      uitems.append(iI)
+    }
+  }
+
+  for bI in stride(from: 1, to: uvals.count, by: 1) {
+    for aI in 0..<bI where _deepequal(uvals[aI], uvals[bI]) {
+      inj.errs.items.append(
+        .string(
+          "Expected unique " + (ukey ?? "items") + " at field " + pathify(_pathlist(inj.path), 1)
+            + ", but " + String(uitems[aI]) + " and " + String(uitems[bI]) + " are both: "
+            + stringify(uvals[bI]) + "."))
+      return .sentinel(SKIP)
+    }
+  }
+
+  return .sentinel(SKIP)
+}
+
+// MARK: - validate_IF
+
+// The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+// condition admits the value. The condition is read as a select query is.
+public func validate_IF(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value) -> Value {
+  let parent = inj.parent
+  if inj.mode != M_VAL { return .noval }
+
+  guard parent.isList, inj.keyI == 0, let prior = inj.prior else {
+    inj.errs.items.append(
+      .string(
+        "The $IF validator at field " + pathify(_pathlist(inj.path), 1, 1)
+          + " must be the first element of an array."))
+    return .noval
+  }
+
+  let cval = _slotval(inj)
+  let nargs = size(parent) - 1
+
+  inj.keyI = inj.keys.count
+
+  if nargs < 2 || 3 < nargs {
+    inj.setval(cval, ancestor: 2)
+    inj.errs.items.append(
+      .string(
+        "The $IF validator at field " + pathify(_pathlist(inj.path), 1, 1)
+          + " must have a condition, a spec, and at most one other spec."))
+    return .sentinel(SKIP)
+  }
+
+  let admitted = _admitsquery(cval, lookup(parent, .int(1)), inj, store)
+
+  // Without an else, a value the condition refuses stands as it is.
+  if !admitted && 2 == nargs {
+    inj.setval(cval, ancestor: 2)
+    return .sentinel(SKIP)
+  }
+
+  let branch = clone(lookup(parent, .int(admitted ? 2 : 3)))
+
+  // The branch takes this list's place and is validated there. Neither this
+  // pass nor this element leaves a value for modify to check.
+  prior.modify = nil
+
+  if nil == prior.prior {
+    // A root has no enclosing loop to inject the branch, so validate it here.
+    let vstore = merge(.list([.map(VMap()), store]), 1)
+    if case .map(let vm) = vstore { vm.entries[S_DTOP] = cval }
+    let sub = Injection(val: .noval, parent: .noval)
+    sub.extra = vstore
+    sub.errs = inj.errs
+    sub.meta = inj.meta
+    let out = validateCollect(cval, branch, sub, inj.errs)
+    inj.setval(out, ancestor: 2)
+  } else {
+    inj.setval(branch, ancestor: 2)
+    prior.keyI -= 1
+  }
+
+  return .sentinel(SKIP)
+}
+
 // MARK: - _validation modify hook
 
 public func _validation(
@@ -539,7 +844,7 @@ public func _validation(
       return
     }
     if case .map(let cm) = cval, case .map(let pm) = pval {
-      let ckeys = keysof(.map(cm))
+      let ckeys = _ownkeys(inj, .map(cm))
       let pkeys = keysof(.map(pm))
       let openV = getprop(.map(pm), .string(S_BOPEN))
       let isOpen: Bool = openV.asBool ?? false
@@ -669,6 +974,12 @@ func validateCollect(
   base.entries["$RANGE"] = .function(validate_RANGE)
   base.entries["$LIKE"] = .function(validate_LIKE)
   base.entries["$REST"] = .function(validate_REST)
+  base.entries["$KEYS"] = .function(validate_KEYS)
+  base.entries["$MATCH"] = .function(validate_MATCH)
+  base.entries["$CONTAINS"] = .function(validate_CONTAINS)
+  base.entries["$UNIQUE"] = .function(validate_UNIQUE)
+  base.entries["$IF"] = .function(validate_IF)
+  base.entries["$DEFS"] = .function(validate_DEFS)
   let errsMap = VMap()
   errsMap.entries[S_DERRS] = .list(errs)
   let extraMap = extra.isNoval ? Value.map(VMap()) : extra
@@ -733,9 +1044,16 @@ private func _checknames(
   }
 
   let restkey = "`$REST`"
-  let hasrest = !lookup(spec, .string(restkey)).isNoval
-  if ismap(spec) && hasrest && !lookup(spec, .string("`$CHILD`")).isNoval {
-    errs.items.append(.string(_restmsg(path, " cannot be used with $CHILD.")))
+  if ismap(spec) && !lookup(spec, .string("`$CHILD`")).isNoval {
+    if !lookup(spec, .string(restkey)).isNoval {
+      errs.items.append(.string(_restmsg(path, " cannot be used with $CHILD.")))
+    }
+    if !lookup(spec, .string("`$MATCH`")).isNoval {
+      errs.items.append(
+        .string(
+          "The $MATCH validator at field " + pathify(.list(VList(path.map { Value.string($0) })))
+            + " cannot be used with $CHILD."))
+    }
   }
 
   let lastkey = spec.isList ? strkey(.int(Int64(size(spec) - 1))) : nil
@@ -786,30 +1104,61 @@ private func _deepequal(_ a: Value, _ b: Value) -> Bool {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-private func _keeps(_ val: Value, _ out: Value) -> Bool {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+private func _keeps(_ val: Value, _ out: Value, _ tagged: Bool = false) -> Bool {
   if val.isNoval { return true }
   if 0 == ((T_list | T_map) & typify(val)) || islist(val) != islist(out) || !isnode(out) {
     return _deepequal(val, out)
   }
-  for k in keysof(val) {
+  for k in keysof(val) where !(tagged && S_DKEY == k) {
     if !_keeps(lookup(val, .string(k)), lookup(out, .string(k))) { return false }
   }
   return true
 }
 
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
+private func _ownkeys(_ inj: Injection, _ val: Value) -> [String] {
+  let keys = keysof(val)
+  return _tagged(inj.meta, val) ? keys.filter { S_DKEY != $0 } : keys
+}
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+private func _tagged(_ meta: VMap, _ val: Value) -> Bool {
+  let record = getprop(.map(meta), .string(S_BKEY))
+  return !record.isNoval && haskey(val, .string(S_DKEY)) && _deepequal(val, record)
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
-private func _admits(_ val: Value, _ spec: Value, _ inj: Injection, _ store: Value) -> Bool {
+private func _admits(
+  _ val: Value, _ spec: Value, _ inj: Injection, _ store: Value, _ meta: VMap? = nil
+) -> Bool {
   let terrs = VList()
   let vstore = merge(.list([.map(VMap()), store]), 1)
   if case .map(let vm) = vstore { vm.entries[S_DTOP] = val }
   let sub = Injection(val: .noval, parent: .noval)
   sub.extra = vstore
   sub.errs = terrs
-  sub.meta = inj.meta
+  let vmeta = meta ?? inj.meta
+  sub.meta = vmeta
   let out = validateCollect(val, spec, sub, terrs)
-  return terrs.items.isEmpty && _keeps(val, out)
+  return terrs.items.isEmpty && _keeps(val, out, _tagged(vmeta, val))
+}
+
+// A condition admits a value as a select query would: its maps are open and
+// its literals are what the value has to equal.
+private func _admitsquery(_ val: Value, _ cond: Value, _ inj: Injection, _ store: Value) -> Bool {
+  let query = clone(cond)
+  _openquery(query)
+
+  let meta = VMap()
+  for (k, v) in inj.meta.entries { meta.entries[k] = v }
+  meta.entries[S_BEXACT] = .bool(true)
+
+  return _admits(val, query, inj, store, meta)
 }
 
 // The bounds of a $NOF count, and the words for it, which are nil when the

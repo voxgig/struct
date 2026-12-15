@@ -2461,8 +2461,13 @@ sub _checknames {
     }
 
     my $restkey = '`$REST`';
-    if (ismap($spec) && !is_none(_lookup($spec, $restkey)) && !is_none(_lookup($spec, '`$CHILD`'))) {
-        push @$errs, _restmsg($path, ' cannot be used with $CHILD.');
+    if (ismap($spec) && !is_none(_lookup($spec, '`$CHILD`'))) {
+        if (!is_none(_lookup($spec, $restkey))) {
+            push @$errs, _restmsg($path, ' cannot be used with $CHILD.');
+        }
+        if (!is_none(_lookup($spec, '`$MATCH`'))) {
+            push @$errs, 'The $MATCH validator at field ' . pathify($path) . ' cannot be used with $CHILD.';
+        }
     }
 
     my $lastkey = islist($spec) ? strkey(size($spec) - 1) : undef;
@@ -2504,8 +2509,11 @@ sub _slotval {
 }
 
 # JSON equality: numbers by value, lists in order, maps by key in any order.
+# A pair already being compared further up is equal there: a copy of a cyclic
+# record (validate compares one with the record select tagged) closes the
+# same cycle.
 sub _deepequal {
-    my ($x, $y) = @_;
+    my ($x, $y, $seen) = @_;
     return 1 if ref($x) && ref($y) && refaddr($x) == refaddr($y);
 
     my $xtype = typify($x);
@@ -2517,44 +2525,81 @@ sub _deepequal {
     return ($$x == $$y ? 1 : 0) if $xtype & T_boolean;
     return 0 unless $xtype & (T_list | T_map);
 
+    my $pair = refaddr($x) . ':' . refaddr($y);
+    $seen //= {};
+    return 1 if $seen->{$pair};
+    $seen->{$pair} = 1;
+
     my $xkeys = keysof($x);
     my $ykeys = keysof($y);
     return 0 if scalar(@$xkeys) != scalar(@$ykeys);
 
     for my $kI (0 .. $#$xkeys) {
         my $k = $xkeys->[$kI];
-        return 0 if $k ne $ykeys->[$kI] || !_deepequal(_lookup($x, $k), _lookup($y, $k));
+        return 0 if $k ne $ykeys->[$kI] || !_deepequal(_lookup($x, $k), _lookup($y, $k), $seen);
     }
     return 1;
 }
 
 # Every member val has is in out, unchanged. A member only out has is a
-# default the spec supplied, and is ignored.
+# default the spec supplied, and is ignored. So is the tag of a tagged
+# record, which a closed spec passes over and does not give back.
 sub _keeps {
-    my ($val, $out) = @_;
+    my ($val, $out, $tagged) = @_;
     return 1 if !defined $val || is_none($val);
     if (!isnode($val) || islist($val) != islist($out) || !isnode($out)) {
         return _deepequal($val, $out);
     }
     for my $k (@{ keysof($val) }) {
+        next if $tagged && S_DKEY eq $k;
         return 0 unless _keeps(_lookup($val, $k), _lookup($out, $k));
     }
     return 1;
 }
 
+# The keys of a data map that are its own. The $KEY that select tags a
+# record with is not one of the record's, though a query can still name it.
+sub _ownkeys {
+    my ($inj, $val) = @_;
+    my $keys = keysof($val);
+    return _tagged($inj->{meta}, $val) ? [ grep { S_DKEY ne $_ } @$keys ] : $keys;
+}
+
+# A value is the record select tagged when it equals the one meta holds.
+# No part of a record equals the whole, so a map inside it never is.
+sub _tagged {
+    my ($meta, $val) = @_;
+    my $record = getprop($meta, S_BKEY);
+    return (defined $record && haskey($val, S_DKEY) && _deepequal($val, $record)) ? 1 : 0;
+}
+
 # A spec admits a value when validating the value against it finds no error
 # and gives back the value as it is.
 sub _admits {
-    my ($val, $spec, $inj, $store) = @_;
+    my ($val, $spec, $inj, $store, $meta) = @_;
     my $terrs = [];
     my $vstore = merge([_mkmap(), $store], 1);
     $vstore->{ S_DTOP() } = $val;
+    my $vmeta = getdef($meta, $inj->{meta});
     my $out = validate($val, $spec, {
         extra => $vstore,
         errs  => $terrs,
-        meta  => $inj->{meta},
+        meta  => $vmeta,
     });
-    return (size($terrs) == 0 && _keeps($val, $out)) ? 1 : 0;
+    return (size($terrs) == 0 && _keeps($val, $out, _tagged($vmeta, $val))) ? 1 : 0;
+}
+
+# A condition admits a value as a select query would: its maps are open and
+# its literals are what the value has to equal.
+sub _admitsquery {
+    my ($val, $cond, $inj, $store) = @_;
+    my $query = clone($cond);
+    _openquery($query);
+
+    my $meta = merge([_mkmap(), $inj->{meta}], 1);
+    setprop($meta, S_BEXACT, $JTRUE);
+
+    return _admits($val, $query, $inj, $store, $meta);
 }
 
 # The bounds of a $NOF count, and the words for it, which are NONE when the
@@ -2668,7 +2713,7 @@ sub validate_CHILD {
             # _validation reports the mismatch, once.
             return NONE();
         }
-        my $ckeys = keysof($tval);
+        my $ckeys = _ownkeys($inj, $tval);
         for my $ckey (@$ckeys) {
             setprop($parent, $ckey, clone($childtm));
             push @$keys, $ckey;
@@ -2727,7 +2772,7 @@ sub validate_REST {
         my $resttm = _lookup($parent, $key);
         my $tval = getprop($inj->{dparent}, getelem($path, -2));
         if (ismap($tval)) {
-            for my $ckey (@{ keysof($tval) }) {
+            for my $ckey (@{ _ownkeys($inj, $tval) }) {
                 next if grep { $_ eq $ckey } @$keys;
                 setprop($parent, $ckey, clone($resttm));
                 push @$keys, $ckey;
@@ -2984,7 +3029,10 @@ sub _validatebound {
         return SKIP();
     }
 
-    my $len = !$islen ? 0 : (T_string & $ctype) ? length($cval) : size($cval);
+    my $len = !$islen ? 0
+        : (T_string & $ctype) ? length($cval)
+        : ismap($cval) ? scalar(@{ _ownkeys($inj, $cval) })
+        : size($cval);
     my $inbound = $islen
         ? ($lo <= $len && (-1 == $hi || $len <= $hi))
         : $islike
@@ -3075,6 +3123,305 @@ sub _inrange {
 }
 
 
+# Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+sub validate_KEYS {
+    my ($inj, $val, $ref, $store) = @_;
+    my $path = $inj->{path};
+
+    if ($inj->{mode} != M_KEYPRE) {
+        push @{ $inj->{errs} }, _keyonlymsg('$KEYS', $path);
+        return NONE();
+    }
+
+    my $keyspec = _lookup($inj->{parent}, $inj->{key});
+    my $tval = getprop($inj->{dparent}, getelem($path, -2));
+
+    if (ismap($tval)) {
+        for my $ckey (@{ _ownkeys($inj, $tval) }) {
+            if (!_admits($ckey, $keyspec, $inj, $store)) {
+                push @{ $inj->{errs} },
+                    'Expected key ' . $ckey . ' at field ' . pathify($path, 1, 1) .
+                    ' to match ' . _specdesc($keyspec) . '.';
+            }
+        }
+    }
+
+    _inj_setval($inj, NONE());
+    return NONE();
+}
+
+# The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+# Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+sub validate_MATCH {
+    my ($inj) = @_;
+    my $parent = $inj->{parent};
+    my $keys = $inj->{keys};
+    my $path = $inj->{path};
+
+    if ($inj->{mode} != M_KEYPRE) {
+        push @{ $inj->{errs} }, _keyonlymsg('$MATCH', $path);
+        return NONE();
+    }
+
+    my $matchtm = _lookup($parent, $inj->{key});
+    my $tval = getprop($inj->{dparent}, getelem($path, -2));
+    my $field = 'The $MATCH validator at field ' . pathify($path, 1, 1);
+
+    _inj_setval($inj, NONE());
+
+    # Patterns name keys, so the map is closed even when they find none.
+    $inj->{prior}{named} = 1;
+
+    if (!ismap($matchtm)) {
+        push @{ $inj->{errs} }, $field . ' must be a map of patterns.';
+        return NONE();
+    }
+
+    my $pats = keysof($matchtm);
+    my @likes;
+    for my $pat (@$pats) {
+        my $like = _likere($pat);
+        if (is_none($like)) {
+            push @{ $inj->{errs} }, $field . ' has an invalid pattern: ' . $pat . '.';
+            return NONE();
+        }
+        push @likes, $like;
+    }
+
+    if (ismap($tval)) {
+        for my $ckey (@{ _ownkeys($inj, $tval) }) {
+            next if grep { $_ eq $ckey } @$keys;
+
+            my @found;
+            for my $pI (0 .. $#$pats) {
+                if (re_test($likes[$pI], $ckey)) {
+                    push @found, clone(_lookup($matchtm, $pats->[$pI]));
+                }
+            }
+
+            if (@found) {
+                setprop($parent, $ckey, 1 == @found ? $found[0] : [ '`$ALL`', @found ]);
+                push @$keys, $ckey;
+            }
+        }
+    }
+
+    return NONE();
+}
+
+# Definitions a $REF can name, which the data is never matched against:
+# { '`$DEFS`': { name: spec, ... } }.
+sub validate_DEFS {
+    my ($inj) = @_;
+    if ($inj->{mode} != M_KEYPRE) {
+        push @{ $inj->{errs} }, _keyonlymsg('$DEFS', $inj->{path});
+        return NONE();
+    }
+
+    _inj_setval($inj, NONE());
+    return NONE();
+}
+
+sub _keyonlymsg {
+    my ($name, $path) = @_;
+    return 'The ' . $name . ' validator at field ' . pathify($path, 1) . ' must be a key of a map.';
+}
+
+# A spec as an error message shows it.
+sub _specdesc {
+    my ($spec) = @_;
+    my $desc = stringify($spec);
+    $desc =~ s/`\$([A-Z]+)`/lc($1)/ge;
+    return $desc;
+}
+
+# The number of a list's items that a spec admits is within a count:
+# ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+sub validate_CONTAINS {
+    my ($inj, $val, $ref, $store) = @_;
+    return _validateitems($inj, $store, '$CONTAINS');
+}
+
+# No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+# its map items hold equal values there: ['`$UNIQUE`', key].
+sub validate_UNIQUE {
+    my ($inj, $val, $ref, $store) = @_;
+    return _validateitems($inj, $store, '$UNIQUE');
+}
+
+# The list directives that read a list's items.
+sub _validateitems {
+    my ($inj, $store, $name) = @_;
+    my $parent = $inj->{parent};
+
+    return NONE() if $inj->{mode} != M_VAL;
+
+    if (!islist($parent) || $inj->{keyI} != 0) {
+        push @{ $inj->{errs} },
+            'The ' . $name . ' validator at field ' . pathify($inj->{path}, 1, 1) .
+            ' must be the first element of an array.';
+        return NONE();
+    }
+
+    my $cval = _slotval($inj);
+
+    $inj->{keyI} = size($inj->{keys});
+
+    # As for the counting directives: SKIP keeps inject off the detached list.
+    _inj_setval($inj, $cval, 2);
+
+    $inj->{path} = slice($inj->{path}, -1);
+
+    my $field = 'The ' . $name . ' validator at field ' . pathify($inj->{path}, 1);
+    my $nargs = size($parent) - 1;
+    my $contains = '$CONTAINS' eq $name;
+
+    if ($contains ? 2 != $nargs : 1 < $nargs) {
+        push @{ $inj->{errs} },
+            $field . ($contains ? ' must have a count and one spec.' : ' must have at most one key.');
+        return SKIP();
+    }
+
+    my $arg = _lookup($parent, 1);
+    my $numitems = islist($cval) ? size($cval) : 0;
+    my ($lo, $hi, $countdesc) = $contains ? _nofcount($arg, $numitems) : (0, 0, S_MT);
+    my $validarg = $contains
+        ? !is_none($countdesc)
+        : (0 == $nargs || ((T_string & typify($arg)) && S_MT ne $arg));
+
+    if (!$validarg) {
+        push @{ $inj->{errs} },
+            $field . ' has an invalid ' . ($contains ? 'count' : 'key') . ': ' . stringify($arg) . '.';
+        return SKIP();
+    }
+
+    if (!islist($cval)) {
+        push @{ $inj->{errs} }, _invalid_type_msg($inj->{path}, S_list, typify($cval), $cval, 'V0510');
+        return SKIP();
+    }
+
+    if ($contains) {
+        my $tval = _lookup($parent, 2);
+
+        my $admitted = 0;
+        for my $iI (0 .. $numitems - 1) {
+            my $left = $numitems - $iI;
+
+            # Stop once the items left cannot change the verdict.
+            last if $hi < $admitted || $admitted + $left < $lo
+                || ($lo <= $admitted && $admitted + $left <= $hi);
+
+            $admitted++ if _admits($cval->[$iI], $tval, $inj, $store);
+        }
+
+        if ($admitted < $lo || $hi < $admitted) {
+            my $needtype = 'a list containing ' . $countdesc . ' of ' . _specdesc($tval);
+            push @{ $inj->{errs} },
+                _invalid_type_msg($inj->{path}, $needtype, typify($cval), $cval, 'V0520');
+        }
+
+        return SKIP();
+    }
+
+    # The values to compare, and the item each came from. With a key, an item
+    # that lacks it is not compared.
+    my $ukey = 0 == $nargs ? NONE() : $arg;
+    my @uvals;
+    my @uitems;
+    for my $iI (0 .. $numitems - 1) {
+        my $item = $cval->[$iI];
+        if (is_none($ukey)) {
+            push @uvals, $item;
+            push @uitems, $iI;
+        }
+        elsif (!ismap($item)) {
+            my $ipath = [ @{ $inj->{path} }, strkey($iI) ];
+            push @{ $inj->{errs} }, _invalid_type_msg($ipath, S_map, typify($item), $item, 'V0610');
+        }
+        elsif (!is_none(_lookup($item, $ukey))) {
+            push @uvals, _lookup($item, $ukey);
+            push @uitems, $iI;
+        }
+    }
+
+    for my $bI (1 .. $#uvals) {
+        for my $aI (0 .. $bI - 1) {
+            if (_deepequal($uvals[$aI], $uvals[$bI])) {
+                push @{ $inj->{errs} },
+                    'Expected unique ' . (is_none($ukey) ? 'items' : $ukey) .
+                    ' at field ' . pathify($inj->{path}, 1) .
+                    ', but ' . $uitems[$aI] . ' and ' . $uitems[$bI] .
+                    ' are both: ' . stringify($uvals[$bI]) . '.';
+                return SKIP();
+            }
+        }
+    }
+
+    return SKIP();
+}
+
+# The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+# condition admits the value. The condition is read as a select query is.
+sub validate_IF {
+    my ($inj, $val, $ref, $store) = @_;
+    my $parent = $inj->{parent};
+
+    return NONE() if $inj->{mode} != M_VAL;
+
+    if (!islist($parent) || $inj->{keyI} != 0) {
+        push @{ $inj->{errs} },
+            'The $IF validator at field ' . pathify($inj->{path}, 1, 1) .
+            ' must be the first element of an array.';
+        return NONE();
+    }
+
+    my $cval = _slotval($inj);
+    my $prior = $inj->{prior};
+    my $nargs = size($parent) - 1;
+
+    $inj->{keyI} = size($inj->{keys});
+
+    if ($nargs < 2 || 3 < $nargs) {
+        _inj_setval($inj, $cval, 2);
+        push @{ $inj->{errs} },
+            'The $IF validator at field ' . pathify($inj->{path}, 1, 1) .
+            ' must have a condition, a spec, and at most one other spec.';
+        return SKIP();
+    }
+
+    my $admitted = _admitsquery($cval, _lookup($parent, 1), $inj, $store);
+
+    # Without an else, a value the condition refuses stands as it is.
+    if (!$admitted && 2 == $nargs) {
+        _inj_setval($inj, $cval, 2);
+        return SKIP();
+    }
+
+    my $branch = clone(_lookup($parent, $admitted ? 2 : 3));
+
+    # The branch takes this list's place and is validated there. Neither this
+    # pass nor this element leaves a value for modify to check.
+    $prior->{modify} = undef;
+
+    if (!defined $prior->{prior}) {
+        # A root has no enclosing loop to inject the branch, so validate it here.
+        my $vstore = merge([_mkmap(), $store], 1);
+        $vstore->{ S_DTOP() } = $cval;
+        my $out = validate($cval, $branch, {
+            extra => $vstore,
+            errs  => $inj->{errs},
+            meta  => $inj->{meta},
+        });
+        _inj_setval($inj, $out, 2);
+    }
+    else {
+        _inj_setval($inj, $branch, 2);
+        $prior->{keyI}--;
+    }
+
+    return SKIP();
+}
+
 sub _exact_eq {
     my ($a, $b) = @_;
     # NONE/undef: treat both forms as equivalent.
@@ -3124,7 +3471,7 @@ sub _validation {
                 _invalid_type_msg($inj->{path}, typename($ptype), $ctype, $cval, 'V0020');
             return;
         }
-        my $ckeys = keysof($cval);
+        my $ckeys = _ownkeys($inj, $cval);
         my $pkeys = keysof($pval);
         # A map is open only if `$OPEN` is literally true; an absent flag (NONE,
         # which is itself truthy in Perl) leaves the map closed.
@@ -3231,6 +3578,12 @@ sub validate {
         '$RANGE',    \&validate_RANGE,
         '$LIKE',     \&validate_LIKE,
         '$REST',     \&validate_REST,
+        '$KEYS',     \&validate_KEYS,
+        '$MATCH',    \&validate_MATCH,
+        '$CONTAINS', \&validate_CONTAINS,
+        '$UNIQUE',   \&validate_UNIQUE,
+        '$IF',       \&validate_IF,
+        '$DEFS',     \&validate_DEFS,
     );
     my $errsmap = jm(S_DERRS, $errs);
     my $store = merge([$base, getdef($extra, _mkmap()), $errsmap], 1);
@@ -3426,6 +3779,10 @@ sub select {
     _openquery($q);
     for my $child (@$children) {
         my $errs = [];
+
+        # The record whose $KEY is the tag, and no key of its own.
+        $meta->{ S_BKEY() } = $child;
+
         my $injdef = {
             errs  => $errs,
             meta  => $meta,
@@ -3441,19 +3798,29 @@ sub select {
 
 # Open every map in a select query, so a child may hold keys the query does
 # not name, but leave a directive's literals as written: what $EXACT
-# compares, and the count or bound of $NOF, $LEN and $RANGE.
+# compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+# maps $MATCH and $DEFS hold are not specs, though their members are.
 sub _openquery {
     my ($q) = @_;
     if (ismap($q)) {
         setprop($q, '`$OPEN`', getprop($q, '`$OPEN`', $JTRUE));
         for my $key (@{ keysof($q) }) {
-            _openquery($q->{$key});
+            my $holder = ('`$MATCH`' eq $key || '`$DEFS`' eq $key) && ismap($q->{$key});
+            if ($holder) {
+                for my $hkey (@{ keysof($q->{$key}) }) {
+                    _openquery($q->{$key}{$hkey});
+                }
+            }
+            else {
+                _openquery($q->{$key});
+            }
         }
     }
     elsif (islist($q)) {
         my $head = (defined $q->[0] && !ref $q->[0]) ? $q->[0] : S_MT;
         my $exact = '`$EXACT`' eq $head;
-        my $bounded = '`$NOF`' eq $head || '`$LEN`' eq $head || '`$RANGE`' eq $head;
+        my $bounded = '`$NOF`' eq $head || '`$LEN`' eq $head || '`$RANGE`' eq $head
+            || '`$CONTAINS`' eq $head;
         for my $i (0 .. $#$q) {
             if (0 == $i || !($exact || ($bounded && 1 == $i))) {
                 _openquery($q->[$i]);

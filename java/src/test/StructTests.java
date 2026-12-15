@@ -1061,6 +1061,36 @@ class StructTests {
   }
 
   @Test
+  void validateKeys() {
+    runValidateSet((Map<String, Object>) validateSpec.get("keys"), false);
+  }
+
+  @Test
+  void validateMatch() {
+    runValidateSet((Map<String, Object>) validateSpec.get("match"), false);
+  }
+
+  @Test
+  void validateContains() {
+    runValidateSet((Map<String, Object>) validateSpec.get("contains"), false);
+  }
+
+  @Test
+  void validateUnique() {
+    runValidateSet((Map<String, Object>) validateSpec.get("unique"), false);
+  }
+
+  @Test
+  void validateIf() {
+    runValidateSet((Map<String, Object>) validateSpec.get("if"), false);
+  }
+
+  @Test
+  void validateDefs() {
+    runValidateSet((Map<String, Object>) validateSpec.get("defs"), false);
+  }
+
+  @Test
   void validateUnknown() {
     runValidateSet((Map<String, Object>) validateSpec.get("unknown"), false);
   }

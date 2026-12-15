@@ -740,6 +740,12 @@ fn corpus() {
         "range",
         "like",
         "rest",
+        "keys",
+        "match",
+        "contains",
+        "unique",
+        "if",
+        "defs",
         "unknown",
     ] {
         run.run_set_fallible(

@@ -1818,6 +1818,48 @@ func TestStruct(t *testing.T) {
 		})
 	})
 
+	t.Run("validate-keys", func(t *testing.T) {
+		runsetFlags(t, validateSpec["keys"], map[string]bool{"null": false}, func(v any) (any, error) {
+			m := v.(map[string]any)
+			return voxgigstruct.Validate(m["data"], m["spec"])
+		})
+	})
+
+	t.Run("validate-match", func(t *testing.T) {
+		runsetFlags(t, validateSpec["match"], map[string]bool{"null": false}, func(v any) (any, error) {
+			m := v.(map[string]any)
+			return voxgigstruct.Validate(m["data"], m["spec"])
+		})
+	})
+
+	t.Run("validate-contains", func(t *testing.T) {
+		runsetFlags(t, validateSpec["contains"], map[string]bool{"null": false}, func(v any) (any, error) {
+			m := v.(map[string]any)
+			return voxgigstruct.Validate(m["data"], m["spec"])
+		})
+	})
+
+	t.Run("validate-unique", func(t *testing.T) {
+		runsetFlags(t, validateSpec["unique"], map[string]bool{"null": false}, func(v any) (any, error) {
+			m := v.(map[string]any)
+			return voxgigstruct.Validate(m["data"], m["spec"])
+		})
+	})
+
+	t.Run("validate-if", func(t *testing.T) {
+		runsetFlags(t, validateSpec["if"], map[string]bool{"null": false}, func(v any) (any, error) {
+			m := v.(map[string]any)
+			return voxgigstruct.Validate(m["data"], m["spec"])
+		})
+	})
+
+	t.Run("validate-defs", func(t *testing.T) {
+		runsetFlags(t, validateSpec["defs"], map[string]bool{"null": false}, func(v any) (any, error) {
+			m := v.(map[string]any)
+			return voxgigstruct.Validate(m["data"], m["spec"])
+		})
+	})
+
 	t.Run("validate-unknown", func(t *testing.T) {
 		runsetFlags(t, validateSpec["unknown"], map[string]bool{"null": false}, func(v any) (any, error) {
 			m := v.(map[string]any)

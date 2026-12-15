@@ -7,9 +7,9 @@
 > `SKIP`/`DELETE` sentinels (pointer-identity), and the `Injection`
 > state machine.  `inject`/`transform`/`validate`/`select` all
 > dispatch through the canonical injector machinery: 10 transform
-> commands, 10 validate checkers, 4 select operators.
+> commands, 26 validate checkers, 4 select operators.
 >
-> Passes the shared corpus (1808/1808), run on
+> Passes the shared corpus (2085/2085), run on
 > [voxgig/omni](https://github.com/voxgig/omni) — the shared test runner,
 > header-only and consumed as a local checkout. Run it with `make test`
 > from `cpp/`.
@@ -348,6 +348,40 @@ when the value is a string the pattern finds, with `std::regex` in its default
 ECMAScript grammar, anywhere in it unless the pattern is anchored. `$LEN`,
 `$RANGE` and `$LIKE` take at most one spec, which must also admit the value.
 `min` and `max` include their bound, while `gt` and `lt` exclude it.
+
+Two keys of a map spec check the data map's own keys.
+`` jm({"`$KEYS`", spec}) `` checks every key name of the data map as a string:
+with `` jt({"`$LIKE`", "^[a-z_]+$"}) `` as the spec, the key `X-Id` fails with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map. `` jm({"`$MATCH`", jm({pattern, spec, …})}) `` checks
+the value of each key the spec does not name against the spec of every
+pattern that finds the key, so `` jm({"id", "`$INTEGER`", "`$MATCH`", jm({"^x-", "`$STRING`"})}) ``
+accepts `{id:1, x-trace:"abc"}` and refuses `{id:1, x-trace:7}`. A key the
+spec names is checked by its own spec alone. A map spec with `$MATCH` is
+closed, so `{id:1, note:"hi"}` fails with
+`Unexpected keys at field <root>: note`, unless `$OPEN` or `$REST` opens it.
+`$MATCH` beside `$CHILD` fails before any data is read.
+
+Three more list directives read the value as a whole.
+`` jt({"`$CONTAINS`", n, spec}) `` holds when the value is a list and the
+number of its items the spec admits is within `n`, a count written as for
+`$NOF`. The spec fills no defaults, and a literal in it is a default rather
+than a value to equal, so equality is written with `$EXACT`.
+`` jt({"`$UNIQUE`"}) `` refuses a list holding two equal items, by the JSON
+equality `$EXACT` uses, so `["a","b","a"]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
+`` jt({"`$UNIQUE`", "id"}) `` compares the values the map items hold at `id`.
+`` jt({"`$IF`", cond, then, else}) `` validates the value against `then` when
+`cond` admits it, and otherwise against `else`, if given. The condition's
+maps are open and a literal in it means equals, so with
+`` jm({"kind", "card"}) `` as the condition and a `then` that requires a
+`number` string, `{kind:"card"}` fails with
+`Expected field number to be string, but found no value.`
+
+A map spec key `` `$DEFS` `` holds specs for `$REF` to name and is never
+matched against the data. A reference names a definition by its path,
+backticks included, as `` jt({"`$REF`", "`$DEFS`.node"}) ``, and a definition
+may refer to itself to describe a tree.
 
 A spec that names a checker `validate` does not define is rejected before any
 data is read, and nothing is validated. The whole-string reference

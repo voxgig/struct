@@ -2798,6 +2798,50 @@ partial def validateAny : InjectorFn := fun inj _v _ref _store => do
   let d ← getInj inj
   lookupRaw d.dparent d.key
 
+/-- JSON equality: numbers by value, lists in order, maps by key in any order.
+    A node or a function equals itself whatever it holds. -/
+partial def deepEqual (a b : Value) : SIO Bool := do
+  match a, b with
+  | .noval, .noval => pure true
+  | .null, .null => pure true
+  | .bool x, .bool y => pure (x == y)
+  | .num x, .num y => pure (x == y)
+  | .str x, .str y => pure (x == y)
+  | .func x, .func y => pure (x == y)
+  | .sentinel x, .sentinel y => pure (x == y)
+  | .list x, .list y => do
+    if x == y then return true
+    let xs ← listItems x
+    let ys ← listItems y
+    if xs.size != ys.size then return false
+    for i in [0:xs.size] do
+      if !(← deepEqual xs[i]! ys[i]!) then return false
+    pure true
+  | .map x, .map y => do
+    if x == y then return true
+    let ks ← keysof a
+    if ks != (← keysof b) then return false
+    for k in ks do
+      if !(← deepEqual (← lookupRaw a (.str k)) (← lookupRaw b (.str k))) then return false
+    pure true
+  | _, _ => pure false
+
+/-- A value is the record select tagged when it equals the one meta holds.
+    No part of a record equals the whole, so a map inside it never is. -/
+def tagged (imeta v : Value) : SIO Bool := do
+  let record ← getprop imeta (.str S_BKEY)
+  if isNoval record || !(← haskey v (.str S_DKEY)) then return false
+  deepEqual v record
+
+/-- The keys of a data map that are its own. The `$KEY` that select tags a
+    record with is not one of the record's, though a query can still name it. -/
+def ownKeys (inj : InjId) (v : Value) : SIO (Array String) := do
+  let ks ← keysof v
+  let d ← getInj inj
+  if (← tagged d.imeta v) then
+    pure (ks.filter (· != S_DKEY))
+  else pure ks
+
 partial def validateChild : InjectorFn := fun inj _v _ref _store => do
   let d ← getInj inj
   let parent := d.parent
@@ -2815,7 +2859,7 @@ partial def validateChild : InjectorFn := fun inj _v _ref _store => do
       -- validation reports the mismatch, once.
       pure .noval
     else do
-      for ckey in (← keysof tval) do
+      for ckey in (← ownKeys inj tval) do
         let _ ← setprop parent (.str ckey) (← clone childtm)
         let n ← size keys
         let _ ← setprop keys (vInt n) (.str ckey)
@@ -2864,6 +2908,14 @@ partial def validateChild : InjectorFn := fun inj _v _ref _store => do
 def restMsg (path : Value) (problem : String) : SIO String := do
   pure ("The $REST validator at field " ++ (← pathify path) ++ problem)
 
+def keyOnlyMsg (name : String) (path : Value) : SIO String := do
+  pure ("The " ++ name ++ " validator at field " ++ (← pathify path (startin := .num 1.0))
+    ++ " must be a key of a map.")
+
+/-- A spec as an error message shows it. -/
+def specDesc (spec : Value) : SIO String := do
+  pure (replaceTransformNames (← stringify spec))
+
 /-- The members a spec does not name: the map form is a key, the list form a
     tuple's last item. Each places clones of its spec for the loop to check. -/
 partial def validateRest : InjectorFn := fun inj _v _ref _store => do
@@ -2874,7 +2926,7 @@ partial def validateRest : InjectorFn := fun inj _v _ref _store => do
     let resttm ← lookupRaw parent d.key
     let tval ← getprop d.dparent (← getelem d.path (.num (-2.0)))
     if ismap tval then
-      for ckey in (← keysof tval) do
+      for ckey in (← ownKeys inj tval) do
         let present ← listItemsOf keys
         if !(present.contains (.str ckey)) then
           let _ ← setprop parent (.str ckey) (← clone resttm)
@@ -2920,42 +2972,15 @@ partial def validateRest : InjectorFn := fun inj _v _ref _store => do
           modInj p (fun dd => { dd with keyi := dd.keyi - 1 })
           pure SKIP
 
-/-- JSON equality: numbers by value, lists in order, maps by key in any order.
-    A node or a function equals itself whatever it holds. -/
-partial def deepEqual (a b : Value) : SIO Bool := do
-  match a, b with
-  | .noval, .noval => pure true
-  | .null, .null => pure true
-  | .bool x, .bool y => pure (x == y)
-  | .num x, .num y => pure (x == y)
-  | .str x, .str y => pure (x == y)
-  | .func x, .func y => pure (x == y)
-  | .sentinel x, .sentinel y => pure (x == y)
-  | .list x, .list y => do
-    if x == y then return true
-    let xs ← listItems x
-    let ys ← listItems y
-    if xs.size != ys.size then return false
-    for i in [0:xs.size] do
-      if !(← deepEqual xs[i]! ys[i]!) then return false
-    pure true
-  | .map x, .map y => do
-    if x == y then return true
-    let ks ← keysof a
-    if ks != (← keysof b) then return false
-    for k in ks do
-      if !(← deepEqual (← lookupRaw a (.str k)) (← lookupRaw b (.str k))) then return false
-    pure true
-  | _, _ => pure false
-
 /-- Every member `val` has is in `out`, unchanged. A member only `out` has is a
-    default the spec supplied, and is ignored. -/
-partial def keeps (val out : Value) : SIO Bool := do
+    default the spec supplied, and is ignored. So is the tag of a tagged
+    record, which a closed spec passes over and does not give back. -/
+partial def keeps (val out : Value) (tagged : Bool := false) : SIO Bool := do
   if isNoval val then return true
   if ((T_LIST ||| T_MAP) &&& typify val) == 0 || islist val != islist out || !(isnode out) then
     return (← deepEqual val out)
   for k in (← keysof val) do
-    if !(← keeps (← lookupRaw val (.str k)) (← lookupRaw out (.str k))) then return false
+    if !(tagged && S_DKEY == k) && !(← keeps (← lookupRaw val (.str k)) (← lookupRaw out (.str k))) then return false
   pure true
 
 /-- The data value at a list directive's slot. The directive's own dparent was
@@ -3059,6 +3084,32 @@ def inRange (bound : Value) (v : Float) : SIO Bool := do
     && (← holds "gt" (fun n => decide (n < v)))
     && (← holds "lt" (fun n => decide (v < n)))
 
+/-- Open every map in a select query, so a child may hold keys the query does
+    not name, but leave a directive's literals as written: what `$EXACT`
+    compares, and the count or bound of `$NOF`, `$LEN`, `$RANGE` and
+    `$CONTAINS`. The maps `$MATCH` and `$DEFS` hold are not specs, though their
+    members are. -/
+partial def openQuery (q : Value) : SIO Unit := do
+  if ismap q then
+    let cur ← getprop q (.str S_BOPEN) (.bool true)
+    let _ ← setprop q (.str S_BOPEN) cur
+    for k in (← keysof q) do
+      let sub ← lookupRaw q (.str k)
+      if (k == "`$MATCH`" || k == "`$DEFS`") && ismap sub then
+        for hk in (← keysof sub) do
+          openQuery (← lookupRaw sub (.str hk))
+      else
+        openQuery sub
+  else if islist q then
+    let xs ← listItemsOf q
+    let head ← lookupRaw q (.num 0.0)
+    let exact := head == .str S_BEXACT
+    let bounded := head == .str "`$NOF`" || head == .str "`$LEN`" || head == .str "`$RANGE`"
+      || head == .str "`$CONTAINS`"
+    for i in [0:xs.size] do
+      if i == 0 || !(exact || (bounded && i == 1)) then
+        openQuery xs[i]!
+
 /-- Names a validate spec may use besides its checkers: those of transform that
     it keeps, and `$OPEN`. -/
 def validateNames : List String :=
@@ -3120,8 +3171,11 @@ partial def checkNames (spec store : Value) (path : Array Value) (errs : Value)
     else
       let rest ← lookupRaw spec (.str restkey)
       let child ← lookupRaw spec (.str "`$CHILD`")
-      if ismap spec && !(isNoval rest) && !(isNoval child) then
-        restAt " cannot be used with $CHILD."
+      if ismap spec && !(isNoval child) then
+        if !(isNoval rest) then restAt " cannot be used with $CHILD."
+        if !(isNoval (← lookupRaw spec (.str "`$MATCH`"))) then
+          push ("The $MATCH validator at field " ++ (← pathify (← newList path))
+            ++ " cannot be used with $CHILD.")
       let ssz ← size spec
       let lastkey : Option String := if islist spec then some (strkey (vInt (ssz - 1))) else none
       for k in (← keysof spec) do
@@ -3193,7 +3247,7 @@ partial def validation : ModifyFn := fun pval key parent inj => do
           if !(ismap pval) then
             pushErr inj (← invalidTypeMsg d.path (typename (ptype : Int)) (ctype : Int) cval)
           else do
-            let ckeys ← keysof cval
+            let ckeys ← ownKeys inj cval
             let pkeys ← keysof pval
             let bopen ← getprop pval (.str S_BOPEN)
             -- Only a spec written as {} is open, even if named keys resolved away.
@@ -3373,6 +3427,7 @@ partial def validateBound (inj : InjId) (store : Value) (name : String) : SIO Va
       return SKIP
     let len : Int ← match islen, cval with
       | true, .str s => pure (s.length : Int)
+      | true, .map _ => pure ((← ownKeys inj cval).size : Int)
       | true, _ => size cval
       | false, _ => pure 0
     let lenf := intToFloat len
@@ -3386,18 +3441,241 @@ partial def validateBound (inj : InjId) (store : Value) (name : String) : SIO Va
       pushErr inj (← invalidTypeMsg npath needtype (ctype : Int) cval)
   return SKIP
 
+/-- Every key of the data map is admitted by a spec: `` { `$KEYS`: spec } ``. -/
+partial def validateKeys : InjectorFn := fun inj _v _ref store => do
+  let d ← getInj inj
+  if d.mode != M_KEYPRE then
+    pushErr inj (← keyOnlyMsg "$KEYS" d.path)
+    return .noval
+  let keyspec ← lookupRaw d.parent d.key
+  let tval ← getprop d.dparent (← getelem d.path (.num (-2.0)))
+  if ismap tval then
+    for ckey in (← ownKeys inj tval) do
+      if !(← admits (.str ckey) keyspec inj store) then
+        pushErr inj ("Expected key " ++ ckey ++ " at field "
+          ++ (← pathify d.path (startin := .num 1.0) (endin := .num 1.0))
+          ++ " to match " ++ (← specDesc keyspec) ++ ".")
+  injSetval inj .noval
+  return .noval
+
+/-- The unnamed keys a pattern finds: `` { `$MATCH`: { pattern: spec, ... } } ``.
+    Each gets a clone of its pattern's spec, or of every one that finds it under `$ALL`. -/
+partial def validateMatch : InjectorFn := fun inj _v _ref _store => do
+  let d ← getInj inj
+  if d.mode != M_KEYPRE then
+    pushErr inj (← keyOnlyMsg "$MATCH" d.path)
+    return .noval
+  let parent := d.parent
+  let keys := d.keys
+  let matchtm ← lookupRaw parent d.key
+  let tval ← getprop d.dparent (← getelem d.path (.num (-2.0)))
+  let field := "The $MATCH validator at field "
+    ++ (← pathify d.path (startin := .num 1.0) (endin := .num 1.0))
+  injSetval inj .noval
+  -- Patterns name keys, so the map is closed even when they find none.
+  match d.prior with
+  | some p => modInj p (fun dd => { dd with named := true })
+  | none => pure ()
+  if !(ismap matchtm) then
+    pushErr inj (field ++ " must be a map of patterns.")
+    return .noval
+  let pats ← keysof matchtm
+  let mut likes : Array (String × Vregex.Re) := #[]
+  for pat in pats do
+    match likeRe (.str pat) with
+    | some re => likes := likes.push (pat, re)
+    | none =>
+      pushErr inj (field ++ " has an invalid pattern: " ++ pat ++ ".")
+      return .noval
+  if ismap tval then
+    for ckey in (← ownKeys inj tval) do
+      if (← listItemsOf keys).contains (.str ckey) then continue
+      let mut found : Array Value := #[]
+      for (pat, re) in likes do
+        if Vregex.test re ckey then
+          found := found.push (← clone (← lookupRaw matchtm (.str pat)))
+      if found.size > 0 then
+        let placed ← if found.size == 1 then pure found[0]! else newList (#[.str "`$ALL`"] ++ found)
+        let _ ← setprop parent (.str ckey) placed
+        let n ← size keys
+        let _ ← setprop keys (vInt n) (.str ckey)
+  return .noval
+
+/-- Definitions a `$REF` can name, which the data is never matched against:
+    `` { `$DEFS`: { name: spec, ... } } ``. -/
+partial def validateDefs : InjectorFn := fun inj _v _ref _store => do
+  let d ← getInj inj
+  if d.mode != M_KEYPRE then
+    pushErr inj (← keyOnlyMsg "$DEFS" d.path)
+    return .noval
+  injSetval inj .noval
+  return .noval
+
+/-- The number of a list's items that a spec admits is within a count:
+    `` [`$CONTAINS`, count, spec] ``, where the count is as for `$NOF`. -/
+partial def validateContains : InjectorFn := fun inj _v _ref store =>
+  validateItems inj store "$CONTAINS"
+
+/-- No two of a list's items are equal: `` [`$UNIQUE`] ``. With a key, no two of
+    its map items hold equal values there: `` [`$UNIQUE`, key] ``. -/
+partial def validateUnique : InjectorFn := fun inj _v _ref store =>
+  validateItems inj store "$UNIQUE"
+
+/-- The list directives that read a list's items. -/
+partial def validateItems (inj : InjId) (store : Value) (name : String) : SIO Value := do
+  let d ← getInj inj
+  if d.mode != M_VAL then return .noval
+  let parent := d.parent
+  if !(islist parent) || d.keyi != 0 then
+    pushErr inj ("The " ++ name ++ " validator at field "
+      ++ (← pathify d.path (startin := .num 1.0) (endin := .num 1.0))
+      ++ " must be the first element of an array.")
+    return .noval
+  let cval ← slotVal inj
+  let nk ← size d.keys
+  modInj inj (fun dd => { dd with keyi := nk })
+  -- As for the counting directives: SKIP keeps inject off the detached list.
+  injSetval inj cval (ancestor := 2)
+  let npath ← slice d.path (start := .num (-1.0))
+  modInj inj (fun dd => { dd with path := npath })
+  let field := "The " ++ name ++ " validator at field " ++ (← pathify npath (startin := .num 1.0))
+  let nargs := (← size parent) - 1
+  let contains := name == "$CONTAINS"
+  if (if contains then nargs != 2 else 1 < nargs) then
+    pushErr inj (field ++
+      (if contains then " must have a count and one spec." else " must have at most one key."))
+    return SKIP
+  let arg ← lookupRaw parent (.num 1.0)
+  let items ← if islist cval then listItemsOf cval else pure #[]
+  let numitems := items.size
+  let (lo, hi, countdesc) ←
+    if contains then nofCount arg numitems.toFloat
+    else pure ((0.0 : Float), (0.0 : Float), some "")
+  let validarg := if contains then countdesc.isSome
+    else nargs == 0 || (match arg with | .str a => a != "" | _ => false)
+  if !validarg then
+    pushErr inj (field ++ " has an invalid " ++ (if contains then "count" else "key") ++ ": "
+      ++ (← stringify arg) ++ ".")
+    return SKIP
+  if !(islist cval) then
+    pushErr inj (← invalidTypeMsg npath S_LIST ((typify cval : Nat) : Int) cval)
+    return SKIP
+  if contains then
+    let tval ← lookupRaw parent (.num 2.0)
+    let mut admitted : Float := 0.0
+    for i in [0:numitems] do
+      let left := (numitems - i).toFloat
+      -- Stop once the items left cannot change the verdict.
+      if hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi) then
+        break
+      if (← admits items[i]! tval inj store) then admitted := admitted + 1.0
+    if admitted < lo || hi < admitted then
+      let needtype := "a list containing " ++ countdesc.getD "" ++ " of " ++ (← specDesc tval)
+      pushErr inj (← invalidTypeMsg npath needtype ((typify cval : Nat) : Int) cval)
+    return SKIP
+  -- The values to compare, and the item each came from. With a key, an item
+  -- that lacks it is not compared.
+  let ukey : Option String := if nargs == 0 then none else
+    match arg with
+    | .str a => some a
+    | _ => none
+  let mut uvals : Array Value := #[]
+  let mut uitems : Array Nat := #[]
+  for i in [0:numitems] do
+    let item := items[i]!
+    match ukey with
+    | none =>
+      uvals := uvals.push item
+      uitems := uitems.push i
+    | some k =>
+      if !(ismap item) then
+        let ipath ← newList ((← listItemsOf npath).push (.str (toString i)))
+        pushErr inj (← invalidTypeMsg ipath S_MAP ((typify item : Nat) : Int) item)
+      else
+        let iv ← lookupRaw item (.str k)
+        if !(isNoval iv) then
+          uvals := uvals.push iv
+          uitems := uitems.push i
+  for b in [1:uvals.size] do
+    for a in [0:b] do
+      if (← deepEqual uvals[a]! uvals[b]!) then
+        pushErr inj ("Expected unique " ++ ukey.getD "items" ++ " at field "
+          ++ (← pathify npath (startin := .num 1.0)) ++ ", but " ++ toString uitems[a]!
+          ++ " and " ++ toString uitems[b]! ++ " are both: " ++ (← stringify uvals[b]!) ++ ".")
+        return SKIP
+  return SKIP
+
+/-- The spec a condition picks: `` [`$IF`, cond, then, else?] ``, then when the
+    condition admits the value. The condition is read as a select query is. -/
+partial def validateIf : InjectorFn := fun inj _v _ref store => do
+  let d ← getInj inj
+  if d.mode != M_VAL then return .noval
+  let parent := d.parent
+  if !(islist parent) || d.keyi != 0 then
+    pushErr inj ("The $IF validator at field "
+      ++ (← pathify d.path (startin := .num 1.0) (endin := .num 1.0))
+      ++ " must be the first element of an array.")
+    return .noval
+  let cval ← slotVal inj
+  let nargs := (← size parent) - 1
+  let nk ← size d.keys
+  modInj inj (fun dd => { dd with keyi := nk })
+  if nargs < 2 || 3 < nargs then
+    injSetval inj cval (ancestor := 2)
+    pushErr inj ("The $IF validator at field "
+      ++ (← pathify d.path (startin := .num 1.0) (endin := .num 1.0))
+      ++ " must have a condition, a spec, and at most one other spec.")
+    return SKIP
+  let admitted ← admitsQuery cval (← lookupRaw parent (.num 1.0)) inj store
+  -- Without an else, a value the condition refuses stands as it is.
+  if !admitted && nargs == 2 then
+    injSetval inj cval (ancestor := 2)
+    return SKIP
+  let branch ← clone (← lookupRaw parent (.num (if admitted then 2.0 else 3.0)))
+  match d.prior with
+  | none => pure ()
+  | some p =>
+    -- The branch takes this list's place and is validated there. Neither this
+    -- pass nor this element leaves a value for modify to check.
+    modInj p (fun dd => { dd with modify := none })
+    if (← getInj p).prior.isNone then
+      -- A root has no enclosing loop to inject the branch, so validate it here.
+      let em ← emptyMap
+      let vstore ← merge (← newList #[em, store]) (maxdepth := .num 1.0)
+      let _ ← setprop vstore (.str S_DTOP) cval
+      let idef : InjDef := { dExtra := vstore, dErrs := d.errs, dMeta := d.imeta }
+      let out ← validate cval branch (.idef idef)
+      injSetval inj out (ancestor := 2)
+    else
+      injSetval inj branch (ancestor := 2)
+      modInj p (fun dd => { dd with keyi := dd.keyi - 1 })
+  return SKIP
+
 /-- A spec admits a value when validating the value against it finds no error
     and gives back the value as it is. -/
-partial def admits (val spec : Value) (inj : InjId) (store : Value) : SIO Bool := do
+partial def admits (val spec : Value) (inj : InjId) (store : Value) (ameta : Value := .noval) :
+    SIO Bool := do
   let d ← getInj inj
   let terrs ← emptyList
   let em ← emptyMap
   let vstore ← merge (← newList #[em, store]) (maxdepth := .num 1.0)
   let _ ← setprop vstore (.str S_DTOP) val
-  let idef : InjDef := { dExtra := vstore, dErrs := terrs, dMeta := d.imeta }
+  let vmeta := getdef ameta d.imeta
+  let idef : InjDef := { dExtra := vstore, dErrs := terrs, dMeta := vmeta }
   let out ← validate val spec (.idef idef)
   if (← size terrs) != 0 then return false
-  keeps val out
+  keeps val out (← tagged vmeta val)
+
+/-- A condition admits a value as a select query would: its maps are open and
+    its literals are what the value has to equal. -/
+partial def admitsQuery (val cond : Value) (inj : InjId) (store : Value) : SIO Bool := do
+  let d ← getInj inj
+  let query ← clone cond
+  openQuery query
+  let em ← emptyMap
+  let m ← merge (← newList #[em, d.imeta]) (maxdepth := .num 1.0)
+  let _ ← setprop m (.str S_BEXACT) (.bool true)
+  admits val query inj store m
 
 partial def validate (data spec : Value) (inj : InjArg := .inone) : SIO Value := do
   let extra := match inj with
@@ -3427,6 +3705,12 @@ partial def validate (data spec : Value) (inj : InjArg := .inone) : SIO Value :=
   put "$RANGE" (← vFunc validateRange)
   put "$LIKE" (← vFunc validateLike)
   put "$REST" (← vFunc validateRest)
+  put "$KEYS" (← vFunc validateKeys)
+  put "$MATCH" (← vFunc validateMatch)
+  put "$CONTAINS" (← vFunc validateContains)
+  put "$UNIQUE" (← vFunc validateUnique)
+  put "$IF" (← vFunc validateIf)
+  put "$DEFS" (← vFunc validateDefs)
   let extraV ← if isNoval extra then emptyMap else pure extra
   let errsWrap ← newMap #[(S_DERRS, errs)]
   let store ← merge (← newList #[base, extraV, errsWrap]) (maxdepth := .num 1.0)
@@ -3560,24 +3844,6 @@ partial def selectCmp : InjectorFn := fun inj v refstr store => do
     pure .noval
   else pure .noval
 
-/-- Open every map in a select query, so a child may hold keys the query does
-    not name, but leave a directive's literals as written: what `$EXACT`
-    compares, and the count or bound of `$NOF`, `$LEN` and `$RANGE`. -/
-partial def openQuery (q : Value) : SIO Unit := do
-  if ismap q then
-    let cur ← getprop q (.str S_BOPEN) (.bool true)
-    let _ ← setprop q (.str S_BOPEN) cur
-    for k in (← keysof q) do
-      openQuery (← lookupRaw q (.str k))
-  else if islist q then
-    let xs ← listItemsOf q
-    let head ← lookupRaw q (.num 0.0)
-    let exact := head == .str S_BEXACT
-    let bounded := head == .str "`$NOF`" || head == .str "`$LEN`" || head == .str "`$RANGE`"
-    for i in [0:xs.size] do
-      if i == 0 || !(exact || (bounded && i == 1)) then
-        openQuery xs[i]!
-
 partial def select (children query : Value) : SIO Value := do
   if !(isnode children) then emptyList
   else do
@@ -3606,10 +3872,12 @@ partial def select (children query : Value) : SIO Value := do
       let _ ← setprop extra (.str k) (← vFunc selectCmp)
     let q ← clone query
     openQuery q
+    let m ← emptyMap
+    let _ ← setprop m (.str S_BEXACT) (.bool true)
     for child in (← listItemsOf children) do
       let errs ← emptyList
-      let m ← emptyMap
-      let _ ← setprop m (.str S_BEXACT) (.bool true)
+      -- The record whose $KEY is the tag, and no key of its own.
+      let _ ← setprop m (.str S_BKEY) child
       let idef : InjDef := { dErrs := errs, dMeta := m, dExtra := extra }
       let _ ← validate child (← clone q) (.idef idef)
       if (← size errs) == 0 then do

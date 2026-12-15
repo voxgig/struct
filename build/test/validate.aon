@@ -671,6 +671,10 @@ nof: set: [
   { in: { data: {}, spec: {a:['`$NOF`',{max:0},'`$NULL`']} }, out: {} }
   { in: { data: {}, spec: {a:['`$NOF`',{min:1},'`$NULL`','`$ANY`']} }, out: {} }
   { in: { data: {}, spec: {a:['`$NOF`',1,'dflt','`$NUMBER`']} }, out: {} }
+
+  # A $REF in a spec names the spec the call was given.
+  { in: { data: {a:15}, spec: ['`$NOF`',1,{a:['`$REF`','3']},['`$RANGE`',{min:10}]] },
+    out: {a:15} }
 ]
 
 
@@ -725,6 +729,12 @@ all: set: [
   { in: { data: {}, spec: {a:['`$ALL`','`$NULL`']} },
     err: 'Expected field a to be all of null, but found no value.' }
   { in: { data: {}, spec: {a:['`$ALL`','`$NIL`']} }, out: {} }
+
+  # A $REF in a spec names the spec the call was given.
+  { in: { data: {a:15}, spec: ['`$ALL`',{a:['`$REF`','2.a']},{a:['`$RANGE`',{min:10}]}] },
+    out: {a:15} }
+  { in: { data: {a:5}, spec: ['`$ALL`',{a:['`$REF`','2.a']},{a:['`$RANGE`',{min:10}]}] },
+    err: 'Expected all of {a:[ref,2.a]}, {a:[range,{min:10}]}, but found map: {a:5}.' }
 ]
 
 
@@ -1025,4 +1035,519 @@ rest: set: [
   { in: { data: {a:null}, spec: {'`$REST`':null} }, out: {a:null} }
   { in: { data: [], spec: ['`$ANY`',['`$REST`','`$INTEGER`']] }, out: [] }
   { in: { data: [x,1], spec: ['`$ANY`',['`$REST`','`$INTEGER`']] }, out: [x,1] }
+]
+
+
+# { '$KEYS': spec } in a map spec: the spec admits every key of the data map.
+keys: set: [
+  { in: { data: {a:1,b_c:2}, spec: {'`$KEYS`':['`$LIKE`','^[a-z_]+$'],'`$OPEN`':true} },
+    out: {a:1,b_c:2} }
+  { in: { data: {a:1,'X-T':2,B:3}, spec: {'`$KEYS`':['`$LIKE`','^[a-z_]+$'],'`$OPEN`':true} },
+    err: 'Expected key B at field <root> to match [like,^[a-z_]+$]. | Expected key X-T at field <root> to match [like,^[a-z_]+$].' }
+  { in: { data: {}, spec: {'`$KEYS`':['`$LIKE`','^[a-z]+$']} }, out: {} }
+  { in: { data: {ab:1,abcd:2}, spec: {'`$KEYS`':['`$LEN`',{max:3}]} },
+    err: 'Expected key abcd at field <root> to match [len,{max:3}].' }
+  { in: { data: {ab:1,a:2,zz:3}, spec: {'`$KEYS`':['`$ALL`',['`$LIKE`','^a'],['`$LEN`',2]]} },
+    err: 'Expected key a at field <root> to match [all,[like,^a],[len,2]]. | Expected key zz at field <root> to match [all,[like,^a],[len,2]].' }
+  { in: { data: {a:1,bb:2}, spec: {'`$KEYS`':['`$NOF`',1,['`$LEN`',1],['`$LIKE`','^a']]} },
+    err: 'Expected key a at field <root> to match [nof,1,[len,1],[like,^a]]. | Expected key bb at field <root> to match [nof,1,[len,1],[like,^a]].' }
+  { in: { data: {a:1,b:2}, spec: {'`$KEYS`':['`$EXACT`','a']} },
+    err: 'Expected key b at field <root> to match [exact,a].' }
+  # A key is a string, so $STRING admits every key and $INTEGER none, however it reads.
+  { in: { data: {'1':'a','22':'b'}, spec: {'`$KEYS`':['`$LIKE`','^[0-9]+$']} },
+    out: {'1':'a','22':'b'} }
+  { in: { data: {'1':'a','22':'b',x:'c'}, spec: {'`$KEYS`':['`$LIKE`','^[0-9]+$']} },
+    err: 'Expected key x at field <root> to match [like,^[0-9]+$].' }
+  { in: { data: {'1':2,a:1}, spec: {'`$KEYS`':'`$STRING`'} }, out: {'1':2,a:1} }
+  { in: { data: {'1':'a'}, spec: {'`$KEYS`':'`$INTEGER`'} },
+    err: 'Expected key 1 at field <root> to match integer.' }
+  # A literal is a default, so it admits any string key.
+  { in: { data: {a:1}, spec: {'`$KEYS`':'abc'} }, out: {a:1} }
+
+  # Alone, $KEYS leaves the map open; beside named keys it stays closed.
+  { in: { data: {a:1,B:2}, spec: {'`$KEYS`':['`$LIKE`','^[a-z]+$']} },
+    err: 'Expected key B at field <root> to match [like,^[a-z]+$].' }
+  { in: { data: {a:1,b:2}, spec: {a:'`$NUMBER`','`$KEYS`':['`$LIKE`','^[a-z]+$']} },
+    err: 'Unexpected keys at field <root>: b' }
+  { in: { data: {a:1,B:2}, spec: {a:'`$NUMBER`','`$KEYS`':['`$LIKE`','^[a-z]+$']} },
+    err: 'Expected key B at field <root> to match [like,^[a-z]+$]. | Unexpected keys at field <root>: B' }
+  { in: { data: {a:1,b:'x'}, spec: {a:'`$NUMBER`','`$KEYS`':['`$LIKE`','^[a-z]+$'],'`$OPEN`':true} },
+    out: {a:1,b:'x'} }
+  { in: { data: {a:1,b:'x',C:'y'}, spec: {a:'`$NUMBER`','`$KEYS`':['`$LIKE`','^[a-z]+$'],'`$REST`':'`$STRING`'} },
+    err: 'Expected key C at field <root> to match [like,^[a-z]+$].' }
+  { in: { data: {a:1,B:2}, spec: {'`$KEYS`':['`$LIKE`','^[a-z]+$'],'`$CHILD`':'`$NUMBER`'} },
+    err: 'Expected key B at field <root> to match [like,^[a-z]+$].' }
+  { in: { data: {a:1,B:'x'}, spec: {'`$KEYS`':['`$LIKE`','^[a-z]+$'],'`$CHILD`':'`$NUMBER`'} },
+    err: 'Expected key B at field <root> to match [like,^[a-z]+$]. | Expected field B to be number, but found string: x.' }
+  { in: { data: {a:1,'x-b':'s',C:1}, spec: {a:'`$NUMBER`','`$KEYS`':['`$LIKE`','^[a-z]+$'],'`$MATCH`':{'^x-':'`$STRING`'},'`$OPEN`':true} },
+    err: 'Expected key C at field <root> to match [like,^[a-z]+$]. | Expected key x-b at field <root> to match [like,^[a-z]+$].' }
+
+  # Nested, under $CHILD, and over data that is not a map.
+  { in: { data: {h:{'x-a':1,y:2}}, spec: {h:{'`$KEYS`':['`$LIKE`','^x-'],'`$OPEN`':true}} },
+    err: 'Expected key y at field h to match [like,^x-].' }
+  { in: { data: {p:{a:1},q:{B:1}}, spec: {'`$CHILD`':{'`$KEYS`':['`$LIKE`','^[a-z]+$']}} },
+    err: 'Expected key B at field q to match [like,^[a-z]+$].' }
+  { in: { data: [{a:1},{B:1}], spec: ['`$CHILD`',{'`$KEYS`':['`$LIKE`','^[a-z]+$']}] },
+    err: 'Expected key B at field 1 to match [like,^[a-z]+$].' }
+  { in: { data: {h:3}, spec: {h:{'`$KEYS`':['`$LIKE`','^x-']}} },
+    err: 'Expected field h to be map, but found integer: 3.' }
+  { in: { data: {h:[1]}, spec: {h:{'`$KEYS`':['`$LIKE`','^x-']}} },
+    err: 'Expected field h to be map, but found list: [1].' }
+  { in: { data: {}, spec: {h:{'`$KEYS`':['`$LIKE`','^x-']}} }, out: {h:{}} }
+
+  # $KEYS is a key of a map, and its spec is read for unknown names.
+  { in: { data: {a:1}, spec: {a:'`$KEYS`'} },
+    err: 'The $KEYS validator at field a must be a key of a map.' }
+  { in: { data: {a:['x']}, spec: {a:['`$KEYS`']} },
+    err: 'The $KEYS validator at field a.0 must be a key of a map.' }
+  { in: { data: [], spec: ['`$KEYS`'] },
+    err: 'The $KEYS validator at field 0 must be a key of a map.' }
+  { in: { data: {a:1}, spec: {'`$KEYS`':'`$NOPE`'} },
+    err: 'Unknown validator $NOPE at field `$KEYS`.' }
+]
+
+
+# { '$MATCH': { pattern: spec, ... } } in a map spec: a key the spec does not
+# name is checked by the spec of each pattern that finds it, as $LIKE finds.
+match: set: [
+  { in: { data: {id:1,'x-a':'s'}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} },
+    out: {id:1,'x-a':'s'} }
+  { in: { data: {id:1,'x-a':3}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} },
+    err: 'Expected field x-a to be string, but found integer: 3.' }
+  { in: { data: {id:1,'x-a':3,'x-b':true}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} },
+    err: 'Expected field x-a to be string, but found integer: 3. | Expected field x-b to be string, but found boolean: true.' }
+  { in: { data: {id:1}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} }, out: {id:1} }
+  { in: { data: {}, spec: {'`$MATCH`':{'^x-':'`$STRING`'}} }, out: {} }
+  { in: { data: {'1':'a','22':'b'}, spec: {'`$MATCH`':{'^[0-9]+$':'`$STRING`'}} },
+    out: {'1':'a','22':'b'} }
+  # A pattern is unanchored unless anchored.
+  { in: { data: {ab:1,ba:2,cc:3}, spec: {'`$MATCH`':{a:'`$NUMBER`'}} },
+    err: 'Unexpected keys at field <root>: cc' }
+  { in: { data: {ab:1,ba:2}, spec: {'`$MATCH`':{'^a':'`$NUMBER`','^b':'`$STRING`'}} },
+    err: 'Expected field ba to be string, but found integer: 2.' }
+
+  # A key no pattern finds is unexpected unless $OPEN or $REST takes it.
+  { in: { data: {id:1,y:2}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} },
+    err: 'Unexpected keys at field <root>: y' }
+  { in: { data: {id:1,y:2,z:3}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} },
+    err: 'Unexpected keys at field <root>: y, z' }
+  { in: { data: {id:1,y:2}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'},'`$OPEN`':true} },
+    out: {id:1,y:2} }
+  { in: { data: {y:2}, spec: {'`$MATCH`':{'^x-':'`$STRING`'},'`$OPEN`':false} },
+    err: 'Unexpected keys at field <root>: y' }
+  { in: { data: {y:2}, spec: {'`$MATCH`':{}} }, err: 'Unexpected keys at field <root>: y' }
+  { in: { data: {y:2}, spec: {'`$MATCH`':{},'`$OPEN`':true} }, out: {y:2} }
+
+  # A key more than one pattern finds is checked by all of their specs, in pattern order.
+  { in: { data: {'x-n':'ab'}, spec: {'`$MATCH`':{'^x-':'`$STRING`','n$':['`$LEN`',2]}} },
+    out: {'x-n':'ab'} }
+  { in: { data: {'x-n':'abc'}, spec: {'`$MATCH`':{'^x-':'`$STRING`','n$':['`$LEN`',2]}} },
+    err: 'Expected field x-n to be all of string, [len,2], but found string: abc.' }
+  { in: { data: {'x-n':3}, spec: {'`$MATCH`':{'^x-':'`$STRING`','n$':'`$NUMBER`'}} },
+    err: 'Expected field x-n to be all of string, number, but found integer: 3.' }
+
+  # A named key has its own spec alone; $REST sees keys neither named nor found.
+  { in: { data: {'x-id':5}, spec: {'x-id':'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} },
+    out: {'x-id':5} }
+  { in: { data: {'x-id':'s'}, spec: {'x-id':'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'}} },
+    err: 'Expected field x-id to be integer, but found string: s.' }
+  { in: { data: {id:1,'x-a':'s',z:true}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'},'`$REST`':'`$BOOLEAN`'} },
+    out: {id:1,'x-a':'s',z:true} }
+  { in: { data: {id:1,'x-a':'s',z:1}, spec: {id:'`$INTEGER`','`$MATCH`':{'^x-':'`$STRING`'},'`$REST`':'`$BOOLEAN`'} },
+    err: 'Expected field z to be boolean, but found integer: 1.' }
+  { in: { data: {'x-a':true}, spec: {'`$MATCH`':{'^x-':'`$STRING`'},'`$REST`':'`$BOOLEAN`'} },
+    err: 'Expected field x-a to be string, but found boolean: true.' }
+
+  # A found value is validated in place: defaults, closed maps and nulls as usual.
+  { in: { data: {'x-a':{}}, spec: {'`$MATCH`':{'^x-':{n:0}}} }, out: {'x-a':{n:0}} }
+  { in: { data: {'x-a':{n:1,m:2}}, spec: {'`$MATCH`':{'^x-':{n:0}}} },
+    err: 'Unexpected keys at field x-a: m' }
+  { in: { data: {'x-a':null}, spec: {'`$MATCH`':{'^x-':'`$NIL`'}} }, out: {'x-a':null} }
+  { in: { data: {'x-a':null}, spec: {'`$MATCH`':{'^x-':'`$STRING`'}} },
+    err: 'Expected field x-a to be string, but found no value.' }
+
+  # Nested, under $CHILD, and over data that is not a map.
+  { in: { data: {h:{'x-a':1,'x-b':'t'}}, spec: {h:{'`$MATCH`':{'^x-':'`$NUMBER`'}}} },
+    err: 'Expected field h.x-b to be number, but found string: t.' }
+  { in: { data: [{'x-a':1},{'x-a':'s'}], spec: ['`$CHILD`',{'`$MATCH`':{'^x-':'`$NUMBER`'}}] },
+    err: 'Expected field 1.x-a to be number, but found string: s.' }
+  { in: { data: {p:{'x-a':1},q:{y:1}}, spec: {'`$CHILD`':{'`$MATCH`':{'^x-':'`$NUMBER`'}}} },
+    err: 'Unexpected keys at field q: y' }
+  { in: { data: {}, spec: {h:{'`$MATCH`':{'^x-':'`$NUMBER`'}}} }, out: {h:{}} }
+  { in: { data: {h:'x'}, spec: {h:{'`$MATCH`':{'^x-':'`$NUMBER`'}}} },
+    err: 'Expected field h to be map, but found string: x.' }
+
+  # Malformed specs.
+  { in: { data: {a:1}, spec: {'`$MATCH`':3,'`$OPEN`':true} },
+    err: 'The $MATCH validator at field <root> must be a map of patterns.' }
+  { in: { data: {a:1}, spec: {'`$MATCH`':{'^a':'`$NUMBER`'},'`$CHILD`':'`$NUMBER`'} },
+    err: 'The $MATCH validator at field <root> cannot be used with $CHILD.' }
+  { in: { data: {a:1}, spec: {'`$MATCH`':{'^a':'`$NOPE`'}} },
+    err: 'Unknown validator $NOPE at field `$MATCH`.^a.' }
+  { in: { data: {a:1}, spec: {a:'`$MATCH`'} },
+    err: 'The $MATCH validator at field a must be a key of a map.' }
+
+  # A pattern is text, even one made only of digits.
+  { in: { data: {a1:5,b1:6}, spec: {'`$MATCH`':{'1':'`$NUMBER`'}} }, out: {a1:5,b1:6} }
+  { in: { data: {a1:5,b:2}, spec: {'`$MATCH`':{'1':'`$NUMBER`'}} },
+    err: 'Unexpected keys at field <root>: b' }
+]
+
+
+# ['$CONTAINS', count, spec]: the count, as for $NOF, of list items the spec admits.
+contains: set: [
+  { in: { data: [1,'a',2], spec: ['`$CONTAINS`',{min:1},'`$STRING`'] }, out: [1,'a',2] }
+  { in: { data: [1,2], spec: ['`$CONTAINS`',{min:1},'`$STRING`'] },
+    err: 'Expected a list containing at least 1 of string, but found list: [1,2].' }
+  { in: { data: ['a',1], spec: ['`$CONTAINS`',{max:1},'`$STRING`'] }, out: ['a',1] }
+  { in: { data: [1,2], spec: ['`$CONTAINS`',{max:1},'`$STRING`'] }, out: [1,2] }
+  { in: { data: ['a','b',1], spec: ['`$CONTAINS`',{max:1},'`$STRING`'] },
+    err: 'Expected a list containing at most 1 of string, but found list: [a,b,1].' }
+  { in: { data: [1,'a',2], spec: ['`$CONTAINS`',2,'`$INTEGER`'] }, out: [1,'a',2] }
+  { in: { data: [1,'a'], spec: ['`$CONTAINS`',2,'`$INTEGER`'] },
+    err: 'Expected a list containing exactly 2 of integer, but found list: [1,a].' }
+  { in: { data: [1,2,3], spec: ['`$CONTAINS`',2,'`$INTEGER`'] },
+    err: 'Expected a list containing exactly 2 of integer, but found list: [1,2,3].' }
+  { in: { data: [1,'a'], spec: ['`$CONTAINS`',0,'`$STRING`'] },
+    err: 'Expected a list containing none of string, but found list: [1,a].' }
+  { in: { data: [1,'a',2], spec: ['`$CONTAINS`',{min:1,max:2},'`$INTEGER`'] }, out: [1,'a',2] }
+  { in: { data: {t:[1,2,3,4]}, spec: {t:['`$CONTAINS`',{min:1,max:3},'`$INTEGER`']} },
+    err: 'Expected field t to be a list containing 1 to 3 of integer, but found list: [1,2,3,4].' }
+  { in: { data: [], spec: ['`$CONTAINS`',{min:0},'`$STRING`'] }, out: [] }
+  { in: { data: [], spec: ['`$CONTAINS`',{min:1},'`$STRING`'] },
+    err: 'Expected a list containing at least 1 of string, but found list: [].' }
+  { in: { data: [], spec: ['`$CONTAINS`',0,'`$STRING`'] }, out: [] }
+
+  # Only a list has items to count, and null and absent values are checked too.
+  { in: { data: {t:'x'}, spec: {t:['`$CONTAINS`',1,'`$STRING`']} },
+    err: 'Expected field t to be list, but found string: x.' }
+  { in: { data: {}, spec: {t:['`$CONTAINS`',1,'`$STRING`']} },
+    err: 'Expected field t to be list, but found no value.' }
+  { in: { data: {}, spec: {t:['`$CONTAINS`',0,'`$STRING`']} },
+    err: 'Expected field t to be list, but found no value.' }
+  { in: { data: {t:null}, spec: {t:['`$CONTAINS`',0,'`$STRING`']} },
+    err: 'Expected field t to be list, but found no value.' }
+  { in: { data: 'x', spec: ['`$CONTAINS`',1,'`$STRING`'] },
+    err: 'Expected list, but found string: x.' }
+
+  # The item spec is an ordinary spec: a map is closed unless open, and a literal
+  # is a default, so $EXACT compares.
+  { in: { data: [{role:'admin',n:1}], spec: ['`$CONTAINS`',{min:1},{role:'`$STRING`'}] },
+    err: 'Expected a list containing at least 1 of {role:string}, but found list: [{n:1,role:admin}].' }
+  { in: { data: [{role:'admin',n:1}], spec: ['`$CONTAINS`',{min:1},{role:'`$STRING`','`$OPEN`':true}] },
+    out: [{n:1,role:'admin'}] }
+  { in: { data: [{role:'user'}], spec: ['`$CONTAINS`',{min:1},{role:'admin'}] },
+    out: [{role:'user'}] }
+  { in: { data: [{role:'user'}], spec: ['`$CONTAINS`',{min:1},{role:['`$EXACT`','admin']}] },
+    err: 'Expected a list containing at least 1 of {role:[exact,admin]}, but found list: [{role:user}].' }
+  { in: { data: [{role:'user'},{role:'admin'}], spec: ['`$CONTAINS`',{min:1},{role:['`$EXACT`','admin']}] },
+    out: [{role:'user'},{role:'admin'}] }
+  { in: { data: [{p:1}], spec: ['`$CONTAINS`',1,{p:1,q:2}] }, out: [{p:1}] }
+
+  # A null item is an item.
+  { in: { data: [null,1], spec: ['`$CONTAINS`',1,'`$NULL`'] }, out: [null,1] }
+  { in: { data: [null,1], spec: ['`$CONTAINS`',2,'`$NIL`'] },
+    err: 'Expected a list containing exactly 2 of nil, but found list: [null,1].' }
+  { in: { data: [null,'a'], spec: ['`$CONTAINS`',{min:2},'`$STRING`'] },
+    err: 'Expected a list containing at least 2 of string, but found list: [null,a].' }
+
+  # Under $CHILD, inside $ALL, and counting lists.
+  { in: { data: {g:[[1,'a'],[2]]}, spec: {g:['`$CHILD`',['`$CONTAINS`',{min:1},'`$STRING`']]} },
+    err: 'Expected field g.1 to be a list containing at least 1 of string, but found list: [2].' }
+  { in: { data: {g:{p:['a'],q:[]}}, spec: {g:{'`$CHILD`':['`$CONTAINS`',{min:1},'`$STRING`']}} },
+    err: 'Expected field g.q to be a list containing at least 1 of string, but found list: [].' }
+  { in: { data: ['a','b','a'], spec: ['`$ALL`',['`$CHILD`','`$STRING`'],['`$CONTAINS`',{max:1},['`$EXACT`','a']]] },
+    err: 'Expected all of [child,string], [contains,{max:1},[exact,a]], but found list: [a,b,a].' }
+  { in: { data: ['a','b'], spec: ['`$ALL`',['`$CHILD`','`$STRING`'],['`$CONTAINS`',{max:1},['`$EXACT`','a']]] },
+    out: ['a','b'] }
+  { in: { data: [[1],['x']], spec: ['`$CONTAINS`',{min:1},['`$CONTAINS`',0,'`$STRING`']] },
+    out: [[1],['x']] }
+
+  # Malformed specs.
+  { in: { data: [1], spec: ['`$CONTAINS`',-1,'`$STRING`'] },
+    err: 'The $CONTAINS validator at field <root> has an invalid count: -1.' }
+  { in: { data: [1], spec: ['`$CONTAINS`',{min:2,max:1},'`$STRING`'] },
+    err: 'The $CONTAINS validator at field <root> has an invalid count: {max:1,min:2}.' }
+  { in: { data: [1], spec: ['`$CONTAINS`',{},'`$STRING`'] },
+    err: 'The $CONTAINS validator at field <root> has an invalid count: {}.' }
+  { in: { data: [1], spec: ['`$CONTAINS`',1] },
+    err: 'The $CONTAINS validator at field <root> must have a count and one spec.' }
+  { in: { data: [1], spec: ['`$CONTAINS`'] },
+    err: 'The $CONTAINS validator at field <root> must have a count and one spec.' }
+  { in: { data: [1], spec: ['`$CONTAINS`',1,'`$STRING`','`$NUMBER`'] },
+    err: 'The $CONTAINS validator at field <root> must have a count and one spec.' }
+  { in: { data: {a:[1]}, spec: {a:['`$NUMBER`','`$CONTAINS`']} },
+    err: 'The $CONTAINS validator at field a must be the first element of an array.' }
+  { in: { data: [1], spec: ['`$CONTAINS`',1,'`$NOPE`'] },
+    err: 'Unknown validator $NOPE at field 2.' }
+]
+
+
+# ['$UNIQUE', key?]: the items of a list, or their values at the key, are distinct.
+unique: set: [
+  { in: { data: [1,2,3], spec: ['`$UNIQUE`'] }, out: [1,2,3] }
+  { in: { data: [], spec: ['`$UNIQUE`'] }, out: [] }
+  { in: { data: [1], spec: ['`$UNIQUE`'] }, out: [1] }
+  # The first pair found is reported, by its item indexes.
+  { in: { data: {tags:['a','a','b']}, spec: {tags:['`$UNIQUE`']} },
+    err: 'Expected unique items at field tags, but 0 and 1 are both: a.' }
+  { in: { data: ['a','b','c','b'], spec: ['`$UNIQUE`'] },
+    err: 'Expected unique items at field <root>, but 1 and 3 are both: b.' }
+  { in: { data: ['a','b','a','b'], spec: ['`$UNIQUE`'] },
+    err: 'Expected unique items at field <root>, but 0 and 2 are both: a.' }
+  { in: { data: ['b','a','a','b'], spec: ['`$UNIQUE`'] },
+    err: 'Expected unique items at field <root>, but 1 and 2 are both: a.' }
+
+  # Items compare as JSON values: maps in any key order, and a null is a value.
+  { in: { data: [1,'1'], spec: ['`$UNIQUE`'] }, out: [1,'1'] }
+  { in: { data: [0,false,'',null], spec: ['`$UNIQUE`'] }, out: [0,false,'',null] }
+  { in: { data: [{a:1,b:2},{b:2,a:1}], spec: ['`$UNIQUE`'] },
+    err: 'Expected unique items at field <root>, but 0 and 1 are both: {a:1,b:2}.' }
+  { in: { data: [{a:1},{a:1,b:null}], spec: ['`$UNIQUE`'] }, out: [{a:1},{a:1,b:null}] }
+  { in: { data: [{},{}], spec: ['`$UNIQUE`'] },
+    err: 'Expected unique items at field <root>, but 0 and 1 are both: {}.' }
+  { in: { data: [[1,[2]],[1,[2]]], spec: ['`$UNIQUE`'] },
+    err: 'Expected unique items at field <root>, but 0 and 1 are both: [1,[2]].' }
+  { in: { data: [[1,2],[2,1]], spec: ['`$UNIQUE`'] }, out: [[1,2],[2,1]] }
+  { in: { data: [null,1,null], spec: ['`$UNIQUE`'] },
+    err: 'Expected unique items at field <root>, but 0 and 2 are both: null.' }
+  { in: { data: [null], spec: ['`$UNIQUE`'] }, out: [null] }
+
+  # Only a list has items to compare.
+  { in: { data: {t:'x'}, spec: {t:['`$UNIQUE`']} },
+    err: 'Expected field t to be list, but found string: x.' }
+  { in: { data: {}, spec: {t:['`$UNIQUE`']} },
+    err: 'Expected field t to be list, but found no value.' }
+  { in: { data: {t:null}, spec: {t:['`$UNIQUE`']} },
+    err: 'Expected field t to be list, but found no value.' }
+
+  # With a key, a map item without it is left out, and a non-map is an error.
+  { in: { data: [{id:1},{id:2}], spec: ['`$UNIQUE`','id'] }, out: [{id:1},{id:2}] }
+  { in: { data: {u:[{id:1},{id:2,x:1},{id:1}]}, spec: {u:['`$UNIQUE`','id']} },
+    err: 'Expected unique id at field u, but 0 and 2 are both: 1.' }
+  { in: { data: [{id:1},{n:1},{n:1},{id:2}], spec: ['`$UNIQUE`','id'] },
+    out: [{id:1},{n:1},{n:1},{id:2}] }
+  { in: { data: [{n:1},{id:1},{id:1}], spec: ['`$UNIQUE`','id'] },
+    err: 'Expected unique id at field <root>, but 1 and 2 are both: 1.' }
+  { in: { data: [{id:1},3,{id:1}], spec: ['`$UNIQUE`','id'] },
+    err: 'Expected field 1 to be map, but found integer: 3. | Expected unique id at field <root>, but 0 and 2 are both: 1.' }
+  { in: { data: {u:[{id:1},'x',{id:2},[1]]}, spec: {u:['`$UNIQUE`','id']} },
+    err: 'Expected field u.1 to be map, but found string: x. | Expected field u.3 to be map, but found list: [1].' }
+  { in: { data: [{id:null},{id:null}], spec: ['`$UNIQUE`','id'] },
+    err: 'Expected unique id at field <root>, but 0 and 1 are both: null.' }
+  { in: { data: [{id:null},{}], spec: ['`$UNIQUE`','id'] }, out: [{id:null},{}] }
+  { in: { data: [{id:{a:1,b:2}},{id:{b:2,a:1}}], spec: ['`$UNIQUE`','id'] },
+    err: 'Expected unique id at field <root>, but 0 and 1 are both: {a:1,b:2}.' }
+  { in: { data: [{id:1},{id:'1'}], spec: ['`$UNIQUE`','id'] }, out: [{id:1},{id:'1'}] }
+  { in: { data: [], spec: ['`$UNIQUE`','id'] }, out: [] }
+  { in: { data: [1], spec: ['`$UNIQUE`','id'] },
+    err: 'Expected field 0 to be map, but found integer: 1.' }
+
+  # Inside $ALL and under $CHILD.
+  { in: { data: ['a','b','a'], spec: ['`$ALL`',['`$CHILD`','`$STRING`'],['`$UNIQUE`']] },
+    err: 'Expected all of [child,string], [unique], but found list: [a,b,a].' }
+  { in: { data: ['a','b'], spec: ['`$ALL`',['`$CHILD`','`$STRING`'],['`$UNIQUE`']] },
+    out: ['a','b'] }
+  { in: { data: [{id:1},{id:1}], spec: ['`$ALL`',['`$CHILD`',{id:'`$NUMBER`'}],['`$UNIQUE`','id']] },
+    err: 'Expected all of [child,{id:number}], [unique,id], but found list: [{id:1},{id:1}].' }
+  { in: { data: {g:[[1,2],[3,3]]}, spec: {g:['`$CHILD`',['`$UNIQUE`']]} },
+    err: 'Expected unique items at field g.1, but 0 and 1 are both: 3.' }
+  { in: { data: {g:{p:[1],q:['a','a']}}, spec: {g:{'`$CHILD`':['`$UNIQUE`']}} },
+    err: 'Expected unique items at field g.q, but 0 and 1 are both: a.' }
+
+  # Malformed specs.
+  { in: { data: [1], spec: ['`$UNIQUE`',3] },
+    err: 'The $UNIQUE validator at field <root> has an invalid key: 3.' }
+  { in: { data: [1], spec: ['`$UNIQUE`',''] },
+    err: 'The $UNIQUE validator at field <root> has an invalid key: .' }
+  { in: { data: [1], spec: ['`$UNIQUE`',null] },
+    err: 'The $UNIQUE validator at field <root> has an invalid key: null.' }
+  { in: { data: [1], spec: ['`$UNIQUE`','a','b'] },
+    err: 'The $UNIQUE validator at field <root> must have at most one key.' }
+  { in: { data: {a:[1]}, spec: {a:['`$NUMBER`','`$UNIQUE`']} },
+    err: 'The $UNIQUE validator at field a must be the first element of an array.' }
+]
+
+
+# ['$IF', cond, then, else?]: then validates the value when the condition
+# admits it, and else, if given, when it does not.
+if: set: [
+  { in: { data: {country:'US',zip:'1'}, spec: ['`$IF`',{country:'US'},{country:'`$STRING`',zip:'`$STRING`'},{country:'`$STRING`',postcode:'`$STRING`'}] },
+    out: {country:'US',zip:'1'} }
+  { in: { data: {country:'US',postcode:'p'}, spec: ['`$IF`',{country:'US'},{country:'`$STRING`',zip:'`$STRING`'},{country:'`$STRING`',postcode:'`$STRING`'}] },
+    err: 'Expected field zip to be string, but found no value. | Unexpected keys at field <root>: postcode' }
+  { in: { data: {country:'IE',postcode:'p'}, spec: ['`$IF`',{country:'US'},{country:'`$STRING`',zip:'`$STRING`'},{country:'`$STRING`',postcode:'`$STRING`'}] },
+    out: {country:'IE',postcode:'p'} }
+  { in: { data: {country:'IE',zip:'1'}, spec: ['`$IF`',{country:'US'},{country:'`$STRING`',zip:'`$STRING`'},{country:'`$STRING`',postcode:'`$STRING`'}] },
+    err: 'Expected field postcode to be string, but found no value. | Unexpected keys at field <root>: zip' }
+  { in: { data: {country:'US'}, spec: ['`$IF`',{country:'US'},{country:'`$STRING`',zip:'`$STRING`'},{country:'`$STRING`',postcode:'`$STRING`'}] },
+    err: 'Expected field zip to be string, but found no value.' }
+  { in: { data: {}, spec: ['`$IF`',{country:'US'},{country:'`$STRING`',zip:'`$STRING`'},{country:'`$STRING`',postcode:'`$STRING`'}] },
+    err: 'Expected field country to be string, but found no value. | Expected field postcode to be string, but found no value.' }
+  { in: { data: {addr:{country:'US'}}, spec: {addr:['`$IF`',{country:'US'},{country:'`$STRING`',zip:'`$STRING`'},{country:'`$STRING`',postcode:'`$STRING`'}]} },
+    err: 'Expected field addr.zip to be string, but found no value.' }
+
+  # Without an else, a value the condition refuses stands as it is.
+  { in: { data: {n:1}, spec: ['`$IF`',{card:'`$STRING`'},{card:'`$STRING`',bill:'`$STRING`','`$OPEN`':true}] },
+    out: {n:1} }
+  { in: { data: {card:1}, spec: ['`$IF`',{card:'`$STRING`'},{card:'`$STRING`',bill:'`$STRING`','`$OPEN`':true}] },
+    out: {card:1} }
+  { in: { data: {card:'c',bill:'b',n:1}, spec: ['`$IF`',{card:'`$STRING`'},{card:'`$STRING`',bill:'`$STRING`','`$OPEN`':true}] },
+    out: {card:'c',bill:'b',n:1} }
+  { in: { data: {card:'c',n:1}, spec: ['`$IF`',{card:'`$STRING`'},{card:'`$STRING`',bill:'`$STRING`','`$OPEN`':true}] },
+    err: 'Expected field bill to be string, but found no value.' }
+
+  # The condition reads as a select query: open maps, and literals that equal.
+  { in: { data: {k:'a',v:1}, spec: ['`$IF`',{k:['`$EXACT`','a']},{k:'`$STRING`',v:'`$NUMBER`'},{k:'`$STRING`',v:'`$STRING`'}] },
+    out: {k:'a',v:1} }
+  { in: { data: {k:'b',v:1}, spec: ['`$IF`',{k:['`$EXACT`','a']},{k:'`$STRING`',v:'`$NUMBER`'},{k:'`$STRING`',v:'`$STRING`'}] },
+    err: 'Expected field v to be string, but found integer: 1.' }
+  { in: { data: {x:5}, spec: {x:['`$IF`',5,'`$NUMBER`','`$STRING`']} }, out: {x:5} }
+  { in: { data: {x:6}, spec: {x:['`$IF`',5,'`$NUMBER`','`$STRING`']} },
+    err: 'Expected field x to be string, but found integer: 6.' }
+  { in: { data: {x:'b'}, spec: {x:['`$IF`','a',['`$LEN`',1],['`$LEN`',2]]} },
+    err: 'Expected field x to be of length 2, but found string: b.' }
+  { in: { data: {a:1,b:'x',c:3}, spec: ['`$IF`',{a:1},{a:'`$NUMBER`',b:'`$NUMBER`',c:'`$NUMBER`'}] },
+    err: 'Expected field b to be number, but found string: x.' }
+  { in: { data: {a:2,b:'x',c:3}, spec: ['`$IF`',{a:1},{a:'`$NUMBER`',b:'`$NUMBER`',c:'`$NUMBER`'}] },
+    out: {a:2,b:'x',c:3} }
+  { in: { data: 5, spec: ['`$IF`','`$NUMBER`',['`$RANGE`',{min:0}],'`$STRING`'] }, out: 5 }
+  { in: { data: -1, spec: ['`$IF`','`$NUMBER`',['`$RANGE`',{min:0}],'`$STRING`'] },
+    err: 'Expected value at least 0, but found integer: -1.' }
+  { in: { data: 's', spec: ['`$IF`','`$NUMBER`',['`$RANGE`',{min:0}],'`$STRING`'] }, out: 's' }
+
+  # The branch taken fills its defaults.
+  { in: { data: {t:'a'}, spec: ['`$IF`',{t:'a'},{t:'`$STRING`',n:1},{t:'`$STRING`',m:2}] },
+    out: {t:'a',n:1} }
+  { in: { data: {t:'b'}, spec: ['`$IF`',{t:'a'},{t:'`$STRING`',n:1},{t:'`$STRING`',m:2}] },
+    out: {t:'b',m:2} }
+  { in: { data: {p:{t:'a'}}, spec: {p:['`$IF`',{t:'a'},{t:'`$STRING`',n:1},{t:'`$STRING`'}]} },
+    out: {p:{t:'a',n:1}} }
+
+  # $ANY in the condition admits null and absent values.
+  { in: { data: {a:null}, spec: ['`$IF`',{a:'`$ANY`'},{a:'`$NULL`',b:'`$STRING`'},{'`$OPEN`':true}] },
+    err: 'Expected field b to be string, but found no value.' }
+  { in: { data: {}, spec: ['`$IF`',{a:'`$ANY`'},{b:'`$STRING`'},{'`$OPEN`':true}] },
+    err: 'Expected field b to be string, but found no value.' }
+  { in: { data: {a:null}, spec: ['`$IF`',{a:'`$STRING`'},{a:'`$STRING`',b:'`$STRING`'},{a:'`$NULL`'}] },
+    out: {a:null} }
+  { in: { data: {a:null}, spec: ['`$IF`',{a:'`$NIL`'},{a:'`$NULL`'},{a:'`$STRING`'}] },
+    out: {a:null} }
+
+  # Under $CHILD, as a tuple item, chained, and inside a count.
+  { in: { data: [{t:'a',n:1},{t:'b',s:'x'},{t:'a'}], spec: ['`$CHILD`',['`$IF`',{t:'a'},{t:'`$STRING`',n:'`$NUMBER`'},{t:'`$STRING`',s:'`$STRING`'}]] },
+    err: 'Expected field 2.n to be number, but found no value.' }
+  { in: { data: {p:{t:'a',n:1},q:{t:'b',n:1}}, spec: {'`$CHILD`':['`$IF`',{t:'a'},{t:'`$STRING`',n:'`$NUMBER`'},{t:'`$STRING`',s:'`$STRING`'}]} },
+    err: 'Expected field q.s to be string, but found no value. | Unexpected keys at field q: n' }
+  { in: { data: ['x',{t:'a',n:'s'}], spec: ['`$STRING`',['`$IF`',{t:'a'},{t:'`$STRING`',n:'`$NUMBER`'},{t:'`$STRING`',s:'`$STRING`'}]] },
+    err: 'Expected field 1.n to be number, but found string: s.' }
+  { in: { data: 7, spec: ['`$IF`','`$STRING`','`$STRING`',['`$IF`','`$NUMBER`',['`$RANGE`',{max:5}],'`$ANY`']] },
+    err: 'Expected value at most 5, but found integer: 7.' }
+  { in: { data: {x:3}, spec: {x:['`$NOF`',1,['`$IF`','`$NUMBER`',['`$RANGE`',{max:5}]],'`$STRING`']} },
+    out: {x:3} }
+  { in: { data: {v:['a','b']}, spec: ['`$IF`',{v:['`$CONTAINS`',{min:1},'a']},{v:['`$UNIQUE`']},{v:['`$CHILD`','`$NUMBER`']}] },
+    out: {v:['a','b']} }
+  { in: { data: {v:['a','a']}, spec: ['`$IF`',{v:['`$CONTAINS`',{min:1},'a']},{v:['`$UNIQUE`']},{v:['`$CHILD`','`$NUMBER`']}] },
+    err: 'Expected unique items at field v, but 0 and 1 are both: a.' }
+
+  # Malformed specs.
+  { in: { data: 'str', spec: ['`$IF`','`$STRING`',{a:1}] },
+    err: 'Expected map, but found string: str.' }
+  { in: { data: 1, spec: ['`$IF`','`$NUMBER`'] },
+    err: 'The $IF validator at field <root> must have a condition, a spec, and at most one other spec.' }
+  { in: { data: {a:1}, spec: {a:['`$IF`',1,2,3,4]} },
+    err: 'The $IF validator at field a must have a condition, a spec, and at most one other spec.' }
+  { in: { data: {a:[1,2]}, spec: {a:['`$NUMBER`','`$IF`']} },
+    err: 'The $IF validator at field a must be the first element of an array.' }
+  { in: { data: {a:1}, spec: ['`$IF`','`$STRING`','`$STRING`','`$NOPE`'] },
+    err: 'Unknown validator $NOPE at field 3.' }
+
+  # A condition on a key the data lacks: null and $NIL admit it, a type or a literal does not.
+  { in: { data: {a:1}, spec: ['`$IF`',{b:null},{a:'`$STRING`'},{a:'`$NUMBER`'}] },
+    err: 'Expected field a to be string, but found integer: 1.' }
+  { in: { data: {a:1}, spec: ['`$IF`',{b:'`$NIL`'},{a:'`$STRING`'},{a:'`$NUMBER`'}] },
+    err: 'Expected field a to be string, but found integer: 1.' }
+  { in: { data: {a:1}, spec: ['`$IF`',{b:'`$STRING`'},{a:'`$STRING`'},{a:'`$NUMBER`'}] }, out: {a:1} }
+  { in: { data: {a:1}, spec: ['`$IF`',{b:2},{a:'`$STRING`'},{a:'`$NUMBER`'}] }, out: {a:1} }
+
+  # A $REF in the branch names the spec the call was given, at the root too.
+  { in: { data: {a:15}, spec: ['`$IF`',{a:'`$NUMBER`'},{a:['`$REF`','3']},['`$RANGE`',{min:10}]] },
+    out: {a:15} }
+  { in: { data: {a:5}, spec: ['`$IF`',{a:'`$NUMBER`'},{a:['`$REF`','3']},['`$RANGE`',{min:10}]] },
+    err: 'Expected field a to be at least 10, but found integer: 5.' }
+  { in: { data: {a:'s'}, spec: ['`$IF`',{a:'`$NUMBER`'},{a:'`$NUMBER`'},{a:'`$STRING`',c:['`$REF`','2.a']}] },
+    err: 'Expected field c to be number, but found no value.' }
+  { in: { data: {item:{n:15}}, spec: {'`$DEFS`':{big:['`$RANGE`',{min:10}]},item:['`$IF`',{n:'`$NUMBER`'},{n:['`$REF`','`$DEFS`.big']}]} },
+    out: {item:{n:15}} }
+  { in: { data: {item:{n:5}}, spec: {'`$DEFS`':{big:['`$RANGE`',{min:10}]},item:['`$IF`',{n:'`$NUMBER`'},{n:['`$REF`','`$DEFS`.big']}]} },
+    err: 'Expected field item.n to be at least 10, but found integer: 5.' }
+]
+
+
+# { '$DEFS': { name: spec, ... } } in a map spec holds definitions a $REF names.
+defs: set: [
+  { in: { data: {a:1}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.num']} },
+    out: {a:1} }
+  { in: { data: {a:'s'}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.num']} },
+    err: 'Expected field a to be number, but found string: s.' }
+  { in: { data: {a:1,b:2}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.num'],b:['`$REF`','`$DEFS`.num']} },
+    out: {a:1,b:2} }
+  { in: { data: {a:1,b:'s'}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.num'],b:['`$REF`','`$DEFS`.num']} },
+    err: 'Expected field b to be number, but found string: s.' }
+  { in: { data: {a:1}, spec: {'`$DEFS`':{n:'`$NUMBER`',m:['`$REF`','`$DEFS`.n']},a:['`$REF`','`$DEFS`.m']} },
+    out: {a:1} }
+  { in: { data: {p:{}}, spec: {'`$DEFS`':{pt:{x:0,y:0}},p:['`$REF`','`$DEFS`.pt']} },
+    out: {p:{x:0,y:0}} }
+  { in: { data: {p:{x:1,z:2}}, spec: {'`$DEFS`':{pt:{x:0,y:0}},p:['`$REF`','`$DEFS`.pt']} },
+    err: 'Unexpected keys at field p: z' }
+  { in: { data: {l:[{x:1},{}]}, spec: {'`$DEFS`':{pt:{x:0}},l:['`$CHILD`',['`$REF`','`$DEFS`.pt']]} },
+    out: {l:[{x:1},{x:0}]} }
+
+  # A definition can name itself.
+  { in: { data: {root:{name:'a',kids:[]}}, spec: {'`$DEFS`':{node:{name:'`$STRING`',kids:['`$CHILD`',['`$REF`','`$DEFS`.node']]}},root:['`$REF`','`$DEFS`.node']} },
+    out: {root:{name:'a',kids:[]}} }
+  { in: { data: {root:{name:'a',kids:[{name:'b',kids:[{name:'c',kids:[]}]}]}}, spec: {'`$DEFS`':{node:{name:'`$STRING`',kids:['`$CHILD`',['`$REF`','`$DEFS`.node']]}},root:['`$REF`','`$DEFS`.node']} },
+    out: {root:{name:'a',kids:[{name:'b',kids:[{name:'c',kids:[]}]}]}} }
+  { in: { data: {root:{name:'a',kids:[{name:1,kids:[]}]}}, spec: {'`$DEFS`':{node:{name:'`$STRING`',kids:['`$CHILD`',['`$REF`','`$DEFS`.node']]}},root:['`$REF`','`$DEFS`.node']} },
+    err: 'Expected field root.kids.0.name to be string, but found integer: 1.' }
+  { in: { data: {root:{name:'a',kids:[{name:'b',kids:[],x:1}]}}, spec: {'`$DEFS`':{node:{name:'`$STRING`',kids:['`$CHILD`',['`$REF`','`$DEFS`.node']]}},root:['`$REF`','`$DEFS`.node']} },
+    err: 'Unexpected keys at field root.kids.0: x' }
+  { in: { data: {root:{name:'a',kids:[{name:'b'}]}}, spec: {'`$DEFS`':{node:{name:'`$STRING`',kids:['`$CHILD`',['`$REF`','`$DEFS`.node']]}},root:['`$REF`','`$DEFS`.node']} },
+    out: {root:{name:'a',kids:[{name:'b',kids:[]}]}} }
+
+  # $DEFS leaves the output and is never matched; alone it leaves the map open.
+  { in: { data: {}, spec: {'`$DEFS`':{num:'`$NUMBER`'}} }, out: {} }
+  { in: { data: {a:1}, spec: {'`$DEFS`':{num:'`$NUMBER`'}} }, out: {a:1} }
+  { in: { data: {a:1}, spec: {'`$DEFS`':{a:'`$STRING`'},a:'`$NUMBER`'} }, out: {a:1} }
+  { in: { data: {a:1}, spec: {'`$DEFS`':{},a:'`$NUMBER`'} }, out: {a:1} }
+  { in: { data: {a:1}, spec: {'`$DEFS`':3,a:'`$NUMBER`'} }, out: {a:1} }
+  { in: { data: {a:1,z:2}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.num']} },
+    err: 'Unexpected keys at field <root>: z' }
+  { in: { data: {a:1,z:2}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.num'],'`$OPEN`':true} },
+    out: {a:1,z:2} }
+  { in: { data: {a:1,z:'s'}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:'`$NUMBER`','`$REST`':['`$REF`','`$DEFS`.num']} },
+    err: 'Expected field z to be number, but found string: s.' }
+
+  # In an inner map, named by its full path.
+  { in: { data: {p:{a:1}}, spec: {p:{'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','p.`$DEFS`.num']}} },
+    out: {p:{a:1}} }
+  { in: { data: {p:{a:'s'}}, spec: {p:{'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','p.`$DEFS`.num']}} },
+    err: 'Expected field p.a to be number, but found string: s.' }
+  { in: { data: {p:{a:1},q:2}, spec: {p:{'`$DEFS`':{num:'`$NUMBER`'},a:'`$NUMBER`'},q:['`$REF`','p.`$DEFS`.num']} },
+    out: {p:{a:1},q:2} }
+  { in: { data: {v:{t:'a'}}, spec: {'`$DEFS`':{v:['`$IF`',{t:'a'},{t:'`$STRING`',n:'`$NUMBER`'},{t:'`$STRING`'}]},v:['`$REF`','`$DEFS`.v']} },
+    err: 'Expected field v.n to be number, but found no value.' }
+
+  # A missing definition names nothing; an unused one is read for unknown names.
+  { in: { data: {a:1}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.nope']} },
+    err: 'Unexpected keys at field <root>: a' }
+  { in: { data: {}, spec: {'`$DEFS`':{num:'`$NUMBER`'},a:['`$REF`','`$DEFS`.nope']} }, out: {} }
+  { in: { data: {a:1}, spec: {'`$DEFS`':{x:'`$NOPE`'},a:'`$NUMBER`'} },
+    err: 'Unknown validator $NOPE at field `$DEFS`.x.' }
+  { in: { data: {a:1}, spec: {'`$DEFS`':{x:['`$CHILD`','`$NOPE`']},a:'`$NUMBER`'} },
+    err: 'Unknown validator $NOPE at field `$DEFS`.x.1.' }
+  { in: { data: {a:1}, spec: {a:'`$DEFS`'} },
+    err: 'The $DEFS validator at field a must be a key of a map.' }
+  { in: { data: [1], spec: ['`$DEFS`'] },
+    err: 'The $DEFS validator at field 0 must be a key of a map.' }
 ]

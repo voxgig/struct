@@ -3,10 +3,10 @@
 > Swift port of the canonical TypeScript implementation.
 > Status: **complete** — the full shared corpus passes (`make test`) on
 > [voxgig/omni](https://github.com/voxgig/omni), the shared test runner:
-> 1808 entries in 82 groups, plus the two `check` entries and three single
+> 2085 entries in 88 groups, plus the two `check` entries and three single
 > entries that are not part of any set. That covers all 29 minor utilities,
 > `walk`, `merge`, `setpath`, `getpath`, `inject`, `transform` (all 11
-> commands), `validate` (all 20 checkers), `select` (all 5 groups), and the
+> commands), `validate` (all 26 checkers), `select` (all 5 groups), and the
 > `Injection` state machine.
 
 For motivation, the language-neutral concepts, and the cross-language
@@ -114,10 +114,11 @@ order. `JSON.stringify(value, indent: 2)` serialises back.
   `$FORMAT`, `$APPLY` (plus the `FORMATTER` table for `$FORMAT`:
   `identity`, `upper`, `lower`, `string`, `number`, `integer`,
   `concat`).
-- `validate` and the 20 validate checkers: `$STRING`, `$NUMBER`,
+- `validate` and the 26 validate checkers: `$STRING`, `$NUMBER`,
   `$INTEGER`, `$DECIMAL`, `$BOOLEAN`, `$NULL`, `$NIL`, `$MAP`,
   `$LIST`, `$FUNCTION`, `$INSTANCE`, `$ANY`, `$CHILD`, `$EXACT`,
-  `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`. There is no `$ONE`: write
+  `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`,
+  `$CONTAINS`, `$UNIQUE`, `$IF`, `$DEFS`. There is no `$ONE`: write
   ``["`$ONE`", a, b]`` as ``["`$NOF`", {"min": 1}, a, b]``.
   ``["`$LEN`", n, spec?]`` holds when the value's length is within `n`,
   a bound written as for `$NOF`. Strings count code points, lists
@@ -129,9 +130,28 @@ order. `JSON.stringify(value, indent: 2)` serialises back.
   which must also admit the value. `min` and `max` include their
   bound, while `gt` and `lt` exclude it. ``"`$REST`": spec`` in a map
   spec checks each key the spec does not name; ``["`$REST`", spec]`` as
-  a list spec's last item checks each item after the named ones. A spec
-  that names a checker `validate` does not define is rejected before any
-  data is read.
+  a list spec's last item checks each item after the named ones.
+  ``"`$KEYS`": spec`` in a map spec checks every key name of the data map
+  as a string the spec admits, so ``"`$KEYS`": ["`$LIKE`", "^[a-z_]+$"]``
+  refuses a key `X-Id` with
+  `Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It
+  neither opens nor closes the map. ``"`$MATCH`": {pattern: spec, …}``
+  checks the value of each key the spec does not name against the spec of
+  every pattern that finds the key, with the same engine as `$LIKE`. The
+  map stays closed to other keys unless `$OPEN` or `$REST` opens it, and
+  `$MATCH` beside `$CHILD` fails before any data is read.
+  ``["`$CONTAINS`", n, spec]`` holds when the value is a list and the
+  number of its items the spec admits is within `n`, a count written as
+  for `$NOF`. ``["`$UNIQUE`", key?]`` holds when the value is a list with
+  no two equal items, by the equality `$EXACT` uses, or, with a key, no
+  two map items holding equal values at that key: `["a", "b", "a"]` fails
+  with `Expected unique items at field <root>, but 0 and 2 are both: a.`
+  ``["`$IF`", cond, then, else?]`` validates the value against `then` when
+  `cond`, whose maps are open and whose literals mean equals, admits it,
+  and otherwise against `else`, if given. ``"`$DEFS`": {name: spec, …}`` in a map spec holds
+  specs for `$REF` to name, as ``"`$DEFS`.name"``, and is never matched
+  against the data. A spec that names a checker `validate` does not
+  define is rejected before any data is read.
 - `select` and the 4 select operators: `$AND`, `$OR`, `$NOT`,
   `$CMP` (with `$GT`, `$LT`, `$GTE`, `$LTE`, `$LIKE`).
 - Type constants (`T_any`, `T_noval`, …, `T_node`), mode constants
@@ -353,6 +373,12 @@ select(
 
 <!-- => [{"$KEY": "a", "age": 30, "name": "Alice"}] -->
 
+The `$KEY` tag is not one of a record's own keys: `$CHILD`, `$REST`, `$KEYS`,
+`$MATCH`, `$LEN` and a map closed with ``"`$OPEN`": false`` pass over it. The
+tag is the record's alone, so a map inside a record keeps a `$KEY` of its own
+as a key. A query can still name the tag, so `{"$KEY": "a"}` picks the record
+at `a`.
+
 ### Language adaptations
 
 - **Insertion-ordered maps:** Swift dictionaries don't preserve
@@ -421,7 +447,7 @@ make test
 Runs `../build/test/test.json` (the cross-port corpus) through
 [voxgig/omni](https://github.com/voxgig/omni), the shared test runner — so
 the entry loop, the comparison and the `err` and `match` handling are
-literally the same code every other port runs. **1808** entries over 82
+literally the same code every other port runs. **2085** entries over 88
 groups, plus the smoke tests.
 
 `make test` needs an omni checkout, found via `$OMNI_HOME` or beside this

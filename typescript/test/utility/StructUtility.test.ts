@@ -1,4 +1,4 @@
-// VERSION: @voxgig/struct 0.5.1
+// VERSION: @voxgig/struct 0.5.2
 // RUN: npm test
 // RUN-SOME: npm run test-some --pattern=getpath
 
@@ -960,6 +960,42 @@ describe('StructUtility', async () => {
 
   test('validate-rest', async () => {
     await runsetflags(spec.validate.rest, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-keys', async () => {
+    await runsetflags(spec.validate.keys, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-match', async () => {
+    await runsetflags(spec.validate.match, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-contains', async () => {
+    await runsetflags(spec.validate.contains, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-unique', async () => {
+    await runsetflags(spec.validate.unique, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-if', async () => {
+    await runsetflags(spec.validate.if, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-defs', async () => {
+    await runsetflags(spec.validate.defs, { null: false }, (vin: any) =>
       struct.validate(vin.data, vin.spec),
     )
   })

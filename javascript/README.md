@@ -616,6 +616,7 @@ Used as backtick-quoted strings inside a `validate` spec.
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
 $NOF   $ALL    $LEN      $RANGE    $LIKE      $REST
+$KEYS  $MATCH  $CONTAINS $UNIQUE   $IF        $DEFS
 ```
 
 `` ['`$NOF`', n, spec, …] `` holds when as many specs admit the value as `n`
@@ -635,6 +636,35 @@ which must also admit the value. `min` and `max` include their bound, while
 `` '`$REST`': spec `` in a map spec checks each key the spec does not name;
 `` ['`$REST`', spec] `` as a list spec's last item checks each item after
 the named ones.
+`` '`$KEYS`': spec `` in a map spec holds when every key name of the object
+is a string the spec admits, and neither opens nor closes the map.
+`` '`$MATCH`': { pattern: spec, … } `` in a map spec checks the value of
+each key the spec does not name against the spec of every pattern that
+finds the key, a `RegExp` as for `$LIKE`; the map stays closed to other
+keys unless `$OPEN` or `$REST` opens it.
+`` ['`$CONTAINS`', n, spec] `` holds when the value is an array and the
+number of its elements the spec admits is within `n`, a count written as
+for `$NOF`.
+`` ['`$UNIQUE`', key?] `` holds when the value is an array with no two
+equal elements or, with a key, no two objects holding equal values at that
+key.
+`` ['`$IF`', cond, then, else?] `` validates the value against `then` when
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given.
+`` '`$DEFS`': { name: spec, … } `` in a map spec holds specs for `$REF` to
+name, as `` '`$DEFS`.name' ``, and is never matched against the data.
+
+Two of them at work:
+
+```js
+validate({ id: 1, 'x-a': 2 }, { id: '`$INTEGER`', '`$MATCH`': { '^x-': '`$STRING`' } })
+// throws: Expected field x-a to be string, but found integer: 2.
+
+validate([1, 2, 1], ['`$UNIQUE`'])
+// throws: Expected unique items at field <root>, but 0 and 2 are both: 1.
+```
+
+The indexes in the `$UNIQUE` message are those of the first equal pair.
 A spec that names any other checker, such as the misspelling
 `` '`$string`' ``, is rejected before any data is read. See the
 [top-level README](../README.md) for what each checker accepts.

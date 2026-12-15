@@ -106,6 +106,49 @@ demo = do
   -- validate: `$LIKE` finds a pattern in a string
   like <- jt [VStr "`$LIKE`", VStr "^[A-Z]{3}-[0-9]+$", VStr "`$STRING`"]
   putStrLn =<< stringify =<< validate INone (VStr "ABC-12") like   -- ABC-12
+
+  -- validate: `$KEYS` checks every key name, `$MATCH` the keys a pattern finds
+  kl <- jt [VStr "`$LIKE`", VStr "^[a-z_]+$"]
+  keySpec <- jm [VStr "`$KEYS`", kl]
+  hd <- jm [VStr "name", VStr "Ada", VStr "last_seen", VNum 3]
+  putStrLn =<< stringify =<< validate INone hd keySpec   -- {last_seen:3,name:Ada}
+  pats <- jm [VStr "^x-", VStr "`$STRING`"]
+  msp <- jm [VStr "id", VStr "`$INTEGER`", VStr "`$MATCH`", pats]
+  msg <- jm [VStr "id", VNum 1, VStr "x-trace", VStr "abc"]
+  putStrLn =<< stringify =<< validate INone msg msp   -- {id:1,x-trace:abc}
+
+  -- validate: `$CONTAINS` counts the items a spec admits, `$UNIQUE` refuses repeats
+  ex <- jt [VStr "`$EXACT`", VStr "admin"]
+  role <- jm [VStr "role", ex, VStr "`$OPEN`", VBool True]
+  one <- jm [VStr "min", VNum 1]
+  csp <- jt [VStr "`$CONTAINS`", one, role]
+  u <- jm [VStr "role", VStr "user"]
+  adm <- jm [VStr "role", VStr "admin", VStr "name", VStr "a"]
+  members <- jt [u, adm]
+  putStrLn =<< stringify =<< validate INone members csp
+    -- [{role:user},{name:a,role:admin}]
+  tags <- jt [VStr "a", VStr "b"]
+  putStrLn =<< stringify =<< validate INone tags =<< jt [VStr "`$UNIQUE`"]   -- [a,b]
+
+  -- validate: `$IF` picks a spec by a condition
+  card <- jm [VStr "kind", VStr "card"]
+  th <- jm [VStr "kind", VStr "`$STRING`", VStr "number", VStr "`$STRING`"]
+  el <- jm [VStr "kind", VStr "`$STRING`", VStr "iban", VStr "`$STRING`"]
+  isp <- jt [VStr "`$IF`", card, th, el]
+  pay <- jm [VStr "kind", VStr "bank", VStr "iban", VStr "DE89"]
+  putStrLn =<< stringify =<< validate INone pay isp   -- {iban:DE89,kind:bank}
+
+  -- validate: `$DEFS` holds specs for `$REF` to name
+  kidRef <- jt [VStr "`$REF`", VStr "`$DEFS`.node"]
+  ch <- jt [VStr "`$CHILD`", kidRef]
+  node <- jm [VStr "name", VStr "`$STRING`", VStr "kids", ch]
+  defs <- jm [VStr "node", node]
+  root <- jt [VStr "`$REF`", VStr "`$DEFS`.node"]
+  dsp <- jm [VStr "`$DEFS`", defs, VStr "root", root]
+  nokids <- jt []
+  leaf <- jm [VStr "name", VStr "b", VStr "kids", nokids]
+  tree <- jm [VStr "root", leaf]
+  putStrLn =<< stringify =<< validate INone tree dsp   -- {root:{kids:[],name:b}}
 ```
 
 The count is a `VNum` or a map of `min` and `max`. `` VStr "`$ALL`" `` leads
@@ -129,6 +172,47 @@ That engine reads every string as a pattern, a malformed one included: an
 unclosed `(` or `[` runs to the end of the pattern, and a stray `)` ends it.
 So a `$LIKE` pattern is invalid only when it is not a `VStr`.
 
+Six more checkers type what a spec cannot name one by one. In a map spec, the
+key `` "`$KEYS`" `` takes a spec that every key name of the data map must
+satisfy, as a `VStr`, so the preceding spec refuses a map holding `X-Id` with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map. The key `` "`$MATCH`" `` maps a pattern to a spec,
+and checks the value of each key the spec does not name against every pattern
+that finds it, compiled as for `$LIKE`. A key the spec names is checked by its
+own spec alone, and a map spec with `$MATCH` is closed, so
+`{id:1,note:hi}` fails with `Unexpected keys at field <root>: note` unless
+`$OPEN` or `$REST` opens it. `$MATCH` beside `$CHILD` fails before any data
+is read.
+
+A list led by `` "`$CONTAINS`" `` takes a count written as for `$NOF` and one
+spec, and holds when the number of items the spec admits is within the count;
+any value but a `VList` fails. The spec fills no defaults, and in it a literal
+is a default rather than a value to equal, which is why the example writes
+`$EXACT`. A list led by `` "`$UNIQUE`" `` refuses two equal items, by the
+equality `$EXACT` uses, so `[a,b,a]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
+`` [VStr "`$UNIQUE`", VStr "id"] `` compares the values the map items hold at
+`id`: an item without the key is not compared, a stored `VNull` is, and an
+item that is not a map is an error at its own field.
+
+A list led by `` "`$IF`" `` takes a condition, a spec, and at most one other
+spec. The condition's maps are open and a literal in it means equals, and
+the value is validated against the first spec when the
+condition admits it, otherwise against the second. The chosen spec validates
+the value as if written in the directive's place, so a card without a number
+fails with `Expected field number to be string, but found no value.` Without
+a second spec, a value the condition refuses stands as it is.
+
+The key `` "`$DEFS`" `` holds specs for `$REF` to name, by their path with the
+backticks, and is never matched against the data. A definition may refer to
+itself, as `node` does, and one that names an unknown checker fails before any
+data is read, even when nothing refers to it.
+
+In a `select` query, the `$KEY` tag `select` adds to each child is not one of
+the child's own keys: `$CHILD`, `$REST`, `$KEYS`, `$MATCH`, `$LEN` and a map
+closed with `` "`$OPEN`" `` false pass over it, while a query can still name
+it. A map inside a child keeps a `$KEY` of its own as a key.
+
 ## Testing
 
 `make test` runs the shared corpus (`../build/test/test.json`) through the port
@@ -145,7 +229,7 @@ omni's `Json` into the library's `IORef`-backed nodes (`tostruct`) and back
 arguments go back to omni after the call, which is what `match.args` asserts on
 in `minor/setpath` and `merge/integrity`.
 
-Every group the corpus defines runs — 1808 entries in 82 groups —
+Every group the corpus defines runs — 2085 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set. Keep it
 green, keep `python3 ../tools/check_parity.py` green, and add no runtime

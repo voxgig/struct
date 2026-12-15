@@ -604,6 +604,7 @@ $MERGE   $EACH    $PACK    $REF     $FORMAT  $APPLY
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
 $NOF   $ALL    $LEN      $RANGE     $LIKE     $REST
+$KEYS  $MATCH  $CONTAINS $UNIQUE   $IF        $DEFS
 ```
 
 `` ['`$NOF`', $n, $spec, …] `` holds when as many specs admit the value as
@@ -630,6 +631,44 @@ pattern.
 `` '`$REST`' => $spec `` in a map spec checks each key the spec does not
 name, and `` ['`$REST`', $spec] `` as a list spec's last item checks each
 item after the named ones.
+
+`` '`$KEYS`' => $spec `` in a map spec holds when every key name of the data
+map is a string the spec admits. It neither opens nor closes the map.
+`` '`$MATCH`' => [$pattern => $spec, …] `` in a map spec checks the value of
+each key the spec does not name against the spec of every pattern that finds
+the key, with the same PCRE matching as `$LIKE`. A key the spec names is
+checked by its own spec alone, and the map stays closed to keys no pattern
+finds unless `$OPEN` or `$REST` opens it:
+
+```php
+Struct::validate(['id' => 1, 'x-trace' => 'abc'], ['id' => '`$INTEGER`', '`$MATCH`' => ['^x-' => '`$STRING`']]);
+// ['id' => 1, 'x-trace' => 'abc']
+```
+
+`` ['`$CONTAINS`', $n, $spec] `` holds when the value is a list and the number
+of its items the spec admits is within `$n`, a count written as for `$NOF`.
+`` ['`$UNIQUE`'] `` holds when the value is a list with no two equal items, by
+the equality `$EXACT` uses, so `1` equals `1.0`. With a key,
+`` ['`$UNIQUE`', $key] `` compares the values the map items hold at that key,
+and passes over an item without it; a stored `null` is a value there. So
+`` Struct::validate(['a', 'b', 'a'], ['`$UNIQUE`']) `` throws
+`Invalid data: Expected unique items at field <root>, but 0 and 2 are both: a.`
+
+`` ['`$IF`', $cond, $then, $else?] `` validates the value against `$then`
+when `$cond` admits it, and otherwise against `$else`, if given. The
+condition's maps are open and a literal in it means equals:
+
+```php
+$spec = ['`$IF`', ['kind' => 'card'],
+    ['kind' => '`$STRING`', 'number' => '`$STRING`'],
+    ['kind' => '`$STRING`', 'iban' => '`$STRING`']];
+Struct::validate(['kind' => 'bank', 'iban' => 'DE89'], $spec);
+// ['kind' => 'bank', 'iban' => 'DE89']
+```
+
+`` '`$DEFS`' => [$name => $spec, …] `` in a map spec holds specs for `$REF` to
+name, as `` '`$DEFS`.name' ``, and is never matched against the data, so
+`` ['`$REF`', '`$DEFS`.node'] `` can name a definition that refers to itself.
 
 A spec that names a checker `validate` does not define is rejected before
 any data is read, and nothing is validated. The whole-string reference

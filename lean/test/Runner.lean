@@ -650,7 +650,8 @@ def runAll (spec : Value) : SIO Unit := do
   for gn in ["child", "exact"] do
     runSet ("validate." ++ gn) (← getpropRawPub validates gn)
       (arg1 (fun vin => do validate (← vget vin "data") (← vget vin "spec")))
-  for gn in ["invalid", "directive", "nof", "all", "len", "range", "like", "rest", "unknown"] do
+  for gn in ["invalid", "directive", "nof", "all", "len", "range", "like", "rest",
+             "keys", "match", "contains", "unique", "if", "defs", "unknown"] do
     runSet ("validate." ++ gn) (← getpropRawPub validates gn)
       (arg1 (fun vin => do validate (← vget vin "data") (← vget vin "spec")))
       (flagNull := false)

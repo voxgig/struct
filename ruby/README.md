@@ -586,6 +586,7 @@ $MERGE   $EACH    $PACK    $REF     $FORMAT  $APPLY
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
 $NOF   $ALL    $LEN      $RANGE    $LIKE      $REST
+$KEYS  $MATCH  $CONTAINS $UNIQUE   $IF        $DEFS
 ```
 
 `` ['`$NOF`', n, spec, …] `` holds when as many specs admit the value as `n`
@@ -609,6 +610,30 @@ while `'gt'` and `'lt'` exclude it.
 `` '`$REST`' => spec `` in a map spec checks each key the spec does not
 name, and `` ['`$REST`', spec] `` as a list spec's last item checks each
 item after the named ones.
+
+`` '`$KEYS`' => spec `` in a map spec holds when every key name of the data
+hash is a string the spec admits, so `{ 'a' => 1, 'X-Id' => 2 }` against
+`` { '`$KEYS`' => ['`$LIKE`', '^[a-z]'] } `` fails with
+`Expected key X-Id at field <root> to match [like,^[a-z]].` It neither opens
+nor closes the map. `` '`$MATCH`' => { pattern => spec, … } `` in a map spec
+checks the value of each key the spec does not name against the spec of
+every pattern that finds the key, with the `Regexp` that `$LIKE` uses. A key
+the spec names is checked by its own spec alone, and the map stays closed to
+other keys unless `$OPEN` or `$REST` opens it.
+
+`` ['`$CONTAINS`', n, spec] `` holds when the value is an array and the
+number of its items the spec admits is within `n`, a count written as for
+`$NOF`. `` ['`$UNIQUE`', key?] `` holds when the value is an array with no
+two equal items, or, with a key, no two hash items holding equal values at
+that key: `['a', 'b', 'a']` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` An item
+without the key is not compared, while a `nil` it holds is.
+
+`` ['`$IF`', cond, then, else?] `` validates the value against `then` when
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given. `` '`$DEFS`' => { name => spec, … } `` in a map spec holds specs for
+`$REF` to name, as `` '`$DEFS`.name' ``, and is never matched against the
+data.
 
 A spec that names a checker `validate` does not define is rejected before
 any data is read, and nothing is validated. The whole-string reference

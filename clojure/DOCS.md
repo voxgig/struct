@@ -108,6 +108,30 @@ Names are lower-smushed, identical to the canonical export list:
             (s/jm "name" "`$STRING`" "`$REST`" "`$INTEGER`"))   ;=> {name Ada, age 36}
 (s/validate (s/jt "a" 1 2) (s/jt "`$STRING`" (s/jt "`$REST`" "`$INTEGER`")))  ;=> [a 1 2]
 
+;; validate: `$KEYS` checks every key name, `$MATCH` the keys a pattern finds
+(s/validate (s/jm "name" "Ada" "last_seen" 3)
+            (s/jm "`$KEYS`" (s/jt "`$LIKE`" "^[a-z_]+$")))   ;=> {last_seen 3, name Ada}
+(s/validate (s/jm "id" 1 "x-trace" "abc")
+            (s/jm "id" "`$INTEGER`" "`$MATCH`" (s/jm "^x-" "`$STRING`")))  ;=> {id 1, x-trace abc}
+
+;; validate: `$CONTAINS` counts the items a spec admits, `$UNIQUE` refuses repeats
+(s/validate (s/jt (s/jm "role" "user") (s/jm "role" "admin"))
+            (s/jt "`$CONTAINS`" (s/jm "min" 1) (s/jm "role" (s/jt "`$EXACT`" "admin"))))
+;=> [{role user} {role admin}]
+(s/validate (s/jt "a" "b") (s/jt "`$UNIQUE`"))                         ;=> [a b]
+
+;; validate: `$IF` chooses a spec by a condition
+(s/validate (s/jm "kind" "bank" "iban" "X1")
+            (s/jt "`$IF`" (s/jm "kind" "card")
+                  (s/jm "kind" "`$STRING`" "number" "`$STRING`")
+                  (s/jm "kind" "`$STRING`" "iban" "`$STRING`")))         ;=> {kind bank, iban X1}
+
+;; validate: `$DEFS` holds specs for `$REF` to name
+(s/validate (s/jm "root" (s/jm "name" "a" "kids" (s/jt)))
+            (s/jm "`$DEFS`" (s/jm "node" (s/jm "name" "`$STRING`"
+                                               "kids" (s/jt "`$CHILD`" (s/jt "`$REF`" "`$DEFS`.node"))))
+                  "root" (s/jt "`$REF`" "`$DEFS`.node")))   ;=> {root {name a, kids []}}
+
 ;; select: MongoDB-style query over children
 (s/select (s/jt (s/jm "a" 1) (s/jm "a" 2))
           (s/jm "a" (s/jm "`$GT`" 1)))             ;=> ({a 2, $KEY 1})
@@ -132,6 +156,34 @@ spec does not name, and as a list spec's last item it checks each item after
 the named ones. Anywhere else, or beside `$CHILD`, it fails before any data
 is read.
 
+`$KEYS` takes one spec, which every key name of the data map must satisfy as
+a string, so `(s/jm "name" "Ada" "X-Id" 3)` fails the preceding spec with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map. `$MATCH` maps a pattern to a spec, and checks the
+value of each key the spec does not name against every pattern that finds the
+key. A key the spec names is checked by its own spec alone. A map spec with
+`$MATCH` is closed, so `(s/jm "id" 1 "note" "hi")` fails with
+`Unexpected keys at field <root>: note` unless `$OPEN` or `$REST` opens it.
+`$MATCH` beside `$CHILD` fails before any data is read.
+
+`$CONTAINS` takes a count written as for `$NOF` and one spec, and any value
+but a list fails. The spec fills no defaults, and in `validate` a literal in
+it is a default, so equality is written with `$EXACT`. `$UNIQUE` refuses a
+list holding two equal items, by the equality `$EXACT` uses, so
+`(s/jt "a" "b" "a")` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
+as in `(s/jt "`$UNIQUE`" "id")`, it compares the values the map items hold
+there, and does not compare an item without the key.
+
+`$IF` takes a condition, a spec, and at most one other spec. The condition's
+maps are open and a literal in it means equals. The
+chosen spec validates the value as if written in place of the directive, so
+`(s/jm "kind" "card")` fails the preceding spec with
+`Expected field number to be string, but found no value.` Without an else, a
+value the condition refuses stands as it is. `$DEFS` holds specs for `$REF` to
+name, by a path that keeps the backticks, and is never matched against the
+data.
+
 ## Testing
 
 `make test` runs the shared corpus (`../build/test/test.json`) through the port
@@ -147,7 +199,7 @@ It converts omni's persistent Clojure data into this port's mutable
 unavoidable, so the arguments go back to omni after the call, which is what
 `match.args` asserts on in `minor/setpath` and `merge/integrity`.
 
-Every group the corpus defines runs — 1808 entries in 82 groups —
+Every group the corpus defines runs — 2085 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set. Keep it
 green, keep `python3 ../tools/check_parity.py` green, and add no runtime

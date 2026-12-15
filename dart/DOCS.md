@@ -104,6 +104,33 @@ s.validate(5, ['`\$RANGE`', {'min': 0, 'lt': 10}]);                  // 5
 // validate: `$LIKE` finds a pattern in a string, with the core `RegExp`
 s.validate('a-1', ['`\$LIKE`', '^[a-z]+-[0-9]+\$']);                 // a-1
 
+// validate: `$REST` types the keys a map spec does not name
+s.validate({'name': 'Ada', 'age': 36},
+    {'name': '`\$STRING`', '`\$REST`': '`\$INTEGER`'}); // {name: Ada, age: 36}
+
+// validate: `$KEYS` checks every key name, `$MATCH` the keys a pattern finds
+s.validate({'name': 'Ada', 'last_seen': 3},
+    {'`\$KEYS`': ['`\$LIKE`', r'^[a-z_]+$']}); // {last_seen: 3, name: Ada}
+s.validate({'id': 1, 'x-trace': 'abc'},
+    {'id': '`\$INTEGER`', '`\$MATCH`': {'^x-': '`\$STRING`'}}); // {id: 1, x-trace: abc}
+
+// validate: `$CONTAINS` counts the items a spec admits, `$UNIQUE` refuses
+// two equal items, or two equal values at a key
+s.validate([1, 'a'], ['`\$CONTAINS`', {'min': 1}, '`\$STRING`']); // [1, a]
+s.validate([{'id': 1}, {'id': 2}], ['`\$UNIQUE`', 'id']);       // [{id: 1}, {id: 2}]
+
+// validate: `$IF` picks a spec by a condition
+s.validate({'kind': 'card', 'number': '42'}, [
+  '`\$IF`',
+  {'kind': 'card'},
+  {'kind': '`\$STRING`', 'number': '`\$STRING`'},
+  {'kind': '`\$STRING`', 'iban': '`\$STRING`'}
+]); // {kind: card, number: 42}
+
+// validate: `$DEFS` holds specs for `$REF` and is never matched itself
+s.validate({'a': 1},
+    {'`\$DEFS`': {'num': '`\$NUMBER`'}, 'a': ['`\$REF`', '`\$DEFS`.num']}); // {a: 1}
+
 // select: MongoDB-style query over children
 s.select([{'a': 1}, {'a': 2}], {'a': {'`\$GT`': 1}}); // [{a: 2, $KEY: 1}]
 ```
@@ -122,7 +149,7 @@ it, and `make build` compiles `lib/` alone.
 omni's value model and this port's are the same plain Dart types, so the only
 conversion there is to make is omni's `ABSENT`, which this port spells `null`.
 
-Every group the corpus defines runs — 1808 entries in 82 groups —
+Every group the corpus defines runs — 2085 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set. Keep it
 green, keep `python3 ../tools/check_parity.py` green, and add no runtime

@@ -586,7 +586,8 @@ $MERGE   $EACH    $PACK    $REF     $FORMAT  $APPLY
 ```
 $MAP   $LIST   $STRING   $NUMBER   $INTEGER   $DECIMAL  $BOOLEAN
 $NULL  $NIL    $FUNCTION $INSTANCE $ANY       $CHILD    $EXACT
-$NOF   $ALL    $LEN      $RANGE     $LIKE     $REST
+$NOF   $ALL    $LEN      $RANGE     $LIKE     $REST     $KEYS
+$MATCH $CONTAINS $UNIQUE  $IF        $DEFS
 ```
 
 `` { '`$NOF`', n, spec, … } `` holds when as many specs admit the value as `n`
@@ -606,6 +607,38 @@ value is a string the pattern finds, with the in-tree engine in
 anchored. `$LEN`, `$RANGE` and `$LIKE` take at most one spec, which must also
 admit the value. `min` and `max` include their bound, while `gt` and `lt`
 exclude it.
+
+`` ['`$KEYS`'] = spec `` in a map spec holds when every key name of the data
+map is a string the spec admits, so
+`` { ['`$KEYS`'] = { '`$LIKE`', '^[a-z_]+$' } } `` refuses
+`{ name = 'Ada', ['X-Id'] = 3 }` with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map. `` ['`$MATCH`'] = { [pattern] = spec, … } `` checks
+each key the spec does not name against the spec of every pattern that finds
+it, so `` { id = '`$INTEGER`', ['`$MATCH`'] = { ['^x-'] = '`$STRING`' } } ``
+accepts `{ id = 1, ['x-trace'] = 'abc' }`. A key the spec names is checked by
+its own spec alone, and a map spec with `$MATCH` stays closed to other keys
+unless `$OPEN` or `$REST` opens it.
+
+`` { '`$CONTAINS`', n, spec } `` holds when the value is a list and the number
+of its items the spec admits is within `n`, a count written as for `$NOF`.
+The spec fills no defaults, and a literal in it is a default rather than a
+value to equal, so equality is written with `$EXACT`.
+`` { '`$UNIQUE`' } `` holds when no two items of the list are equal, by the
+JSON equality `$EXACT` uses, so `{ 'a', 'b', 'a' }` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
+`` { '`$UNIQUE`', 'id' } `` compares the values the map items hold at `id`; an
+item without the key is not compared.
+
+`` { '`$IF`', cond, then, else } `` validates the value against `then` when
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given. The chosen spec takes the directive's place, so its defaults apply and
+its errors carry their own fields. `` ['`$DEFS`'] = { name = spec, … } `` in a
+map spec holds specs for `$REF` to name, as `` '`$DEFS`.name' ``, and is never
+matched against the data. Inside `select`, the `$KEY` tag on each child is not
+one of its own keys, so `$CHILD`, `$REST`, `$KEYS`, `$MATCH`, `$LEN` and a map
+closed with `` ['`$OPEN`'] = false `` pass over it. A map inside a child keeps
+a `$KEY` of its own as a key.
 
 A spec that names a checker `validate` does not define is rejected before
 any data is read, and nothing is validated. The whole-string reference

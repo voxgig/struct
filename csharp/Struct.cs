@@ -2942,7 +2942,7 @@ namespace Voxgig.Struct
                     return NONE;
                 }
 
-                foreach (string ckey in KeysOf(tval))
+                foreach (string ckey in _OwnKeys(inj, tval))
                 {
                     SetProp(inj.Parent, ckey, Clone(childtm));
                     inj.Keys.Add(ckey);
@@ -3017,7 +3017,7 @@ namespace Voxgig.Struct
 
                 if (IsMap(tval))
                 {
-                    foreach (string ckey in KeysOf(tval))
+                    foreach (string ckey in _OwnKeys(inj, tval))
                     {
                         if (!inj.Keys.Contains(ckey))
                         {
@@ -3295,7 +3295,9 @@ namespace Voxgig.Struct
                 return SKIP;
             }
 
-            int len = !islen ? 0 : cval is string s ? s.EnumerateRunes().Count() : Size(cval);
+            int len = !islen ? 0
+                : cval is string s ? s.EnumerateRunes().Count()
+                : IsMap(cval) ? _OwnKeys(inj, cval).Count : Size(cval);
             bool inbound = islen
                 ? lo <= len && (-1 == hi || len <= hi)
                 : islike
@@ -3424,6 +3426,334 @@ namespace Voxgig.Struct
                 : double.NaN;
         }
 
+        // Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+        private static readonly Injector _ValidateKeys = (inj, val, refStr, store) =>
+        {
+            if (M_KEYPRE != inj.Mode)
+            {
+                inj.Errs.Add(_KeyOnlyMsg("$KEYS", inj.Path));
+                return NONE;
+            }
+
+            object? keyspec = Lookup(inj.Parent, inj.Key);
+            object? tval = GetProp(inj.DParent, GetElem(inj.Path, -2));
+
+            if (IsMap(tval))
+            {
+                foreach (string ckey in _OwnKeys(inj, tval))
+                {
+                    if (!_Admits(ckey, keyspec, inj, store))
+                    {
+                        inj.Errs.Add("Expected key " + ckey +
+                            " at field " + Pathify(inj.Path, 1, 1) +
+                            " to match " + _SpecDesc(keyspec) + ".");
+                    }
+                }
+            }
+
+            inj.SetVal(NONE);
+            return NONE;
+        };
+
+        // The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+        // Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+        private static readonly Injector _ValidateMatch = (inj, val, refStr, store) =>
+        {
+            if (M_KEYPRE != inj.Mode)
+            {
+                inj.Errs.Add(_KeyOnlyMsg("$MATCH", inj.Path));
+                return NONE;
+            }
+
+            object? matchtm = Lookup(inj.Parent, inj.Key);
+            object? tval = GetProp(inj.DParent, GetElem(inj.Path, -2));
+            string field = "The $MATCH validator at field " + Pathify(inj.Path, 1, 1);
+
+            inj.SetVal(NONE);
+
+            // Patterns name keys, so the map is closed even when they find none.
+            inj.Prior!.Named = true;
+
+            if (!IsMap(matchtm))
+            {
+                inj.Errs.Add(field + " must be a map of patterns.");
+                return NONE;
+            }
+
+            var pats = KeysOf(matchtm);
+            var likes = new List<Regex>();
+            foreach (string pat in pats)
+            {
+                Regex? like = _LikeRe(pat);
+                if (null == like)
+                {
+                    inj.Errs.Add(field + " has an invalid pattern: " + pat + ".");
+                    return NONE;
+                }
+                likes.Add(like);
+            }
+
+            if (IsMap(tval))
+            {
+                foreach (string ckey in _OwnKeys(inj, tval))
+                {
+                    if (inj.Keys.Contains(ckey))
+                    {
+                        continue;
+                    }
+
+                    var found = new List<object?>();
+                    for (int pI = 0; pI < pats.Count; pI++)
+                    {
+                        if (likes[pI].IsMatch(ckey))
+                        {
+                            found.Add(Clone(Lookup(matchtm, pats[pI])));
+                        }
+                    }
+
+                    if (0 < found.Count)
+                    {
+                        SetProp(inj.Parent, ckey, 1 == found.Count ? found[0] : new List<object?> { "`$ALL`" }.Concat(found).ToList());
+                        inj.Keys.Add(ckey);
+                    }
+                }
+            }
+
+            return NONE;
+        };
+
+        // Definitions a $REF can name, which the data is never matched against:
+        // { '`$DEFS`': { name: spec, ... } }.
+        private static readonly Injector _ValidateDefs = (inj, val, refStr, store) =>
+        {
+            if (M_KEYPRE != inj.Mode)
+            {
+                inj.Errs.Add(_KeyOnlyMsg("$DEFS", inj.Path));
+                return NONE;
+            }
+
+            inj.SetVal(NONE);
+            return NONE;
+        };
+
+        private static string _KeyOnlyMsg(string name, object? path)
+        {
+            return "The " + name + " validator at field " + Pathify(path, 1) + " must be a key of a map.";
+        }
+
+        // A spec as an error message shows it.
+        private static string _SpecDesc(object? spec)
+        {
+            return R_TRANSFORM_NAME.Replace(Stringify(spec), m => m.Groups[1].Value.ToLowerInvariant());
+        }
+
+        // The number of a list's items that a spec admits is within a count:
+        // ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+        private static readonly Injector _ValidateContains = (inj, val, refStr, store) =>
+            _ValidateItems(inj, store, "$CONTAINS");
+
+        // No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+        // its map items hold equal values there: ['`$UNIQUE`', key].
+        private static readonly Injector _ValidateUnique = (inj, val, refStr, store) =>
+            _ValidateItems(inj, store, "$UNIQUE");
+
+        // The list directives that read a list's items.
+        private static object? _ValidateItems(InjectState inj, object? store, string name)
+        {
+            if (M_VAL != inj.Mode)
+            {
+                return NONE;
+            }
+
+            if (!IsList(inj.Parent) || 0 != inj.KeyI)
+            {
+                inj.Errs.Add("The " + name + " validator at field " +
+                    Pathify(inj.Path, 1, 1) +
+                    " must be the first element of an array.");
+                return NONE;
+            }
+
+            object? cval = _SlotVal(inj);
+
+            inj.KeyI = Size(inj.Keys);
+
+            // As for the counting directives: SKIP keeps inject off the detached list.
+            _SetSlot(inj, cval);
+
+            inj.Path = (List<object?>)Slice(inj.Path, -1)!;
+
+            string field = "The " + name + " validator at field " + Pathify(inj.Path, 1);
+            int nargs = Size(inj.Parent) - 1;
+            bool contains = "$CONTAINS" == name;
+
+            if (contains ? 2 != nargs : 1 < nargs)
+            {
+                inj.Errs.Add(field + (contains ? " must have a count and one spec." : " must have at most one key."));
+                return SKIP;
+            }
+
+            object? arg = Lookup(inj.Parent, 1);
+            int numitems = IsList(cval) ? Size(cval) : 0;
+            var (lo, hi, countdesc) = contains ? _NofCount(arg, numitems) : (0d, 0d, S_MT);
+            bool validarg = contains
+                ? null != countdesc
+                : 0 == nargs || (arg is string s && S_MT != s);
+
+            if (!validarg)
+            {
+                inj.Errs.Add(field + " has an invalid " + (contains ? "count" : "key") + ": " + Stringify(arg) + ".");
+                return SKIP;
+            }
+
+            if (cval is not List<object?> items)
+            {
+                inj.Errs.Add(_InvalidTypeMsg(inj.Path, S_list, Typify(cval), cval));
+                return SKIP;
+            }
+
+            if (contains)
+            {
+                object? tval = Lookup(inj.Parent, 2);
+
+                int admitted = 0;
+                for (int iI = 0; iI < numitems; iI++)
+                {
+                    int left = numitems - iI;
+
+                    // Stop once the items left cannot change the verdict.
+                    if (hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi))
+                    {
+                        break;
+                    }
+
+                    if (_Admits(items[iI], tval, inj, store))
+                    {
+                        admitted++;
+                    }
+                }
+
+                if (admitted < lo || hi < admitted)
+                {
+                    string needtype = "a list containing " + countdesc + " of " + _SpecDesc(tval);
+                    inj.Errs.Add(_InvalidTypeMsg(inj.Path, needtype, Typify(cval), cval));
+                }
+
+                return SKIP;
+            }
+
+            // The values to compare, and the item each came from. With a key, an item
+            // that lacks it is not compared.
+            string? ukey = 0 == nargs ? null : (string)arg!;
+            var uvals = new List<object?>();
+            var uitems = new List<int>();
+            for (int iI = 0; iI < numitems; iI++)
+            {
+                object? item = items[iI];
+                if (null == ukey)
+                {
+                    uvals.Add(item);
+                    uitems.Add(iI);
+                }
+                else if (!IsMap(item))
+                {
+                    List<object?> ipath = [.. inj.Path, StrKey(iI)];
+                    inj.Errs.Add(_InvalidTypeMsg(ipath, S_map, Typify(item), item));
+                }
+                else if (!ReferenceEquals(NONE, Lookup(item, ukey)))
+                {
+                    uvals.Add(Lookup(item, ukey));
+                    uitems.Add(iI);
+                }
+            }
+
+            for (int bI = 1; bI < uvals.Count; bI++)
+            {
+                for (int aI = 0; aI < bI; aI++)
+                {
+                    if (_DeepEqual(uvals[aI], uvals[bI]))
+                    {
+                        inj.Errs.Add("Expected unique " + (ukey ?? "items") +
+                            " at field " + Pathify(inj.Path, 1) +
+                            ", but " + uitems[aI] + " and " + uitems[bI] +
+                            " are both: " + Stringify(uvals[bI]) + ".");
+                        return SKIP;
+                    }
+                }
+            }
+
+            return SKIP;
+        }
+
+        // The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+        // condition admits the value. The condition is read as a select query is.
+        private static readonly Injector _ValidateIf = (inj, val, refStr, store) =>
+        {
+            if (M_VAL != inj.Mode)
+            {
+                return NONE;
+            }
+
+            if (!IsList(inj.Parent) || 0 != inj.KeyI)
+            {
+                inj.Errs.Add("The $IF validator at field " +
+                    Pathify(inj.Path, 1, 1) +
+                    " must be the first element of an array.");
+                return NONE;
+            }
+
+            object? cval = _SlotVal(inj);
+            InjectState prior = inj.Prior!;
+            int nargs = Size(inj.Parent) - 1;
+
+            inj.KeyI = Size(inj.Keys);
+
+            if (nargs is < 2 or > 3)
+            {
+                _SetSlot(inj, cval);
+                inj.Errs.Add("The $IF validator at field " +
+                    Pathify(inj.Path, 1, 1) +
+                    " must have a condition, a spec, and at most one other spec.");
+                return SKIP;
+            }
+
+            bool admitted = _AdmitsQuery(cval, Lookup(inj.Parent, 1), inj, store);
+
+            // Without an else, a value the condition refuses stands as it is.
+            if (!admitted && 2 == nargs)
+            {
+                _SetSlot(inj, cval);
+                return SKIP;
+            }
+
+            object? branch = Clone(Lookup(inj.Parent, admitted ? 2 : 3));
+
+            // The branch takes this list's place and is validated there. Neither this
+            // pass nor this element leaves a value for modify to check.
+            prior.ModifyFn = null;
+
+            if (null == prior.Prior)
+            {
+                // A root has no enclosing loop to inject the branch, so validate it here.
+                var vstore = (Dictionary<string, object?>)Merge(
+                    new List<object?> { new Dictionary<string, object?>(), store }, 1)!;
+                vstore[S_DTOP] = cval;
+                object? out_ = Validate(cval, branch, new InjectState
+                {
+                    Extra = vstore,
+                    Errs = inj.Errs,
+                    Meta = inj.Meta,
+                });
+                _SetSlot(inj, out_);
+            }
+            else
+            {
+                _SetSlot(inj, branch);
+                prior.KeyI--;
+            }
+
+            return SKIP;
+        };
+
         // True if key exists on node (JSON null counts as present); sets value when present.
         private static bool TryGetDataValue(object? node, object? key, out object? value)
         {
@@ -3510,7 +3840,7 @@ namespace Voxgig.Struct
                     return null;
                 }
 
-                var ckeys = KeysOf(cval);
+                var ckeys = _OwnKeys(inj, cval);
                 var pkeys = KeysOf(pval);
 
                 object? openFlag = GetProp(pval, "`$OPEN`");
@@ -3679,6 +4009,12 @@ namespace Voxgig.Struct
                     ["$RANGE"]    = _ValidateRange,
                     ["$LIKE"]     = _ValidateLike,
                     ["$REST"]     = _ValidateRest,
+                    ["$KEYS"]     = _ValidateKeys,
+                    ["$MATCH"]    = _ValidateMatch,
+                    ["$CONTAINS"] = _ValidateContains,
+                    ["$UNIQUE"]   = _ValidateUnique,
+                    ["$IF"]       = _ValidateIf,
+                    ["$DEFS"]     = _ValidateDefs,
 
                     [S_DERRS] = errs,
                 },
@@ -3768,10 +4104,16 @@ namespace Voxgig.Struct
             }
 
             const string restkey = "`$REST`";
-            if (IsMap(spec) && !ReferenceEquals(NONE, Lookup(spec, restkey)) &&
-                !ReferenceEquals(NONE, Lookup(spec, "`$CHILD`")))
+            if (IsMap(spec) && !ReferenceEquals(NONE, Lookup(spec, "`$CHILD`")))
             {
-                errs.Add(_RestMsg(path, " cannot be used with $CHILD."));
+                if (!ReferenceEquals(NONE, Lookup(spec, restkey)))
+                {
+                    errs.Add(_RestMsg(path, " cannot be used with $CHILD."));
+                }
+                if (!ReferenceEquals(NONE, Lookup(spec, "`$MATCH`")))
+                {
+                    errs.Add("The $MATCH validator at field " + Pathify(path) + " cannot be used with $CHILD.");
+                }
             }
 
             string? lastkey = IsList(spec) ? StrKey(Size(spec) - 1) : null;
@@ -3874,8 +4216,9 @@ namespace Voxgig.Struct
         }
 
         // Every member val has is in out, unchanged. A member only out has is a
-        // default the spec supplied, and is ignored.
-        private static bool _Keeps(object? val, object? out_)
+        // default the spec supplied, and is ignored. So is the tag of a tagged
+        // record, which a closed spec passes over and does not give back.
+        private static bool _Keeps(object? val, object? out_, bool tagged = false)
         {
             if (ReferenceEquals(val, NONE))
             {
@@ -3889,7 +4232,7 @@ namespace Voxgig.Struct
 
             foreach (string k in KeysOf(val))
             {
-                if (!_Keeps(Lookup(val, k), Lookup(out_, k)))
+                if (!(tagged && S_DKEY == k) && !_Keeps(Lookup(val, k), Lookup(out_, k)))
                 {
                     return false;
                 }
@@ -3898,9 +4241,26 @@ namespace Voxgig.Struct
             return true;
         }
 
+        // The keys of a data map that are its own. The $KEY that select tags a
+        // record with is not one of the record's, though a query can still name it.
+        private static List<string> _OwnKeys(InjectState inj, object? val)
+        {
+            var keys = KeysOf(val);
+            return _Tagged(inj.Meta, val) ? keys.Where(k => S_DKEY != k).ToList() : keys;
+        }
+
+        // A value is the record select tagged when it equals the one meta holds.
+        // No part of a record equals the whole, so a map inside it never is.
+        private static bool _Tagged(Dictionary<string, object?>? meta, object? val)
+        {
+            object? record = GetProp(meta, S_BKEY, NONE);
+            return !ReferenceEquals(NONE, record) && HasKey(val, S_DKEY) && _DeepEqual(val, record);
+        }
+
         // A spec admits a value when validating the value against it finds no error
         // and gives back the value as it is.
-        private static bool _Admits(object? val, object? spec, InjectState inj, object? store)
+        private static bool _Admits(
+            object? val, object? spec, InjectState inj, object? store, Dictionary<string, object?>? meta = null)
         {
             var terrs = new List<object?>();
 
@@ -3908,14 +4268,29 @@ namespace Voxgig.Struct
                 new List<object?> { new Dictionary<string, object?>(), store }, 1)!;
             vstore[S_DTOP] = val;
 
+            var vmeta = meta ?? inj.Meta;
             object? out_ = Validate(val, spec, new InjectState
             {
                 Extra = vstore,
                 Errs = terrs,
-                Meta = inj.Meta,
+                Meta = vmeta,
             });
 
-            return 0 == Size(terrs) && _Keeps(val, out_);
+            return 0 == Size(terrs) && _Keeps(val, out_, _Tagged(vmeta, val));
+        }
+
+        // A condition admits a value as a select query would: its maps are open and
+        // its literals are what the value has to equal.
+        private static bool _AdmitsQuery(object? val, object? cond, InjectState inj, object? store)
+        {
+            object? query = Clone(cond);
+            _OpenQuery(query);
+
+            var meta = (Dictionary<string, object?>)Merge(
+                new List<object?> { new Dictionary<string, object?>(), inj.Meta }, 1)!;
+            SetProp(meta, S_BEXACT, true);
+
+            return _Admits(val, query, inj, store, meta);
         }
 
         // The bounds of a $NOF count, and the words for it, which are null when
@@ -4215,6 +4590,10 @@ namespace Voxgig.Struct
             foreach (object? child in childList)
             {
                 var errs = new List<object?>();
+
+                // The record whose $KEY is the tag, and no key of its own.
+                SetProp(meta, S_BKEY, child);
+
                 Validate(child, Clone(q), new InjectState
                 {
                     Extra = selectExtra,
@@ -4233,7 +4612,8 @@ namespace Voxgig.Struct
 
         // Open every map in a select query, so a child may hold keys the query does
         // not name, but leave a directive's literals as written: what $EXACT
-        // compares, and the count or bound of $NOF, $LEN and $RANGE.
+        // compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+        // maps $MATCH and $DEFS hold are not specs, though their members are.
         private static void _OpenQuery(object? q)
         {
             if (q is Dictionary<string, object?> map)
@@ -4241,14 +4621,24 @@ namespace Voxgig.Struct
                 SetProp(map, "`$OPEN`", GetProp(map, "`$OPEN`", true));
                 foreach (string key in KeysOf(map))
                 {
-                    _OpenQuery(map[key]);
+                    if (key is "`$MATCH`" or "`$DEFS`" && map[key] is Dictionary<string, object?> holder)
+                    {
+                        foreach (string hkey in KeysOf(holder))
+                        {
+                            _OpenQuery(holder[hkey]);
+                        }
+                    }
+                    else
+                    {
+                        _OpenQuery(map[key]);
+                    }
                 }
             }
             else if (q is List<object?> list)
             {
                 object? head = 0 < list.Count ? list[0] : null;
                 bool exact = head is "`$EXACT`";
-                bool bounded = head is "`$NOF`" or "`$LEN`" or "`$RANGE`";
+                bool bounded = head is "`$NOF`" or "`$LEN`" or "`$RANGE`" or "`$CONTAINS`";
                 for (int i = 0; i < list.Count; i++)
                 {
                     if (0 == i || !(exact || (bounded && 1 == i)))

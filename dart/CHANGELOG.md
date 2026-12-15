@@ -9,6 +9,13 @@
   bounds a number, `$LIKE` matches a string against a pattern, and `$REST`
   types the keys a map spec does not name and the items after a list spec's
   named ones.
+- New checkers: `$KEYS` checks every key name of a map, `$MATCH` types the
+  keys a pattern finds, `$CONTAINS` counts the list items a spec admits,
+  `$UNIQUE` refuses two equal list items, `$IF` picks a spec by a condition,
+  and `$DEFS` holds specs for `$REF` to name.
+- In `select`, the `$KEY` tag is not one of a record's own keys, so `$CHILD`,
+  `$REST`, `$LEN` and a map closed with `$OPEN: false` pass over it. A map
+  inside a record keeps a `$KEY` of its own.
 - `$REF` checks as the spec it names, and a relative path counts from the
   node that holds it.
 - A list spec is closed, and so is a map spec that names keys, even when the

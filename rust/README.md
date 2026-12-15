@@ -1,9 +1,9 @@
 # Struct for Rust
 
 > Rust port of the canonical TypeScript implementation.
-> Status: **complete** — the full shared corpus passes (`make test` → 1814
+> Status: **complete** — the full shared corpus passes (`make test` → 2091
 > checks; `cargo clippy` clean): minor utilities, `walk`, `merge`, `getpath`,
-> `setpath`, `inject`, `transform` (all 10 commands), `validate` (all 20
+> `setpath`, `inject`, `transform` (all 10 commands), `validate` (all 26
 > checkers), `select` (all operators), and the `primary.check` SDK test.
 
 For motivation, the language-neutral concepts, and the cross-language parity
@@ -490,6 +490,30 @@ unclosed `(`, is an invalid pattern.
 `` ['`$REST`', spec] `` as a list spec's last item checks each item after
 the named ones.
 
+Two map keys check a map's key names. `` '`$KEYS`': spec `` checks every key
+name of the data map as a string the spec admits, so
+`` '`$KEYS`': ['`$LIKE`', '^[a-z_]+$'] `` refuses a key `X-Id` with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map. `` '`$MATCH`': {pattern: spec, …} `` checks the
+value of each key the spec does not name against the spec of every pattern
+that finds the key, with the same engine as `$LIKE`. The map stays closed to
+other keys unless `$OPEN` or `$REST` opens it, and `$MATCH` beside `$CHILD`
+fails before any data is read.
+
+Three more list checkers read a list or choose a spec.
+`` ['`$CONTAINS`', n, spec] `` holds when the value is a list and the number
+of its items the spec admits is within `n`, a count written as for `$NOF`.
+`` ['`$UNIQUE`', key?] `` holds when the value is a list with no two equal
+items, by the equality `$EXACT` uses, or, with a key, no two map items
+holding equal values at that key: `["a", "b", "a"]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.`
+`` ['`$IF`', cond, then, else?] `` validates the value against `then` when
+`cond`, whose maps are open and whose literals mean equals, admits it, and
+otherwise against `else`, if given.
+
+`` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF` to
+name, as `` '`$DEFS`.name' ``, and is never matched against the data.
+
 A spec that names a checker `validate` does not define is rejected before any
 data is read, with `Unknown validator $FOO at field a.`, and nothing is
 validated.
@@ -511,6 +535,12 @@ select(
 ```
 
 <!-- => [{"$KEY": "a", "age": 30, "name": "Alice"}] -->
+
+The `$KEY` tag is not one of a record's own keys: `$CHILD`, `$REST`, `$KEYS`,
+`$MATCH`, `$LEN` and a map closed with `` '`$OPEN`': false `` pass over it. The
+tag is the record's alone, so a map inside a record keeps a `$KEY` of its own
+as a key. A query can still name the tag, so `{ '$KEY': 'a' }` picks the record
+at `a`.
 
 
 ## Regex

@@ -42,7 +42,7 @@
 module VoxgigStruct where
 
 import Control.Exception (Exception, evaluate, throwIO)
-import Control.Monad (filterM, foldM, forM_, when)
+import Control.Monad (filterM, foldM, forM, forM_, when)
 import qualified Data.Array as A
 import Data.Bits (shiftL, (.&.), (.|.))
 import Data.Char (toLower, toUpper)
@@ -2078,7 +2078,7 @@ validateChild inj _ _ _ = do
     -- validation reports the mismatch, once.
     else if not (ismap tval) then return VNoval
     else do
-      tks <- keysof tval
+      tks <- ownKeys inj tval
       forM_ tks $ \ckey -> do cc <- clone childtm; _ <- setprop parent (VStr ckey) cc; ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (VStr ckey); return ()
       _ <- delprop parent key; return VNoval
   else if mode == m_val then do
@@ -2121,7 +2121,7 @@ validateRest inj _ _ _ = do
     dp <- readIORef (iDparent inj)
     tval <- getprop dp pkey
     when (ismap tval) $ do
-      tks <- keysof tval
+      tks <- ownKeys inj tval
       forM_ tks $ \ckey -> do
         present <- listItems keys
         when (not (any (`vStrEq` ckey) present)) $ do
@@ -2234,7 +2234,7 @@ validateCount inj store name counted = do
           let decided admitted left = hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi)
               trial admitted ts = case ts of
                 (tval : rest) | not (decided admitted (fromIntegral (length ts))) -> do
-                  ok <- admits cval tval inj store
+                  ok <- admits cval tval inj store VNoval
                   trial (if ok then admitted + 1 else admitted) rest
                 _ -> return admitted
           admitted <- trial 0 tvItems
@@ -2298,7 +2298,7 @@ validateBound inj store name = do
         Just desc -> do
           let ctype = typify cval
           spec <- lookup_ parent (VNum 2)
-          admitted <- if nargs == 2 then admits cval spec inj store else return True
+          admitted <- if nargs == 2 then admits cval spec inj store VNoval else return True
           path2 <- readIORef (iPath inj)
           if not admitted then do
             sd <- stringify spec
@@ -2310,7 +2310,7 @@ validateBound inj store name = do
           else do
             -- size counts a String's Chars, which are code points.
             inbound <- if islen
-              then do len <- fromIntegral <$> size cval; return (lo <= len && (hi == -1 || len <= hi))
+              then do len <- fromIntegral <$> (if ismap cval then length <$> ownKeys inj cval else size cval); return (lo <= len && (hi == -1 || len <= hi))
               else if islike then return (case (like, cval) of { (Just re, VStr s) -> Vregex.test re s; _ -> False })
               else inRange bound cval
             when (not inbound) $ do
@@ -2378,6 +2378,228 @@ inRange bound val = do
   return ((isNoval mn || num mn <= v) && (isNoval mx || v <= num mx)
     && (isNoval gt || num gt < v) && (isNoval lt || v < num lt))
 
+-- | @\`$KEYS\`@ validation rule: every key of the data map is admitted by a
+-- spec, as @{ \`$KEYS\`: spec }@.
+validateKeys :: Injector
+validateKeys inj _ _ store = do
+  mode <- readIORef (iMode inj); path <- readIORef (iPath inj)
+  if mode /= m_keypre then do m <- keyonlyMsg "$KEYS" path; pushErr inj m; return VNoval
+  else do
+    parent <- readIORef (iParent inj); key <- readIORef (iKey inj)
+    keyspec <- lookup_ parent key
+    pkey <- getelem path (VNum (-2))
+    dp <- readIORef (iDparent inj)
+    tval <- getprop dp pkey
+    when (ismap tval) $ do
+      cks <- ownKeys inj tval
+      forM_ cks $ \ckey -> do
+        ok <- admits (VStr ckey) keyspec inj store VNoval
+        when (not ok) $ do
+          p <- pathifyFull path (VNum 1) (VNum 1) False
+          sd <- specDesc keyspec
+          pushErr inj ("Expected key " ++ ckey ++ " at field " ++ p ++ " to match " ++ sd ++ ".")
+    _ <- injSetval1 inj VNoval
+    return VNoval
+
+-- | @\`$MATCH\`@ validation rule: the unnamed keys a pattern finds, as
+-- @{ \`$MATCH\`: { pattern: spec, ... } }@. Each gets a clone of its
+-- pattern's spec, or of every one that finds it under @$ALL@.
+validateMatch :: Injector
+validateMatch inj _ _ _ = do
+  mode <- readIORef (iMode inj); path <- readIORef (iPath inj)
+  if mode /= m_keypre then do m <- keyonlyMsg "$MATCH" path; pushErr inj m; return VNoval
+  else do
+    parent <- readIORef (iParent inj); key <- readIORef (iKey inj); keys <- readIORef (iKeys inj)
+    matchtm <- lookup_ parent key
+    pkey <- getelem path (VNum (-2))
+    dp <- readIORef (iDparent inj)
+    tval <- getprop dp pkey
+    p <- pathifyFull path (VNum 1) (VNum 1) False
+    let field = "The $MATCH validator at field " ++ p
+    _ <- injSetval1 inj VNoval
+    -- Patterns name keys, so the map is closed even when they find none.
+    prior <- readIORef (iPrior inj)
+    forM_ prior $ \pr -> writeIORef (iNamed pr) True
+    if not (ismap matchtm) then pushErr inj (field ++ " must be a map of patterns.")
+    else do
+      pats <- keysof matchtm
+      let likes = map (likeRe . VStr) pats
+      case [pat | (pat, Nothing) <- zip pats likes] of
+        (bad : _) -> pushErr inj (field ++ " has an invalid pattern: " ++ bad ++ ".")
+        [] -> when (ismap tval) $ do
+          cks <- ownKeys inj tval
+          forM_ cks $ \ckey -> do
+            present <- listItems keys
+            when (not (any (`vStrEq` ckey) present)) $ do
+              found <- fmap concat $ forM (zip pats likes) $ \(pat, like) ->
+                case like of
+                  Just re | Vregex.test re ckey -> do s <- lookup_ matchtm (VStr pat); c <- clone s; return [c]
+                  _ -> return []
+              when (not (null found)) $ do
+                placed <- case found of [one] -> return one; _ -> mkList (VStr "`$ALL`" : found)
+                _ <- setprop parent (VStr ckey) placed
+                ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (VStr ckey); return ()
+    return VNoval
+
+-- | @\`$DEFS\`@ validation rule: definitions a @$REF@ can name, which the data
+-- is never matched against, as @{ \`$DEFS\`: { name: spec, ... } }@.
+validateDefs :: Injector
+validateDefs inj _ _ _ = do
+  mode <- readIORef (iMode inj)
+  if mode /= m_keypre then do path <- readIORef (iPath inj); m <- keyonlyMsg "$DEFS" path; pushErr inj m; return VNoval
+  else do _ <- injSetval1 inj VNoval; return VNoval
+
+-- | The message for a key-only checker used anywhere but as a key.
+keyonlyMsg :: String -> Value -> IO String
+keyonlyMsg name path = do
+  p <- pathifyFull path (VNum 1) VNoval False
+  return ("The " ++ name ++ " validator at field " ++ p ++ " must be a key of a map.")
+
+-- | A spec as an error message shows it.
+specDesc :: Value -> IO String
+specDesc spec = replaceTransformNames <$> stringify spec
+
+-- | @\`$CONTAINS\`@ validation rule: the number of a list's items that a spec
+-- admits is within a count, as @[\`$CONTAINS\`, count, spec]@, where the count
+-- is as for @$NOF@.
+validateContains :: Injector
+validateContains inj _ _ store = validateItems inj store "$CONTAINS"
+
+-- | @\`$UNIQUE\`@ validation rule: no two of a list's items are equal, as
+-- @[\`$UNIQUE\`]@. With a key, no two of its map items hold equal values
+-- there, as @[\`$UNIQUE\`, key]@.
+validateUnique :: Injector
+validateUnique inj _ _ store = validateItems inj store "$UNIQUE"
+
+-- | The list directives that read a list's items.
+validateItems :: Inj -> Value -> String -> IO Value
+validateItems inj store name = do
+  mode <- readIORef (iMode inj)
+  parent <- readIORef (iParent inj); keyi <- readIORef (iKeyi inj)
+  if mode /= m_val then return VNoval
+  else if not (islist parent) || keyi /= 0 then do
+    path <- readIORef (iPath inj); p <- pathifyFull path (VNum 1) (VNum 1) False
+    pushErr inj ("The " ++ name ++ " validator at field " ++ p ++ " must be the first element of an array.")
+    return VNoval
+  else do
+    cval <- slotVal inj
+    keys <- readIORef (iKeys inj); ksz <- size keys; writeIORef (iKeyi inj) ksz
+    -- As for the counting directives: SKIP keeps inject off the detached list.
+    _ <- injSetval 2 inj cval
+    path <- readIORef (iPath inj); sl <- sliceM path (VNum (-1)) VNoval False; writeIORef (iPath inj) sl
+    p <- pathifyFull sl (VNum 1) VNoval False
+    psz <- size parent
+    let field = "The " ++ name ++ " validator at field " ++ p
+        nargs = psz - 1
+        contains = name == "$CONTAINS"
+    if (if contains then nargs /= 2 else 1 < nargs) then
+      pushErr inj (field ++ (if contains then " must have a count and one spec." else " must have at most one key."))
+    else do
+      arg <- lookup_ parent (VNum 1)
+      citems <- if islist cval then listItems cval else return []
+      let numitems = length citems
+      (lo, hi, countdesc) <- if contains then nofCount arg (fromIntegral numitems) else return (0, 0, Just s_mt)
+      let validarg
+            | contains = countdesc /= Nothing
+            | otherwise = nargs == 0 || (case arg of VStr s -> s /= s_mt; _ -> False)
+      if not validarg then do
+        as <- stringify arg
+        pushErr inj (field ++ " has an invalid " ++ (if contains then "count" else "key") ++ ": " ++ as ++ ".")
+      else if not (islist cval) then do
+        m <- invalidTypeMsg sl s_list (typify cval) cval "V0510"
+        pushErr inj m
+      else if contains then do
+        tval <- lookup_ parent (VNum 2)
+        -- Stop once the items left cannot change the verdict.
+        let decided admitted left = hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi)
+            trial admitted is = case is of
+              (item : rest) | not (decided admitted (fromIntegral (length is))) -> do
+                ok <- admits item tval inj store VNoval
+                trial (if ok then admitted + 1 else admitted) rest
+              _ -> return admitted
+        admitted <- trial 0 citems
+        when (admitted < lo || hi < admitted) $ do
+          sd <- specDesc tval
+          let needtype = "a list containing " ++ fromMaybe "" countdesc ++ " of " ++ sd
+          m <- invalidTypeMsg sl needtype (typify cval) cval "V0520"
+          pushErr inj m
+      else do
+        -- The values to compare, and the item each came from. With a key, an
+        -- item that lacks it is not compared.
+        let ukey = if nargs == 0 then Nothing else (case arg of VStr s -> Just s; _ -> Nothing)
+        pairs <- fmap concat $ forM (zip [0 :: Int ..] citems) $ \(iI, item) -> case ukey of
+          Nothing -> return [(item, iI)]
+          Just k
+            | not (ismap item) -> do
+                ipath <- do its <- listItems sl; mkList (its ++ [VStr (show iI)])
+                m <- invalidTypeMsg ipath s_map (typify item) item "V0610"
+                pushErr inj m
+                return []
+            | otherwise -> do
+                uv <- lookup_ item (VStr k)
+                return (if isNoval uv then [] else [(uv, iI)])
+        let candidates = [(a, b) | bI <- [1 .. length pairs - 1], aI <- [0 .. bI - 1], let a = pairs !! aI, let b = pairs !! bI]
+            firstEqual cs = case cs of
+              [] -> return Nothing
+              ((a, b) : rest) -> do eq <- deepEqual (fst a) (fst b); if eq then return (Just (a, b)) else firstEqual rest
+        dup <- firstEqual candidates
+        forM_ dup $ \((_, aI), (bv, bI)) -> do
+          bs <- stringify bv
+          pushErr inj ("Expected unique " ++ fromMaybe "items" ukey ++ " at field " ++ p ++ ", but " ++ show aI ++ " and " ++ show bI ++ " are both: " ++ bs ++ ".")
+    return skip
+
+-- | @\`$IF\`@ validation rule: the spec a condition picks, as
+-- @[\`$IF\`, cond, then, else?]@, then when the condition admits the value.
+-- The condition is read as a select query is.
+validateIf :: Injector
+validateIf inj _ _ store = do
+  mode <- readIORef (iMode inj)
+  parent <- readIORef (iParent inj); keyi <- readIORef (iKeyi inj)
+  if mode /= m_val then return VNoval
+  else if not (islist parent) || keyi /= 0 then do
+    path <- readIORef (iPath inj); p <- pathifyFull path (VNum 1) (VNum 1) False
+    pushErr inj ("The $IF validator at field " ++ p ++ " must be the first element of an array.")
+    return VNoval
+  else do
+    cval <- slotVal inj
+    mprior <- readIORef (iPrior inj)
+    psz <- size parent
+    let nargs = psz - 1
+    keys <- readIORef (iKeys inj); ksz <- size keys; writeIORef (iKeyi inj) ksz
+    case mprior of
+      Nothing -> return skip
+      Just prior
+        | nargs < 2 || 3 < nargs -> do
+            _ <- injSetval 2 inj cval
+            path <- readIORef (iPath inj); p <- pathifyFull path (VNum 1) (VNum 1) False
+            pushErr inj ("The $IF validator at field " ++ p ++ " must have a condition, a spec, and at most one other spec.")
+            return skip
+        | otherwise -> do
+            cond <- lookup_ parent (VNum 1)
+            admitted <- admitsQuery cval cond inj store
+            -- Without an else, a value the condition refuses stands as it is.
+            if not admitted && nargs == 2 then do _ <- injSetval 2 inj cval; return skip
+            else do
+              branch <- clone =<< lookup_ parent (VNum (if admitted then 2 else 3))
+              -- The branch takes this list's place and is validated there. Neither
+              -- this pass nor this element leaves a value for modify to check.
+              writeIORef (iModify prior) Nothing
+              pprior <- readIORef (iPrior prior)
+              case pprior of
+                Nothing -> do
+                  -- A root has no enclosing loop to inject the branch, so validate it here.
+                  em <- emptyMap; ls <- mkList [em, store]; vstore <- mergeD ls (VNum 1)
+                  _ <- setprop vstore (VStr s_dtop) cval
+                  errs <- readIORef (iErrs inj); meta <- readIORef (iMeta inj)
+                  let idef = (defaultInjDef errs) { dExtra = vstore, dMeta = meta }
+                  out <- validate (IDef idef) cval branch
+                  _ <- injSetval 2 inj out
+                  return ()
+                Just _ -> do
+                  _ <- injSetval 2 inj branch
+                  pk <- readIORef (iKeyi prior); writeIORef (iKeyi prior) (pk - 1)
+              return skip
+
 -- | The bounds of a @$NOF@ count, and the words for it, which are absent when
 -- the count is invalid. Without a max, the bound is the number of specs.
 nofCount :: Value -> Double -> IO (Double, Double, Maybe String)
@@ -2408,26 +2630,58 @@ nofCount count numtvals = do
 
 -- | A spec admits a value when validating the value against it finds no error
 -- and gives back the value as it is.
-admits :: Value -> Value -> Inj -> Value -> IO Bool
-admits val spec inj store = do
+admits :: Value -> Value -> Inj -> Value -> Value -> IO Bool
+admits val spec inj store meta0 = do
   terrs <- emptyList
   em <- emptyMap; ls <- mkList [em, store]; vstore <- mergeD ls (VNum 1)
   _ <- setprop vstore (VStr s_dtop) val
-  meta <- readIORef (iMeta inj)
+  meta <- if isNoval meta0 then readIORef (iMeta inj) else return meta0
   let idef = (defaultInjDef terrs) { dExtra = vstore, dMeta = meta }
   out <- validate (IDef idef) val spec
   tesz <- size terrs
-  if tesz /= 0 then return False else keeps val out
+  if tesz /= 0 then return False else do tg <- tagged meta val; keepsTagged val out tg
+
+-- | A condition admits a value as a select query would: its maps are open and
+-- its literals are what the value has to equal.
+admitsQuery :: Value -> Value -> Inj -> Value -> IO Bool
+admitsQuery val cond inj store = do
+  query <- clone cond
+  openQuery query
+  meta0 <- readIORef (iMeta inj)
+  em <- emptyMap; ls <- mkList [em, meta0]; meta <- mergeD ls (VNum 1)
+  _ <- setprop meta (VStr s_bexact) (VBool True)
+  admits val query inj store meta
+
+-- | The keys of a data map that are its own. The @$KEY@ that select tags a
+-- record with is not one of the record's, though a query can still name it.
+ownKeys :: Inj -> Value -> IO [String]
+ownKeys inj val = do
+  ks <- keysof val
+  meta <- readIORef (iMeta inj)
+  tg <- tagged meta val
+  return (if tg then L.filter (/= s_dkey) ks else ks)
+
+-- | A value is the record select tagged when it equals the one meta holds.
+-- No part of a record equals the whole, so a map inside it never is.
+tagged :: Value -> Value -> IO Bool
+tagged meta val = do
+  record <- getprop meta (VStr s_bkey)
+  hk <- haskey val (VStr s_dkey)
+  if isNoval record || not hk then return False else deepEqual val record
 
 -- | Every member the value has is in the output, unchanged. A member only the
--- output has is a default the spec supplied, and is ignored.
+-- output has is a default the spec supplied, and is ignored. So is the tag of
+-- a tagged record, which a closed spec passes over and does not give back.
 keeps :: Value -> Value -> IO Bool
-keeps val out
+keeps val out = keepsTagged val out False
+
+keepsTagged :: Value -> Value -> Bool -> IO Bool
+keepsTagged val out tg
   | isNoval val = return True
   | (t_list .|. t_map) .&. typify val == 0 || islist val /= islist out || not (isnode out) = deepEqual val out
   | otherwise = do
       ks <- keysof val
-      andM (map (\k -> do v <- lookup_ val (VStr k); o <- lookup_ out (VStr k); keeps v o) ks)
+      andM (map (\k -> if tg && s_dkey == k then return True else do v <- lookup_ val (VStr k); o <- lookup_ out (VStr k); keeps v o) ks)
 
 -- | JSON equality: numbers by value, lists in order, maps by key in any order.
 -- A node or a function equals itself whatever it holds.
@@ -2494,7 +2748,12 @@ checkNames spec store path errs isLast = case refName spec of
     else do
       rest <- lookup_ spec (VStr restkey)
       child0 <- lookup_ spec (VStr "`$CHILD`")
-      when (ismap spec && not (isNoval rest) && not (isNoval child0)) $ restAt " cannot be used with $CHILD."
+      when (ismap spec && not (isNoval child0)) $ do
+        when (not (isNoval rest)) $ restAt " cannot be used with $CHILD."
+        match <- lookup_ spec (VStr "`$MATCH`")
+        when (not (isNoval match)) $ do
+          p <- pathify =<< mkList path
+          push ("The $MATCH validator at field " ++ p ++ " cannot be used with $CHILD.")
       lastkey <- if islist spec then do ssz <- size spec; return (Just (strkey (VNum (fromIntegral (ssz - 1))))) else return Nothing
       ks <- keysof spec
       forM_ ks $ \k -> do
@@ -2543,7 +2802,7 @@ validation pval key parent inj = do
         else if ismap cval then
           if not (ismap pval) then do m <- invalidTypeMsg path (typename ptype) ctype cval "V0020"; pushErr inj m
           else do
-            ckeys <- keysof cval
+            ckeys <- ownKeys inj cval
             pkeys <- keysof pval
             bopenV <- getprop pval (VStr s_bopen)
             named <- readIORef (iNamed inj)
@@ -2604,6 +2863,12 @@ validate injarg dat spec = do
   put "$RANGE" (VFunc validateRange)
   put "$LIKE" (VFunc validateLike)
   put "$REST" (VFunc validateRest)
+  put "$KEYS" (VFunc validateKeys)
+  put "$MATCH" (VFunc validateMatch)
+  put "$CONTAINS" (VFunc validateContains)
+  put "$UNIQUE" (VFunc validateUnique)
+  put "$IF" (VFunc validateIf)
+  put "$DEFS" (VFunc validateDefs)
   extraMap <- if isNoval extra then emptyMap else return extra
   errMap <- mkMap [(s_derrs, errs)]
   ls <- mkList [base, extraMap, errMap]; store <- mergeD ls (VNum 1)
@@ -2740,9 +3005,11 @@ select children0 query =
     q <- clone query
     openQuery q
     citems <- listItems children
+    meta <- emptyMap; _ <- setprop meta (VStr s_bexact) (VBool True)
     forM_ citems $ \child -> do
       errs <- emptyList
-      meta <- emptyMap; _ <- setprop meta (VStr s_bexact) (VBool True)
+      -- The record whose $KEY is the tag, and no key of its own.
+      _ <- setprop meta (VStr s_bkey) child
       qc <- clone q
       let idef = (defaultInjDef errs) { dMeta = meta, dExtra = extra }
       _ <- validate (IDef idef) child qc
@@ -2752,19 +3019,24 @@ select children0 query =
 
 -- | Open every map in a select query, so a child may hold keys the query does
 -- not name, but leave a directive's literals as written: what @$EXACT@
--- compares, and the count or bound of @$NOF@, @$LEN@ and @$RANGE@.
+-- compares, and the count or bound of @$NOF@, @$LEN@, @$RANGE@ and
+-- @$CONTAINS@. The maps @$MATCH@ and @$DEFS@ hold are not specs, though their
+-- members are.
 openQuery :: Value -> IO ()
 openQuery q = case q of
   VMap _ -> do
     bo <- getpropAlt (VBool True) q (VStr s_bopen)
     _ <- setprop q (VStr s_bopen) bo
     ps <- itemsPairs q
-    mapM_ (openQuery . snd) ps
+    forM_ ps $ \(k, v) ->
+      if (k == "`$MATCH`" || k == "`$DEFS`") && ismap v
+        then do hs <- itemsPairs v; mapM_ (openQuery . snd) hs
+        else openQuery v
   VList r -> do
     elems <- readIORef r
     let head' = case elems of (VStr s : _) -> s; _ -> ""
         exact = s_bexact == head'
-        bounded = head' `elem` ["`$NOF`", "`$LEN`", "`$RANGE`"]
+        bounded = head' `elem` ["`$NOF`", "`$LEN`", "`$RANGE`", "`$CONTAINS`"]
     forM_ (zip [0 :: Int ..] elems) $ \(i, v) ->
       when (0 == i || not (exact || (bounded && 1 == i))) (openQuery v)
   _ -> return ()

@@ -2031,7 +2031,7 @@ dynamic _validateChild(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
       // _validation reports the mismatch, once.
       return null;
     } else {
-      for (var ckey in keysof(tval)) {
+      for (var ckey in _ownkeys(inj, tval)) {
         setprop(parent, ckey, clone(childtm));
         setprop(keys, size(keys), ckey);
       }
@@ -2091,7 +2091,7 @@ dynamic _validateRest(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
     var tval = getprop(inj.dparent, getelem(path, -2));
 
     if (ismap(tval)) {
-      for (var ckey in keysof(tval)) {
+      for (var ckey in _ownkeys(inj, tval)) {
         if (!(keys as List).contains(ckey)) {
           setprop(parent, ckey, clone(resttm));
           setprop(keys, size(keys), ckey);
@@ -2360,7 +2360,11 @@ dynamic _validatebound(Inj inj, dynamic store, String name) {
     return SKIP;
   }
 
-  var len = islen ? (cval is String ? cval.runes.length : size(cval)) : 0;
+  var len = islen
+      ? (cval is String
+          ? cval.runes.length
+          : size(ismap(cval) ? _ownkeys(inj, cval) : cval))
+      : 0;
   var inbound = islen
       ? lo <= len && (hi == -1 || len <= hi)
       : islike
@@ -2460,10 +2464,346 @@ bool _inrange(dynamic bound, dynamic val) {
       (lt == null || val < lt);
 }
 
+// Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+dynamic _validateKeys(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
+  var inj = inj0 as Inj;
+  var path = inj.path;
+
+  if (inj.mode != S_MKEYPRE) {
+    _pushErr(inj, _keyonlymsg('\$KEYS', path));
+    return null;
+  }
+
+  var keyspec = _lookup(inj.parent, inj.key);
+  var tval = getprop(inj.dparent, getelem(path, -2));
+
+  if (ismap(tval)) {
+    for (var ckey in _ownkeys(inj, tval)) {
+      if (!_admits(ckey, true, keyspec, inj, store)) {
+        _pushErr(
+            inj,
+            'Expected key ' +
+                ckey +
+                ' at field ' +
+                pathify(path, 1, 1) +
+                ' to match ' +
+                _specdesc(keyspec) +
+                '.');
+      }
+    }
+  }
+
+  _injSetval(inj, null);
+  return null;
+}
+
+// The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+// Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+dynamic _validateMatch(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
+  var inj = inj0 as Inj;
+  var parent = inj.parent;
+  var keys = inj.keys;
+  var path = inj.path;
+
+  if (inj.mode != S_MKEYPRE) {
+    _pushErr(inj, _keyonlymsg('\$MATCH', path));
+    return null;
+  }
+
+  var matchtm = _lookup(parent, inj.key);
+  var tval = getprop(inj.dparent, getelem(path, -2));
+  var field = 'The \$MATCH validator at field ' + pathify(path, 1, 1);
+
+  _injSetval(inj, null);
+
+  // Patterns name keys, so the map is closed even when they find none.
+  inj.prior!.named = true;
+
+  if (!ismap(matchtm)) {
+    _pushErr(inj, field + ' must be a map of patterns.');
+    return null;
+  }
+
+  var pats = keysof(matchtm);
+  var likes = <RegExp>[];
+  for (var pat in pats) {
+    var like = _likere(pat);
+    if (like == null) {
+      _pushErr(inj, field + ' has an invalid pattern: ' + pat + '.');
+      return null;
+    }
+    likes.add(like);
+  }
+
+  if (ismap(tval)) {
+    for (var ckey in _ownkeys(inj, tval)) {
+      if ((keys as List).contains(ckey)) {
+        continue;
+      }
+
+      var found = <dynamic>[];
+      for (var pi = 0; pi < pats.length; pi++) {
+        if (re_test(likes[pi], ckey) as bool) {
+          found.add(clone(_lookup(matchtm, pats[pi])));
+        }
+      }
+
+      if (found.isNotEmpty) {
+        setprop(parent, ckey,
+            found.length == 1 ? found[0] : <dynamic>['`\$ALL`', ...found]);
+        setprop(keys, size(keys), ckey);
+      }
+    }
+  }
+
+  return null;
+}
+
+// Definitions a $REF can name, which the data is never matched against:
+// { '`$DEFS`': { name: spec, ... } }.
+dynamic _validateDefs(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
+  var inj = inj0 as Inj;
+  if (inj.mode != S_MKEYPRE) {
+    _pushErr(inj, _keyonlymsg('\$DEFS', inj.path));
+    return null;
+  }
+
+  _injSetval(inj, null);
+  return null;
+}
+
+String _keyonlymsg(String name, dynamic path) =>
+    'The ' +
+    name +
+    ' validator at field ' +
+    pathify(path, 1) +
+    ' must be a key of a map.';
+
+// A spec as an error message shows it.
+String _specdesc(dynamic spec) => stringify(spec)
+    .replaceAllMapped(_R_TRANSFORM_NAME, (m) => m.group(1)!.toLowerCase());
+
+// The number of a list's items that a spec admits is within a count:
+// ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+dynamic _validateContains(
+        dynamic inj0, dynamic val, dynamic ref, dynamic store) =>
+    _validateitems(inj0 as Inj, store, '\$CONTAINS');
+
+// No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+// its map items hold equal values there: ['`$UNIQUE`', key].
+dynamic _validateUnique(
+        dynamic inj0, dynamic val, dynamic ref, dynamic store) =>
+    _validateitems(inj0 as Inj, store, '\$UNIQUE');
+
+// The list directives that read a list's items.
+dynamic _validateitems(Inj inj, dynamic store, String name) {
+  if (inj.mode != S_MVAL) return null;
+  var parent = inj.parent;
+  if (!islist(parent) || inj.keyi != 0) {
+    _pushErr(
+        inj,
+        'The ' +
+            name +
+            ' validator at field ' +
+            pathify(inj.path, 1, 1) +
+            ' must be the first element of an array.');
+    return null;
+  }
+
+  var cval = _slotval(inj);
+  var has = _slothas(inj);
+
+  inj.keyi = size(inj.keys);
+
+  // As for the counting directives: SKIP keeps inject off the detached list.
+  _setslot(inj, cval, has);
+
+  inj.path = slice(inj.path, 0, size(inj.path) - 1);
+
+  var field = 'The ' + name + ' validator at field ' + pathify(inj.path, 1);
+  var nargs = size(parent) - 1;
+  var contains = '\$CONTAINS' == name;
+
+  if (contains ? 2 != nargs : 1 < nargs) {
+    _pushErr(
+        inj,
+        field +
+            (contains
+                ? ' must have a count and one spec.'
+                : ' must have at most one key.'));
+    return SKIP;
+  }
+
+  var arg = _lookup(parent, 1);
+  var numitems = islist(cval) ? size(cval) : 0;
+  List<dynamic> nc =
+      contains ? _nofcount(arg, numitems) : <dynamic>[0, 0, S_MT];
+  num lo = nc[0];
+  num hi = nc[1];
+  var countdesc = nc[2];
+  var validarg = contains
+      ? countdesc != null
+      : 0 == nargs || (arg is String && S_MT != arg);
+
+  if (!validarg) {
+    _pushErr(
+        inj,
+        field +
+            ' has an invalid ' +
+            (contains ? 'count' : 'key') +
+            ': ' +
+            stringify(arg) +
+            '.');
+    return SKIP;
+  }
+
+  if (!islist(cval)) {
+    _pushErr(inj,
+        _invalidTypeMsg(inj.path, S_list, typify(cval), cval, 'V0510'));
+    return SKIP;
+  }
+
+  var items = cval as List;
+
+  if (contains) {
+    var tval = _lookup(parent, 2);
+
+    var admitted = 0;
+    for (var ii = 0; ii < numitems; ii++) {
+      var left = numitems - ii;
+
+      // Stop once the items left cannot change the verdict.
+      if (hi < admitted ||
+          admitted + left < lo ||
+          (lo <= admitted && admitted + left <= hi)) {
+        break;
+      }
+
+      if (_admits(items[ii], true, tval, inj, store)) {
+        admitted++;
+      }
+    }
+
+    if (admitted < lo || hi < admitted) {
+      var needtype = 'a list containing $countdesc of ' + _specdesc(tval);
+      _pushErr(inj,
+          _invalidTypeMsg(inj.path, needtype, typify(cval), cval, 'V0520'));
+    }
+
+    return SKIP;
+  }
+
+  // The values to compare, and the item each came from. With a key, an item
+  // that lacks it is not compared.
+  var ukey = 0 == nargs ? null : arg;
+  var uvals = <dynamic>[];
+  var uitems = <int>[];
+  for (var ii = 0; ii < numitems; ii++) {
+    var item = items[ii];
+    if (ukey == null) {
+      uvals.add(item);
+      uitems.add(ii);
+    } else if (!ismap(item)) {
+      var ipath = [...(inj.path as List), strkey(ii)];
+      _pushErr(
+          inj, _invalidTypeMsg(ipath, S_map, typify(item), item, 'V0610'));
+    } else if (_has(item, ukey)) {
+      uvals.add(_lookup(item, ukey));
+      uitems.add(ii);
+    }
+  }
+
+  for (var bi = 1; bi < uvals.length; bi++) {
+    for (var ai = 0; ai < bi; ai++) {
+      if (veq(uvals[ai], uvals[bi])) {
+        _pushErr(
+            inj,
+            'Expected unique ' +
+                (ukey == null ? 'items' : ukey) +
+                ' at field ' +
+                pathify(inj.path, 1) +
+                ', but ' +
+                numToString(uitems[ai]) +
+                ' and ' +
+                numToString(uitems[bi]) +
+                ' are both: ' +
+                stringify(uvals[bi]) +
+                '.');
+        return SKIP;
+      }
+    }
+  }
+
+  return SKIP;
+}
+
+// The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+// condition admits the value. The condition is read as a select query is.
+dynamic _validateIf(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
+  var inj = inj0 as Inj;
+  if (inj.mode != S_MVAL) return null;
+  var parent = inj.parent;
+
+  if (!islist(parent) || inj.keyi != 0) {
+    _pushErr(
+        inj,
+        'The \$IF validator at field ' +
+            pathify(inj.path, 1, 1) +
+            ' must be the first element of an array.');
+    return null;
+  }
+
+  var cval = _slotval(inj);
+  var has = _slothas(inj);
+  var prior = inj.prior!;
+  var nargs = size(parent) - 1;
+
+  inj.keyi = size(inj.keys);
+
+  if (nargs < 2 || 3 < nargs) {
+    _setslot(inj, cval, has);
+    _pushErr(
+        inj,
+        'The \$IF validator at field ' +
+            pathify(inj.path, 1, 1) +
+            ' must have a condition, a spec, and at most one other spec.');
+    return SKIP;
+  }
+
+  var admitted = _admitsquery(cval, has, _lookup(parent, 1), inj, store);
+
+  // Without an else, a value the condition refuses stands as it is.
+  if (!admitted && 2 == nargs) {
+    _setslot(inj, cval, has);
+    return SKIP;
+  }
+
+  var branch = clone(_lookup(parent, admitted ? 2 : 3));
+
+  // The branch takes this list's place and is validated there. Neither this
+  // pass nor this element leaves a value for modify to check.
+  prior.modify = null;
+
+  if (prior.prior == null) {
+    // A root has no enclosing loop to inject the branch, so validate it here.
+    var tval = has ? cval : _noarg;
+    var vstore = merge([<String, dynamic>{}, store], 1);
+    setprop(vstore, S_DTOP, tval);
+    var out = validate(tval, branch,
+        {'extra': vstore, 'errs': inj.errs, 'meta': inj.meta});
+    _setslot(inj, identical(out, _noarg) ? null : out, has);
+  } else {
+    // A null branch is a spec too, so it is held rather than deleted.
+    _injSetval(inj, branch ?? _heldnull, 2);
+    prior.keyi = prior.keyi - 1;
+  }
+
+  return SKIP;
+}
+
 // The specs as a message lists them, each `$NAME` as its lower-case name.
 String _valdesc(List tvals) =>
-    join(tvals.map((x) => stringify(x)).toList(), ', ').replaceAllMapped(
-        _R_TRANSFORM_NAME, (m) => m.group(1)!.toLowerCase());
+    join(tvals.map((x) => _specdesc(x)).toList(), ', ');
 
 bool veq(dynamic a, dynamic b) {
   if (a == null && b == null) return true;
@@ -2505,7 +2845,7 @@ void _validation(dynamic pval, dynamic key, dynamic parent, dynamic inj0) {
       _pushErr(inj,
           _invalidTypeMsg(inj.path, typename(ptype), ctype, cval, 'V0020'));
     } else {
-      var ckeys = keysof(cval);
+      var ckeys = _ownkeys(inj, cval);
       var pkeys = keysof(pval);
       // Only a spec written as {} is open, even if named keys resolved away.
       if ((pkeys.isNotEmpty || inj.named) && getprop(pval, S_BOPEN) != true) {
@@ -2624,6 +2964,12 @@ dynamic validate(dynamic data, dynamic spec, [dynamic injdef]) {
   base['\$RANGE'] = _validateRange;
   base['\$LIKE'] = _validateLike;
   base['\$REST'] = _validateRest;
+  base['\$KEYS'] = _validateKeys;
+  base['\$MATCH'] = _validateMatch;
+  base['\$CONTAINS'] = _validateContains;
+  base['\$UNIQUE'] = _validateUnique;
+  base['\$IF'] = _validateIf;
+  base['\$DEFS'] = _validateDefs;
   var store = merge([
     base,
     extra == null ? <String, dynamic>{} : extra,
@@ -2697,8 +3043,19 @@ void _checknames(dynamic spec, dynamic store, List<dynamic> path, dynamic errs,
   }
 
   const restkey = '`\$REST`';
-  if (ismap(spec) && _has(spec, restkey) && _has(spec, '`\$CHILD`')) {
-    setprop(errs, size(errs), _restmsg(path, ' cannot be used with \$CHILD.'));
+  if (ismap(spec) && _has(spec, '`\$CHILD`')) {
+    if (_has(spec, restkey)) {
+      setprop(
+          errs, size(errs), _restmsg(path, ' cannot be used with \$CHILD.'));
+    }
+    if (_has(spec, '`\$MATCH`')) {
+      setprop(
+          errs,
+          size(errs),
+          'The \$MATCH validator at field ' +
+              pathify(path) +
+              ' cannot be used with \$CHILD.');
+    }
   }
 
   var lastkey = islist(spec) ? strkey(size(spec) - 1) : null;
@@ -2765,13 +3122,33 @@ void _setslot(Inj inj, dynamic val, bool has) {
   }
 }
 
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
+List<String> _ownkeys(Inj inj, dynamic val) {
+  var keys = keysof(val);
+  return _tagged(inj.meta, val)
+      ? keys.where((k) => S_DKEY != k).toList()
+      : keys;
+}
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+bool _tagged(dynamic meta, dynamic val) {
+  var record = getprop(meta, S_BKEY);
+  return record != null &&
+      haskey(val, S_DKEY) &&
+      (identical(val, record) || veq(val, record));
+}
+
 // Every member val has is in out, unchanged, compared as JSON by veq. A member
-// only out has is a default the spec supplied, and is ignored.
-bool _keeps(dynamic val, dynamic out) {
+// only out has is a default the spec supplied, and is ignored. So is the tag
+// of a tagged record, which a closed spec passes over and does not give back.
+bool _keeps(dynamic val, dynamic out, [bool tagged = false]) {
   if (!isnode(val) || islist(val) != islist(out) || !isnode(out)) {
     return veq(val, out);
   }
   for (var k in keysof(val)) {
+    if (tagged && S_DKEY == k) continue;
     if (!_has(out, k) || !_keeps(_lookup(val, k), _lookup(out, k))) {
       return false;
     }
@@ -2783,14 +3160,29 @@ bool _keeps(dynamic val, dynamic out) {
 // and gives back the value as it is. An absent value has nothing to give
 // back, and goes down as _noarg so that the nested validation reads it as no
 // value.
-bool _admits(dynamic val, bool has, dynamic spec, Inj inj, dynamic store) {
+bool _admits(dynamic val, bool has, dynamic spec, Inj inj, dynamic store,
+    [dynamic meta]) {
   final tval = has ? val : _noarg;
   var terrs = <dynamic>[];
   var vstore = merge([<String, dynamic>{}, store], 1);
   setprop(vstore, S_DTOP, tval);
-  var out = validate(
-      tval, spec, {'extra': vstore, 'errs': terrs, 'meta': inj.meta});
-  return size(terrs) == 0 && (!has || _keeps(val, out));
+  var vmeta = meta ?? inj.meta;
+  var out =
+      validate(tval, spec, {'extra': vstore, 'errs': terrs, 'meta': vmeta});
+  return size(terrs) == 0 && (!has || _keeps(val, out, _tagged(vmeta, val)));
+}
+
+// A condition admits a value as a select query would: its maps are open and
+// its literals are what the value has to equal.
+bool _admitsquery(
+    dynamic val, bool has, dynamic cond, Inj inj, dynamic store) {
+  var query = clone(cond);
+  _openquery(query);
+
+  var meta = merge([<String, dynamic>{}, inj.meta], 1);
+  setprop(meta, S_BEXACT, true);
+
+  return _admits(val, has, query, inj, store, meta);
 }
 
 // The bounds of a $NOF count, and the words for it, which are null when the
@@ -3026,11 +3418,16 @@ dynamic select(dynamic children0, dynamic query) {
   };
   var q = clone(query);
   _openquery(q);
+  var meta = <String, dynamic>{S_BEXACT: true};
   for (var child in (children as List)) {
     var errs = <dynamic>[];
+
+    // The record whose $KEY is the tag, and no key of its own.
+    meta[S_BKEY] = child;
+
     var injdef = {
       'errs': errs,
-      'meta': <String, dynamic>{S_BEXACT: true},
+      'meta': meta,
       'extra': extra,
     };
     validate(child, clone(q), injdef);
@@ -3041,18 +3438,29 @@ dynamic select(dynamic children0, dynamic query) {
 
 // Open every map in a select query, so a child may hold keys the query does
 // not name, but leave a directive's literals as written: what $EXACT
-// compares, and the count or bound of $NOF, $LEN and $RANGE.
+// compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+// maps $MATCH and $DEFS hold are not specs, though their members are.
 void _openquery(dynamic q) {
   if (ismap(q)) {
     setprop(q, S_BOPEN, getprop(q, S_BOPEN, true));
     for (var key in keysof(q)) {
-      _openquery(_lookup(q, key));
+      var holder = ('`\$MATCH`' == key || '`\$DEFS`' == key) &&
+          ismap(_lookup(q, key));
+      if (holder) {
+        for (var hkey in keysof(_lookup(q, key))) {
+          _openquery(_lookup(_lookup(q, key), hkey));
+        }
+      } else {
+        _openquery(_lookup(q, key));
+      }
     }
   } else if (islist(q)) {
     var head = _lookup(q, 0);
     var exact = S_BEXACT == head;
-    var bounded =
-        '`\$NOF`' == head || '`\$LEN`' == head || '`\$RANGE`' == head;
+    var bounded = '`\$NOF`' == head ||
+        '`\$LEN`' == head ||
+        '`\$RANGE`' == head ||
+        '`\$CONTAINS`' == head;
     for (var i = 0; i < size(q); i++) {
       if (0 == i || !(exact || (bounded && 1 == i))) {
         _openquery(_lookup(q, i));

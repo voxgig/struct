@@ -1959,16 +1959,7 @@ fn validate_any(inj: &Inj, _v: &Value, _r: &str, _store: &Value) -> Value {
 
 /// Render a list of tvals as `"a, b, c"`, lowering `` `$NAME` `` -> `name`.
 fn tvals_desc(tvals: &[Value]) -> String {
-    let joined = tvals
-        .iter()
-        .map(|v| stringify(v, None, false))
-        .collect::<Vec<_>>()
-        .join(", ");
-    R_TRANSFORM_NAME
-        .replace_all(&joined, |caps: &crate::re::Captures<'_>| {
-            caps[1].to_lowercase()
-        })
-        .to_string()
+    tvals.iter().map(specdesc).collect::<Vec<_>>().join(", ")
 }
 
 // Map / list `$CHILD`: apply a child template to every direct child.
@@ -1997,7 +1988,7 @@ fn validate_child(inj: &Inj, _v: &Value, _r: &str, _store: &Value) -> Value {
             // validation_modify reports the mismatch, once.
             return Value::Noval;
         }
-        let ckeys = keysof_vec(&tval);
+        let ckeys = ownkeys(inj, &tval);
         for ck in ckeys {
             set_prop(parent.clone(), &Value::str(ck.clone()), clone(&childtm));
             inj.borrow().keys.borrow_mut().push(ck);
@@ -2078,7 +2069,7 @@ fn validate_rest(inj: &Inj, _v: &Value, _r: &str, _store: &Value) -> Value {
             .unwrap_or_default();
         let tval = get_prop(&dparent, &Value::str(pkey), Value::Noval);
         if is_map(&tval) {
-            for ckey in keysof_vec(&tval) {
+            for ckey in ownkeys(inj, &tval) {
                 if !keys.borrow().contains(&ckey) {
                     set_prop(parent.clone(), &Value::str(ckey.clone()), clone(&resttm));
                     keys.borrow_mut().push(ckey);
@@ -2309,7 +2300,7 @@ fn validatecount(inj: &Inj, store: &Value, name: &str, counted: bool) -> Value {
             break;
         }
 
-        if admits(&cval, tval, inj, store) {
+        if admits(&cval, tval, inj, store, None) {
             admitted += 1;
         }
     }
@@ -2423,7 +2414,7 @@ fn validatebound(inj: &Inj, store: &Value, name: &str) -> Value {
 
     if 2 == nargs {
         let spec = lookup(&parent, &Value::Num(2.0));
-        if !admits(&cval, &spec, inj, store) {
+        if !admits(&cval, &spec, inj, store, None) {
             errs_push(
                 inj,
                 invalid_type_msg(&path, &tvals_desc(&[spec]), ctype, &cval),
@@ -2448,6 +2439,7 @@ fn validatebound(inj: &Inj, store: &Value, name: &str) -> Value {
     let inbound = if islen {
         let len = match &cval {
             Value::Str(s) => s.chars().count() as i64,
+            Value::Map(_) => ownkeys(inj, &cval).len() as i64,
             _ => size(&cval),
         };
         lo <= len && (-1 == hi || len <= hi)
@@ -2558,6 +2550,446 @@ fn inrange(bound: &Value, val: &Value) -> bool {
         && limit("lt").into_iter().all(|b| v < b)
 }
 
+// Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+fn validate_keys(inj: &Inj, _v: &Value, _r: &str, store: &Value) -> Value {
+    let (mode, key, parent, path, dparent) = {
+        let b = inj.borrow();
+        (
+            b.mode,
+            b.key.clone(),
+            b.parent.clone(),
+            b.path.clone(),
+            b.dparent.clone(),
+        )
+    };
+
+    if M_KEYPRE != mode {
+        errs_push(inj, keyonlymsg("$KEYS", &path));
+        return Value::Noval;
+    }
+
+    let keyspec = lookup(&parent, &Value::str(key));
+    let pkey = path
+        .get(path.len().saturating_sub(2))
+        .cloned()
+        .unwrap_or_default();
+    let tval = get_prop(&dparent, &Value::str(pkey), Value::Noval);
+
+    if is_map(&tval) {
+        for ckey in ownkeys(inj, &tval) {
+            if !admits(&Value::str(ckey.clone()), &keyspec, inj, store, None) {
+                errs_push(
+                    inj,
+                    format!(
+                        "Expected key {ckey} at field {} to match {}.",
+                        pathify(&path_value(&path), Some(1), Some(1)),
+                        specdesc(&keyspec)
+                    ),
+                );
+            }
+        }
+    }
+
+    Injection::setval(inj, Value::Noval, None);
+    Value::Noval
+}
+
+// The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+// Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+fn validate_match(inj: &Inj, _v: &Value, _r: &str, _store: &Value) -> Value {
+    let (mode, key, parent, keys, path, dparent, prior) = {
+        let b = inj.borrow();
+        (
+            b.mode,
+            b.key.clone(),
+            b.parent.clone(),
+            b.keys.clone(),
+            b.path.clone(),
+            b.dparent.clone(),
+            b.prior.clone(),
+        )
+    };
+
+    if M_KEYPRE != mode {
+        errs_push(inj, keyonlymsg("$MATCH", &path));
+        return Value::Noval;
+    }
+
+    let matchtm = lookup(&parent, &Value::str(key));
+    let pkey = path
+        .get(path.len().saturating_sub(2))
+        .cloned()
+        .unwrap_or_default();
+    let tval = get_prop(&dparent, &Value::str(pkey), Value::Noval);
+    let field = format!(
+        "The $MATCH validator at field {}",
+        pathify(&path_value(&path), Some(1), Some(1))
+    );
+
+    Injection::setval(inj, Value::Noval, None);
+
+    // Patterns name keys, so the map is closed even when they find none.
+    if let Some(p) = prior {
+        p.borrow_mut().named = true;
+    }
+
+    if !is_map(&matchtm) {
+        errs_push(inj, format!("{field} must be a map of patterns."));
+        return Value::Noval;
+    }
+
+    let pats = keysof_vec(&matchtm);
+    let mut likes: Vec<String> = Vec::new();
+    for pat in &pats {
+        let patval = Value::str(pat.clone());
+        let Some(like) = likere(&patval) else {
+            errs_push(inj, format!("{field} has an invalid pattern: {pat}."));
+            return Value::Noval;
+        };
+        likes.push(like.to_string());
+    }
+
+    if is_map(&tval) {
+        for ckey in ownkeys(inj, &tval) {
+            if keys.borrow().contains(&ckey) {
+                continue;
+            }
+
+            let mut found: Vec<Value> = Vec::new();
+            for (p_i, pat) in pats.iter().enumerate() {
+                if re_test(&likes[p_i], &ckey) {
+                    found.push(clone(&lookup(&matchtm, &Value::str(pat.clone()))));
+                }
+            }
+
+            if !found.is_empty() {
+                let placed = if 1 == found.len() {
+                    found.remove(0)
+                } else {
+                    flatten(
+                        &Value::list(vec![
+                            Value::list(vec![Value::str("`$ALL`")]),
+                            Value::list(found),
+                        ]),
+                        None,
+                    )
+                };
+                set_prop(parent.clone(), &Value::str(ckey.clone()), placed);
+                keys.borrow_mut().push(ckey);
+            }
+        }
+    }
+
+    Value::Noval
+}
+
+// Definitions a $REF can name, which the data is never matched against:
+// { '`$DEFS`': { name: spec, ... } }.
+fn validate_defs(inj: &Inj, _v: &Value, _r: &str, _store: &Value) -> Value {
+    let (mode, path) = {
+        let b = inj.borrow();
+        (b.mode, b.path.clone())
+    };
+
+    if M_KEYPRE != mode {
+        errs_push(inj, keyonlymsg("$DEFS", &path));
+        return Value::Noval;
+    }
+
+    Injection::setval(inj, Value::Noval, None);
+    Value::Noval
+}
+
+fn keyonlymsg(name: &str, path: &[String]) -> String {
+    format!(
+        "The {name} validator at field {} must be a key of a map.",
+        pathify(&path_value(path), Some(1), None)
+    )
+}
+
+// A spec as an error message shows it.
+fn specdesc(spec: &Value) -> String {
+    R_TRANSFORM_NAME
+        .replace_all(
+            &stringify(spec, None, false),
+            |caps: &crate::re::Captures<'_>| caps[1].to_lowercase(),
+        )
+        .to_string()
+}
+
+// The number of a list's items that a spec admits is within a count:
+// ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+fn validate_contains(inj: &Inj, _v: &Value, _r: &str, store: &Value) -> Value {
+    validateitems(inj, store, "$CONTAINS")
+}
+
+// No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+// its map items hold equal values there: ['`$UNIQUE`', key].
+fn validate_unique(inj: &Inj, _v: &Value, _r: &str, store: &Value) -> Value {
+    validateitems(inj, store, "$UNIQUE")
+}
+
+// The list directives that read a list's items.
+fn validateitems(inj: &Inj, store: &Value, name: &str) -> Value {
+    let (mode, parent, key_i) = {
+        let b = inj.borrow();
+        (b.mode, b.parent.clone(), b.key_i)
+    };
+    if M_VAL != mode {
+        return Value::Noval;
+    }
+    if !is_list(&parent) || 0 != key_i {
+        let path = inj.borrow().path.clone();
+        errs_push(
+            inj,
+            format!(
+                "The {name} validator at field {} must be the first element of an array.",
+                pathify(&path_value(&path), Some(1), Some(1))
+            ),
+        );
+        return Value::Noval;
+    }
+
+    let cval = slotval(inj);
+
+    let keylen = inj.borrow().keys.borrow().len() as i64;
+    inj.borrow_mut().key_i = keylen;
+
+    // As for the counting directives: SKIP keeps inject off the detached list.
+    Injection::setval(inj, cval.clone(), Some(2));
+
+    {
+        let mut b = inj.borrow_mut();
+        let n = b.path.len();
+        b.path.truncate(n.saturating_sub(1));
+    }
+    let path = inj.borrow().path.clone();
+
+    let field = format!(
+        "The {name} validator at field {}",
+        pathify(&path_value(&path), Some(1), None)
+    );
+    let nargs = size(&parent) - 1;
+    let contains = "$CONTAINS" == name;
+
+    if if contains { 2 != nargs } else { 1 < nargs } {
+        errs_push(
+            inj,
+            format!(
+                "{field}{}",
+                if contains {
+                    " must have a count and one spec."
+                } else {
+                    " must have at most one key."
+                }
+            ),
+        );
+        return Value::skip();
+    }
+
+    let arg = lookup(&parent, &Value::Num(1.0));
+    let numitems = if is_list(&cval) { size(&cval) } else { 0 };
+    let (lo, hi, countdesc) = if contains {
+        nofcount(&arg, numitems)
+    } else {
+        (0, 0, Some(String::new()))
+    };
+    let validarg = if contains {
+        countdesc.is_some()
+    } else {
+        0 == nargs || matches!(&arg, Value::Str(s) if !s.is_empty())
+    };
+
+    if !validarg {
+        errs_push(
+            inj,
+            format!(
+                "{field} has an invalid {}: {}.",
+                if contains { "count" } else { "key" },
+                stringify(&arg, None, false)
+            ),
+        );
+        return Value::skip();
+    }
+
+    if !is_list(&cval) {
+        errs_push(inj, invalid_type_msg(&path, "list", typify(&cval), &cval));
+        return Value::skip();
+    }
+
+    let item = |i: i64| lookup(&cval, &Value::Num(i as f64));
+
+    if contains {
+        let tval = lookup(&parent, &Value::Num(2.0));
+
+        let mut admitted: i64 = 0;
+        for i_i in 0..numitems {
+            let left = numitems - i_i;
+
+            // Stop once the items left cannot change the verdict.
+            if hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi) {
+                break;
+            }
+
+            if admits(&item(i_i), &tval, inj, store, None) {
+                admitted += 1;
+            }
+        }
+
+        if admitted < lo || hi < admitted {
+            let needtype = format!(
+                "a list containing {} of {}",
+                countdesc.unwrap_or_default(),
+                specdesc(&tval)
+            );
+            errs_push(
+                inj,
+                invalid_type_msg(&path, &needtype, typify(&cval), &cval),
+            );
+        }
+
+        return Value::skip();
+    }
+
+    // The values to compare, and the item each came from. With a key, an item
+    // that lacks it is not compared.
+    let ukey = if 0 == nargs { None } else { arg.as_str() };
+    let mut uvals: Vec<Value> = Vec::new();
+    let mut uitems: Vec<i64> = Vec::new();
+    for i_i in 0..numitems {
+        let it = item(i_i);
+        match ukey {
+            None => {
+                uvals.push(it);
+                uitems.push(i_i);
+            }
+            Some(_) if !is_map(&it) => {
+                let mut ipath = path.clone();
+                ipath.push(str_key(Value::Num(i_i as f64)));
+                errs_push(inj, invalid_type_msg(&ipath, "map", typify(&it), &it));
+            }
+            Some(k) => {
+                let uval = lookup(&it, &Value::str(k));
+                if !uval.is_noval() {
+                    uvals.push(uval);
+                    uitems.push(i_i);
+                }
+            }
+        }
+    }
+
+    for b_i in 1..uvals.len() {
+        for a_i in 0..b_i {
+            if deepequal(&uvals[a_i], &uvals[b_i]) {
+                errs_push(
+                    inj,
+                    format!(
+                        "Expected unique {} at field {}, but {} and {} are both: {}.",
+                        ukey.unwrap_or("items"),
+                        pathify(&path_value(&path), Some(1), None),
+                        uitems[a_i],
+                        uitems[b_i],
+                        stringify(&uvals[b_i], None, false)
+                    ),
+                );
+                return Value::skip();
+            }
+        }
+    }
+
+    Value::skip()
+}
+
+// The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+// condition admits the value. The condition is read as a select query is.
+fn validate_if(inj: &Inj, _v: &Value, _r: &str, store: &Value) -> Value {
+    let (mode, parent, key_i, prior) = {
+        let b = inj.borrow();
+        (b.mode, b.parent.clone(), b.key_i, b.prior.clone())
+    };
+    if M_VAL != mode {
+        return Value::Noval;
+    }
+
+    let prior = match prior {
+        Some(p) if is_list(&parent) && 0 == key_i => p,
+        _ => {
+            let path = inj.borrow().path.clone();
+            errs_push(
+                inj,
+                format!(
+                    "The $IF validator at field {} must be the first element of an array.",
+                    pathify(&path_value(&path), Some(1), Some(1))
+                ),
+            );
+            return Value::Noval;
+        }
+    };
+
+    let cval = slotval(inj);
+    let nargs = size(&parent) - 1;
+
+    let keylen = inj.borrow().keys.borrow().len() as i64;
+    inj.borrow_mut().key_i = keylen;
+
+    if !(2..=3).contains(&nargs) {
+        Injection::setval(inj, cval, Some(2));
+        let path = inj.borrow().path.clone();
+        errs_push(
+            inj,
+            format!(
+                "The $IF validator at field {} must have a condition, a spec, and at most one other spec.",
+                pathify(&path_value(&path), Some(1), Some(1))
+            ),
+        );
+        return Value::skip();
+    }
+
+    let admitted = admitsquery(&cval, &lookup(&parent, &Value::Num(1.0)), inj, store);
+
+    // Without an else, a value the condition refuses stands as it is.
+    if !admitted && 2 == nargs {
+        Injection::setval(inj, cval, Some(2));
+        return Value::skip();
+    }
+
+    let branch = clone(&lookup(
+        &parent,
+        &Value::Num(if admitted { 2.0 } else { 3.0 }),
+    ));
+
+    // The branch takes this list's place and is validated there. Neither this
+    // pass nor this element leaves a value for modify to check.
+    prior.borrow_mut().modify = None;
+
+    let isroot = prior.borrow().prior.is_none();
+    if isroot {
+        // A root has no enclosing loop to inject the branch, so validate it here.
+        let vstore = merge(
+            &Value::list(vec![Value::empty_map(), store.clone()]),
+            Some(1),
+        );
+        set_prop(vstore.clone(), &Value::str(S_DTOP), cval.clone());
+        let (errs, meta) = {
+            let b = inj.borrow();
+            (b.errs.clone(), b.meta.clone())
+        };
+        let vd = InjectDef {
+            extra: Some(vstore),
+            errs: Some(errs),
+            meta: Some(meta),
+            ..Default::default()
+        };
+        let out = validate(&cval, &branch, Some(&vd)).unwrap_or(Value::Noval);
+        Injection::setval(inj, out, Some(2));
+    } else {
+        Injection::setval(inj, branch, Some(2));
+        prior.borrow_mut().key_i -= 1;
+    }
+
+    Value::skip()
+}
+
 /// `_validation` — the modify hook installed by `validate` (runs after the
 /// per-key special commands).
 fn validation_modify(pval: &Value, key: &Value, parent: &Value, inj: &Inj, _store: &Value) {
@@ -2601,7 +3033,7 @@ fn validation_modify(pval: &Value, key: &Value, parent: &Value, inj: &Inj, _stor
             );
             return;
         }
-        let ckeys = keysof_vec(&cval);
+        let ckeys = ownkeys(inj, &cval);
         let pkeys = keysof_vec(pval);
         let open = matches!(
             get_prop(pval, &Value::str(S_BOPEN), Value::Noval),
@@ -2747,6 +3179,12 @@ pub fn validate(
     vmap.insert("$RANGE".to_string(), Value::func(validate_range));
     vmap.insert("$LIKE".to_string(), Value::func(validate_like));
     vmap.insert("$REST".to_string(), Value::func(validate_rest));
+    vmap.insert("$KEYS".to_string(), Value::func(validate_keys));
+    vmap.insert("$MATCH".to_string(), Value::func(validate_match));
+    vmap.insert("$CONTAINS".to_string(), Value::func(validate_contains));
+    vmap.insert("$UNIQUE".to_string(), Value::func(validate_unique));
+    vmap.insert("$IF".to_string(), Value::func(validate_if));
+    vmap.insert("$DEFS".to_string(), Value::func(validate_defs));
 
     let extra_or_empty = match &extra {
         Some(e) => e.clone(),
@@ -2849,11 +3287,16 @@ fn checknames(spec: &Value, store: &Value, path: &[String], errs: &Value, last: 
     }
 
     let restkey = "`$REST`";
-    if is_map(spec)
-        && !lookup(spec, &Value::str(restkey)).is_noval()
-        && !lookup(spec, &Value::str("`$CHILD`")).is_noval()
-    {
-        push(restmsg(path, " cannot be used with $CHILD."));
+    if is_map(spec) && !lookup(spec, &Value::str("`$CHILD`")).is_noval() {
+        if !lookup(spec, &Value::str(restkey)).is_noval() {
+            push(restmsg(path, " cannot be used with $CHILD."));
+        }
+        if !lookup(spec, &Value::str("`$MATCH`")).is_noval() {
+            push(format!(
+                "The $MATCH validator at field {} cannot be used with $CHILD.",
+                pathify(&path_value(path), None, None)
+            ));
+        }
     }
 
     let lastkey = is_list(spec).then(|| str_key(Value::Num((size(spec) - 1) as f64)));
@@ -2931,8 +3374,9 @@ fn deepequal(a: &Value, b: &Value) -> bool {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-fn keeps(val: &Value, out: &Value) -> bool {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+fn keeps(val: &Value, out: &Value, tagged: bool) -> bool {
     if val.is_noval() {
         return true;
     }
@@ -2943,14 +3387,36 @@ fn keeps(val: &Value, out: &Value) -> bool {
     }
 
     keysof_vec(val).into_iter().all(|k| {
+        if tagged && S_DKEY == k {
+            return true;
+        }
         let kv = Value::str(k);
-        keeps(&lookup(val, &kv), &lookup(out, &kv))
+        keeps(&lookup(val, &kv), &lookup(out, &kv), false)
     })
+}
+
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
+fn ownkeys(inj: &Inj, val: &Value) -> Vec<String> {
+    let keys = keysof_vec(val);
+    let meta = inj.borrow().meta.clone();
+    if tagged(&meta, val) {
+        keys.into_iter().filter(|k| S_DKEY != k).collect()
+    } else {
+        keys
+    }
+}
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+fn tagged(meta: &Value, val: &Value) -> bool {
+    let record = get_prop(meta, &Value::str(S_BKEY), Value::Noval);
+    !record.is_noval() && has_key(val, &Value::str(S_DKEY)) && deepequal(val, &record)
 }
 
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
-fn admits(val: &Value, spec: &Value, inj: &Inj, store: &Value) -> bool {
+fn admits(val: &Value, spec: &Value, inj: &Inj, store: &Value, meta: Option<&Value>) -> bool {
     let terrs = Value::empty_list();
 
     let vstore = match merge(
@@ -2962,17 +3428,35 @@ fn admits(val: &Value, spec: &Value, inj: &Inj, store: &Value) -> bool {
     };
     set_prop(vstore.clone(), &Value::str(S_DTOP), val.clone());
 
-    let meta = inj.borrow().meta.clone();
+    let meta = match meta {
+        Some(m) => m.clone(),
+        None => inj.borrow().meta.clone(),
+    };
     let vd = InjectDef {
         extra: Some(vstore),
         errs: Some(terrs.clone()),
-        meta: Some(meta),
+        meta: Some(meta.clone()),
         ..Default::default()
     };
     let out = validate(val, spec, Some(&vd)).unwrap_or(Value::Noval);
 
     let terrlen = terrs.as_list().map(|l| l.borrow().len()).unwrap_or(0);
-    0 == terrlen && keeps(val, &out)
+    0 == terrlen && keeps(val, &out, tagged(&meta, val))
+}
+
+// A condition admits a value as a select query would: its maps are open and
+// its literals are what the value has to equal.
+fn admitsquery(val: &Value, cond: &Value, inj: &Inj, store: &Value) -> bool {
+    let query = clone(cond);
+    openquery(&query);
+
+    let meta = merge(
+        &Value::list(vec![Value::empty_map(), inj.borrow().meta.clone()]),
+        Some(1),
+    );
+    set_prop(meta.clone(), &Value::str(S_BEXACT), Value::Bool(true));
+
+    admits(val, &query, inj, store, Some(&meta))
 }
 
 // The bounds of a $NOF count, and the words for it, which are absent when
@@ -3305,6 +3789,9 @@ pub fn select(children: &Value, query: &Value) -> Value {
 
     let mut results: Vec<Value> = Vec::new();
     for child in &child_list {
+        // The record whose $KEY is the tag, and no key of its own.
+        set_prop(meta.clone(), &Value::str(S_BKEY), child.clone());
+
         let errs = Value::empty_list();
         let vd = InjectDef {
             errs: Some(errs.clone()),
@@ -3326,19 +3813,27 @@ pub fn select(children: &Value, query: &Value) -> Value {
 
 // Open every map in a select query, so a child may hold keys the query does
 // not name, but leave a directive's literals as written: what $EXACT
-// compares, and the count or bound of $NOF, $LEN and $RANGE.
+// compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+// maps $MATCH and $DEFS hold are not specs, though their members are.
 fn openquery(q: &Value) {
     if is_map(q) {
         let cur = get_prop(q, &Value::str(S_BOPEN), Value::Bool(true));
         set_prop(q.clone(), &Value::str(S_BOPEN), cur);
-        for (_, v) in items_vec(q) {
-            openquery(&v);
+        for (key, v) in items_vec(q) {
+            let holder = ("`$MATCH`" == key || "`$DEFS`" == key) && is_map(&v);
+            if holder {
+                for (_, hv) in items_vec(&v) {
+                    openquery(&hv);
+                }
+            } else {
+                openquery(&v);
+            }
         }
     } else if let Value::List(l) = q {
         let elems = l.borrow().clone();
         let head = elems.first().and_then(Value::as_str);
         let exact = Some(S_BEXACT) == head;
-        let bounded = matches!(head, Some("`$NOF`" | "`$LEN`" | "`$RANGE`"));
+        let bounded = matches!(head, Some("`$NOF`" | "`$LEN`" | "`$RANGE`" | "`$CONTAINS`"));
         for (i, v) in elems.iter().enumerate() {
             if 0 == i || !(exact || (bounded && 1 == i)) {
                 openquery(v);

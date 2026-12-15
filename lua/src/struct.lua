@@ -257,6 +257,7 @@ local _slotval
 local _deepequal
 local _keeps
 local _admits
+local _ownkeys
 local _nofcount
 local _openquery
 local stringify
@@ -2887,7 +2888,7 @@ local function validate_CHILD(inj)
       return NONE
     end
 
-    local ckeys = keysof(tval)
+    local ckeys = _ownkeys(inj, tval)
     for _, ckey in ipairs(ckeys) do
       setprop(parent, ckey, clone(childtm))
 
@@ -2962,7 +2963,7 @@ local function validate_REST(inj)
     local tval = denoval(getprop(inj.dparent, getelem(path, -2)))
 
     if ismap(tval) then
-      for _, ckey in ipairs(keysof(tval)) do
+      for _, ckey in ipairs(_ownkeys(inj, tval)) do
         if not _includes(keys, ckey) then
           setprop(parent, ckey, clone(resttm))
           table.insert(keys, ckey)
@@ -3365,7 +3366,8 @@ local function _validatebound(inj, store, name)
   local inbound
   if islen then
     -- utf8.len fails on invalid UTF-8, which then counts its bytes.
-    local len = S_string == type(cval) and utf8.len(cval) or size(cval)
+    local len = S_string == type(cval) and utf8.len(cval)
+      or size(ismap(cval) and _ownkeys(inj, cval) or cval)
     inbound = lo <= len and (-1 == hi or len <= hi)
   elseif islike then
     inbound = re_test(like, cval)
@@ -3439,7 +3441,7 @@ _validation = function(pval, key, parent, inj)
       return
     end
 
-    local ckeys = keysof(cval)
+    local ckeys = _ownkeys(inj, cval)
     local pkeys = keysof(pval)
 
     -- Only a spec written as {} is open, even if named keys resolved away.
@@ -3501,99 +3503,451 @@ _validation = function(pval, key, parent, inj)
   end
 end
 
--- Validate a data structure against a shape specification.  The shape
--- specification follows the "by example" principle.  Plain data in
--- the shape is treated as default values that also specify the
--- required type.  Thus shape {a=1} validates {a=2}, since the types
--- (number) match, but not {a='A'}.  Shape {a=1} against data {}
--- returns {a=1} as a=1 is the default value of the a key.  Special
--- validation commands (in the same syntax as transform) are also
--- provided to specify required values.  Thus shape {a='`$STRING`'}
--- validates {a='A'} but not {a=1}. Empty map or list means the node
--- is open, and if missing an empty default is inserted.
--- @param data (any) Source data to validate
--- @param spec (any) Validation specification
--- @param extra (any) Additional custom checks
--- @param collecterrs (table) Optional array to collect error messages
--- @return (any) The validated data
-validate = function(data, spec, injdef)
-  local extra = injdef and injdef.extra or nil
+-- A block, so that its locals stay within the main chunk's limit of 200.
+do
+  -- A condition admits a value as a select query would: its maps are open and
+  -- its literals are what the value has to equal.
+  local function _admitsquery(val, cond, inj, store)
+    local query = clone(cond)
+    _openquery(query)
 
-  local collect = injdef ~= nil and injdef.errs ~= nil
-  local errs = (injdef and injdef.errs) or {}
-  setmetatable(errs, { __jsontype = "array" })
+    local meta = merge({ {}, inj.meta }, 1)
+    setprop(meta, S_BEXACT, true)
 
-  local top = getprop(extra, S_DTOP)
-  local store = merge({
-    {
-      -- Remove the transform commands.
-      ["$DELETE"] = false,
-      ["$COPY"] = false,
-      ["$KEY"] = false,
-      ["$META"] = false,
-      ["$MERGE"] = false,
-      ["$EACH"] = false,
-      ["$PACK"] = false,
-
-      -- Validation functions
-      ["$STRING"] = validate_STRING,
-      ["$NUMBER"] = validate_TYPE,
-      ["$INTEGER"] = validate_TYPE,
-      ["$DECIMAL"] = validate_TYPE,
-      ["$BOOLEAN"] = validate_TYPE,
-      ["$NULL"] = validate_TYPE,
-      ["$NIL"] = validate_TYPE,
-      ["$MAP"] = validate_TYPE,
-      ["$LIST"] = validate_TYPE,
-      ["$FUNCTION"] = validate_TYPE,
-      ["$INSTANCE"] = validate_TYPE,
-      ["$ANY"] = validate_ANY,
-      ["$CHILD"] = validate_CHILD,
-      ["$EXACT"] = validate_EXACT,
-      ["$NOF"] = validate_NOF,
-      ["$ALL"] = validate_ALL,
-      ["$LEN"] = validate_LEN,
-      ["$RANGE"] = validate_RANGE,
-      ["$LIKE"] = validate_LIKE,
-      ["$REST"] = validate_REST,
-    },
-
-    getdef(extra, {}),
-
-    -- A special top level value to collect errors.
-    {
-      ["$ERRS"] = errs,
-    },
-  }, 1)
-  _keeptop(store, top)
-
-  local meta = (injdef and injdef.meta) or {}
-  setprop(meta, S_BEXACT, getprop(meta, S_BEXACT, false))
-
-  -- A spec that names an unknown checker validates nothing.
-  local numerrs = size(errs)
-  _checknames(spec, store, setmetatable({}, { __jsontype = "array" }), errs)
-
-  local out
-  if numerrs < size(errs) then
-    out = clone(data)
-  else
-    out = transform(data, spec, {
-      meta = meta,
-      extra = store,
-      modify = _validation,
-      handler = _validatehandler,
-      errs = errs,
-    })
+    return _admits(val, query, inj, store, meta)
   end
 
-  local generr = (0 < size(errs) and not collect)
-
-  if generr then
-    error(table.concat(errs, " | "))
+  local function _keyonlymsg(name, path)
+    return "The "
+      .. name
+      .. " validator at field "
+      .. pathify(path, 1)
+      .. " must be a key of a map."
   end
 
-  return out
+  -- A spec as an error message shows it.
+  local function _specdesc(spec)
+    return (stringify(spec):gsub("`%$([A-Z]+)`", string.lower))
+  end
+
+  -- Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+  local function validate_KEYS(inj, _val, _ref, store)
+    local mode, key, parent, path = inj.mode, inj.key, inj.parent, inj.path
+
+    if M_KEYPRE ~= mode then
+      table.insert(inj.errs, _keyonlymsg("$KEYS", path))
+      return NONE
+    end
+
+    local keyspec = getprop(parent, key)
+    local tval = denoval(getprop(inj.dparent, getelem(path, -2)))
+
+    if ismap(tval) then
+      for _, ckey in ipairs(_ownkeys(inj, tval)) do
+        if not _admits(ckey, keyspec, inj, store) then
+          table.insert(
+            inj.errs,
+            "Expected key "
+              .. ckey
+              .. " at field "
+              .. pathify(path, 1, 1)
+              .. " to match "
+              .. _specdesc(keyspec)
+              .. "."
+          )
+        end
+      end
+    end
+
+    inj:setval(NONE)
+    return NONE
+  end
+
+  -- The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+  -- Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+  local function validate_MATCH(inj)
+    local mode, key, parent, keys, path = inj.mode, inj.key, inj.parent, inj.keys, inj.path
+
+    if M_KEYPRE ~= mode then
+      table.insert(inj.errs, _keyonlymsg("$MATCH", path))
+      return NONE
+    end
+
+    local matchtm = getprop(parent, key)
+    local tval = denoval(getprop(inj.dparent, getelem(path, -2)))
+    local field = "The $MATCH validator at field " .. pathify(path, 1, 1)
+
+    inj:setval(NONE)
+
+    -- Patterns name keys, so the map is closed even when they find none.
+    inj.prior.named = true
+
+    if not ismap(matchtm) then
+      table.insert(inj.errs, field .. " must be a map of patterns.")
+      return NONE
+    end
+
+    local pats = keysof(matchtm)
+    local likes = {}
+    for _, pat in ipairs(pats) do
+      local like = _likere(pat)
+      if NONE == like then
+        table.insert(inj.errs, field .. " has an invalid pattern: " .. pat .. ".")
+        return NONE
+      end
+      table.insert(likes, like)
+    end
+
+    if ismap(tval) then
+      for _, ckey in ipairs(_ownkeys(inj, tval)) do
+        if not _includes(keys, ckey) then
+          local found = setmetatable({}, { __jsontype = "array" })
+          for pI = 1, size(pats) do
+            if re_test(likes[pI], ckey) then
+              table.insert(found, clone(getprop(matchtm, pats[pI])))
+            end
+          end
+
+          if 0 < size(found) then
+            setprop(parent, ckey, 1 == size(found) and found[1] or flatten({ { "`$ALL`" }, found }))
+            table.insert(keys, ckey)
+          end
+        end
+      end
+    end
+
+    return NONE
+  end
+
+  -- Definitions a $REF can name, which the data is never matched against:
+  -- { '`$DEFS`': { name: spec, ... } }.
+  local function validate_DEFS(inj)
+    if M_KEYPRE ~= inj.mode then
+      table.insert(inj.errs, _keyonlymsg("$DEFS", inj.path))
+      return NONE
+    end
+
+    inj:setval(NONE)
+    return NONE
+  end
+
+  -- The list directives that read a list's items.
+  local function _validateitems(inj, store, name)
+    local mode, parent, keyI = inj.mode, inj.parent, inj.keyI
+
+    if M_VAL ~= mode then
+      return NONE
+    end
+
+    if not islist(parent) or 0 ~= keyI then
+      table.insert(
+        inj.errs,
+        "The "
+          .. name
+          .. " validator at field "
+          .. pathify(inj.path, 1, 1)
+          .. " must be the first element of an array."
+      )
+      return NONE
+    end
+
+    local cval = _slotval(inj)
+
+    inj.keyI = size(inj.keys)
+
+    -- As for the counting directives: SKIP keeps inject off the detached list.
+    inj:setval(cval, 2)
+
+    inj.path = slice(inj.path, -1)
+
+    local field = "The " .. name .. " validator at field " .. pathify(inj.path, 1)
+    local nargs = size(parent) - 1
+    local contains = "$CONTAINS" == name
+
+    if (contains and 2 ~= nargs) or (not contains and 1 < nargs) then
+      table.insert(
+        inj.errs,
+        field .. (contains and " must have a count and one spec." or " must have at most one key.")
+      )
+      return SKIP
+    end
+
+    local arg = getprop(parent, 1)
+    local numitems = islist(cval) and size(cval) or 0
+    local lo, hi, countdesc = 0, 0, S_MT
+    if contains then
+      lo, hi, countdesc = _nofcount(arg, numitems)
+    end
+    local validarg
+    if contains then
+      validarg = NONE ~= countdesc
+    else
+      validarg = 0 == nargs or (S_string == type(arg) and S_MT ~= arg)
+    end
+
+    if not validarg then
+      table.insert(
+        inj.errs,
+        field
+          .. " has an invalid "
+          .. (contains and "count" or "key")
+          .. ": "
+          .. stringify(arg)
+          .. "."
+      )
+      return SKIP
+    end
+
+    if not islist(cval) then
+      table.insert(inj.errs, _invalidTypeMsg(inj.path, S_list, typify(cval), cval, "V0510"))
+      return SKIP
+    end
+
+    if contains then
+      local tval = getprop(parent, 2)
+
+      local admitted = 0
+      for iI = 0, numitems - 1 do
+        local left = numitems - iI
+
+        -- Stop once the items left cannot change the verdict.
+        if hi < admitted or admitted + left < lo or (lo <= admitted and admitted + left <= hi) then
+          break
+        end
+
+        if _admits(cval[iI + 1], tval, inj, store) then
+          admitted = admitted + 1
+        end
+      end
+
+      if admitted < lo or hi < admitted then
+        local needtype = "a list containing " .. countdesc .. " of " .. _specdesc(tval)
+        table.insert(inj.errs, _invalidTypeMsg(inj.path, needtype, typify(cval), cval, "V0520"))
+      end
+
+      return SKIP
+    end
+
+    -- The values to compare, and the item each came from. With a key, an item
+    -- that lacks it is not compared.
+    local ukey = 0 == nargs and NONE or arg
+    local uvals = {}
+    local uitems = {}
+    for iI = 0, numitems - 1 do
+      local item = cval[iI + 1]
+      if NONE == ukey then
+        table.insert(uvals, item)
+        table.insert(uitems, iI)
+      elseif not ismap(item) then
+        local ipath = flatten({ inj.path, strkey(iI) })
+        table.insert(inj.errs, _invalidTypeMsg(ipath, S_map, typify(item), item, "V0610"))
+      elseif NONE ~= getprop(item, ukey) then
+        table.insert(uvals, getprop(item, ukey))
+        table.insert(uitems, iI)
+      end
+    end
+
+    for bI = 2, #uvals do
+      for aI = 1, bI - 1 do
+        if _deepequal(uvals[aI], uvals[bI]) then
+          table.insert(
+            inj.errs,
+            "Expected unique "
+              .. (NONE == ukey and "items" or ukey)
+              .. " at field "
+              .. pathify(inj.path, 1)
+              .. ", but "
+              .. uitems[aI]
+              .. " and "
+              .. uitems[bI]
+              .. " are both: "
+              .. stringify(uvals[bI])
+              .. "."
+          )
+          return SKIP
+        end
+      end
+    end
+
+    return SKIP
+  end
+
+  -- The number of a list's items that a spec admits is within a count:
+  -- ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+  local function validate_CONTAINS(inj, _val, _ref, store)
+    return _validateitems(inj, store, "$CONTAINS")
+  end
+
+  -- No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+  -- its map items hold equal values there: ['`$UNIQUE`', key].
+  local function validate_UNIQUE(inj, _val, _ref, store)
+    return _validateitems(inj, store, "$UNIQUE")
+  end
+
+  -- The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+  -- condition admits the value. The condition is read as a select query is.
+  local function validate_IF(inj, _val, _ref, store)
+    local mode, parent, keyI = inj.mode, inj.parent, inj.keyI
+
+    if M_VAL ~= mode then
+      return NONE
+    end
+
+    if not islist(parent) or 0 ~= keyI then
+      table.insert(
+        inj.errs,
+        "The $IF validator at field "
+          .. pathify(inj.path, 1, 1)
+          .. " must be the first element of an array."
+      )
+      return NONE
+    end
+
+    local cval = _slotval(inj)
+    local prior = inj.prior
+    local nargs = size(parent) - 1
+
+    inj.keyI = size(inj.keys)
+
+    if nargs < 2 or 3 < nargs then
+      inj:setval(cval, 2)
+      table.insert(
+        inj.errs,
+        "The $IF validator at field "
+          .. pathify(inj.path, 1, 1)
+          .. " must have a condition, a spec, and at most one other spec."
+      )
+      return SKIP
+    end
+
+    local admitted = _admitsquery(cval, getprop(parent, 1), inj, store)
+
+    -- Without an else, a value the condition refuses stands as it is.
+    if not admitted and 2 == nargs then
+      inj:setval(cval, 2)
+      return SKIP
+    end
+
+    local branch = clone(getprop(parent, admitted and 2 or 3))
+
+    -- The branch takes this list's place and is validated there. Neither this
+    -- pass nor this element leaves a value for modify to check.
+    prior.modify = NONE
+
+    if NONE == prior.prior then
+      -- A root has no enclosing loop to inject the branch, so validate it here.
+      local vstore = merge({ {}, store }, 1)
+      vstore["$TOP"] = cval
+      local out = validate(cval, branch, { extra = vstore, errs = inj.errs, meta = inj.meta })
+      inj:setval(out, 2)
+    else
+      inj:setval(branch, 2)
+      prior.keyI = prior.keyI - 1
+    end
+
+    return SKIP
+  end
+
+  -- Validate a data structure against a shape specification.  The shape
+  -- specification follows the "by example" principle.  Plain data in
+  -- the shape is treated as default values that also specify the
+  -- required type.  Thus shape {a=1} validates {a=2}, since the types
+  -- (number) match, but not {a='A'}.  Shape {a=1} against data {}
+  -- returns {a=1} as a=1 is the default value of the a key.  Special
+  -- validation commands (in the same syntax as transform) are also
+  -- provided to specify required values.  Thus shape {a='`$STRING`'}
+  -- validates {a='A'} but not {a=1}. Empty map or list means the node
+  -- is open, and if missing an empty default is inserted.
+  -- @param data (any) Source data to validate
+  -- @param spec (any) Validation specification
+  -- @param extra (any) Additional custom checks
+  -- @param collecterrs (table) Optional array to collect error messages
+  -- @return (any) The validated data
+  validate = function(data, spec, injdef)
+    local extra = injdef and injdef.extra or nil
+
+    local collect = injdef ~= nil and injdef.errs ~= nil
+    local errs = (injdef and injdef.errs) or {}
+    setmetatable(errs, { __jsontype = "array" })
+
+    local top = getprop(extra, S_DTOP)
+    local store = merge({
+      {
+        -- Remove the transform commands.
+        ["$DELETE"] = false,
+        ["$COPY"] = false,
+        ["$KEY"] = false,
+        ["$META"] = false,
+        ["$MERGE"] = false,
+        ["$EACH"] = false,
+        ["$PACK"] = false,
+
+        -- Validation functions
+        ["$STRING"] = validate_STRING,
+        ["$NUMBER"] = validate_TYPE,
+        ["$INTEGER"] = validate_TYPE,
+        ["$DECIMAL"] = validate_TYPE,
+        ["$BOOLEAN"] = validate_TYPE,
+        ["$NULL"] = validate_TYPE,
+        ["$NIL"] = validate_TYPE,
+        ["$MAP"] = validate_TYPE,
+        ["$LIST"] = validate_TYPE,
+        ["$FUNCTION"] = validate_TYPE,
+        ["$INSTANCE"] = validate_TYPE,
+        ["$ANY"] = validate_ANY,
+        ["$CHILD"] = validate_CHILD,
+        ["$EXACT"] = validate_EXACT,
+        ["$NOF"] = validate_NOF,
+        ["$ALL"] = validate_ALL,
+        ["$LEN"] = validate_LEN,
+        ["$RANGE"] = validate_RANGE,
+        ["$LIKE"] = validate_LIKE,
+        ["$REST"] = validate_REST,
+        ["$KEYS"] = validate_KEYS,
+        ["$MATCH"] = validate_MATCH,
+        ["$CONTAINS"] = validate_CONTAINS,
+        ["$UNIQUE"] = validate_UNIQUE,
+        ["$IF"] = validate_IF,
+        ["$DEFS"] = validate_DEFS,
+      },
+
+      getdef(extra, {}),
+
+      -- A special top level value to collect errors.
+      {
+        ["$ERRS"] = errs,
+      },
+    }, 1)
+    _keeptop(store, top)
+
+    local meta = (injdef and injdef.meta) or {}
+    setprop(meta, S_BEXACT, getprop(meta, S_BEXACT, false))
+
+    -- A spec that names an unknown checker validates nothing.
+    local numerrs = size(errs)
+    _checknames(spec, store, setmetatable({}, { __jsontype = "array" }), errs)
+
+    local out
+    if numerrs < size(errs) then
+      out = clone(data)
+    else
+      out = transform(data, spec, {
+        meta = meta,
+        extra = store,
+        modify = _validation,
+        handler = _validatehandler,
+        errs = errs,
+      })
+    end
+
+    local generr = (0 < size(errs) and not collect)
+
+    if generr then
+      error(table.concat(errs, " | "))
+    end
+
+    return out
+  end
 end
 
 -- Select query operators
@@ -3770,9 +4124,10 @@ local function select_fn(children, query)
   end
 
   local results = setmetatable({}, { __jsontype = "array" })
+  local meta = { [S_BEXACT] = true }
   local injdef = {
     errs = {},
-    meta = { [S_BEXACT] = true },
+    meta = meta,
     extra = {
       ["$AND"] = select_AND,
       ["$OR"] = select_OR,
@@ -3792,6 +4147,9 @@ local function select_fn(children, query)
   for _, child in ipairs(children) do
     injdef.errs = {}
 
+    -- The record whose $KEY is the tag, and no key of its own.
+    setprop(meta, S_BKEY, child)
+
     validate(child, clone(q), injdef)
 
     if 0 == size(injdef.errs) then
@@ -3804,17 +4162,28 @@ end
 
 -- Open every map in a select query, so a child may hold keys the query does
 -- not name, but leave a directive's literals as written: what $EXACT
--- compares, and the count or bound of $NOF, $LEN and $RANGE.
+-- compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+-- maps $MATCH and $DEFS hold are not specs, though their members are.
 _openquery = function(q)
   if ismap(q) then
     setprop(q, "`$OPEN`", getprop(q, "`$OPEN`", true))
     for _, key in ipairs(keysof(q)) do
-      _openquery(q[key])
+      local holder = ("`$MATCH`" == key or "`$DEFS`" == key) and ismap(q[key])
+      if holder then
+        for _, hkey in ipairs(keysof(q[key])) do
+          _openquery(q[key][hkey])
+        end
+      else
+        _openquery(q[key])
+      end
     end
   elseif islist(q) then
     local head = q[1]
     local exact = "`$EXACT`" == head
-    local bounded = "`$NOF`" == head or "`$LEN`" == head or "`$RANGE`" == head
+    local bounded = "`$NOF`" == head
+      or "`$LEN`" == head
+      or "`$RANGE`" == head
+      or "`$CONTAINS`" == head
     for i = 1, size(q) do
       if 1 == i or not (exact or (bounded and 2 == i)) then
         _openquery(q[i])
@@ -3886,8 +4255,16 @@ _checknames = function(spec, store, path, errs, last)
   end
 
   local restkey = "`$REST`"
-  if ismap(spec) and NONE ~= getprop(spec, restkey) and NONE ~= getprop(spec, "`$CHILD`") then
-    table.insert(errs, _restmsg(path, " cannot be used with $CHILD."))
+  if ismap(spec) and NONE ~= getprop(spec, "`$CHILD`") then
+    if NONE ~= getprop(spec, restkey) then
+      table.insert(errs, _restmsg(path, " cannot be used with $CHILD."))
+    end
+    if NONE ~= getprop(spec, "`$MATCH`") then
+      table.insert(
+        errs,
+        "The $MATCH validator at field " .. pathify(path) .. " cannot be used with $CHILD."
+      )
+    end
   end
 
   local lastkey = islist(spec) and strkey(size(spec) - 1) or NONE
@@ -3966,8 +4343,9 @@ _deepequal = function(a, b)
 end
 
 -- Every member val has is in out, unchanged. A member only out has is a
--- default the spec supplied, and is ignored.
-_keeps = function(val, out)
+-- default the spec supplied, and is ignored. So is the tag of a tagged
+-- record, which a closed spec passes over and does not give back.
+_keeps = function(val, out, tagged)
   if NONE == val then
     return true
   end
@@ -3977,7 +4355,7 @@ _keeps = function(val, out)
   end
 
   for _, k in ipairs(keysof(val)) do
-    if not _keeps(getprop(val, k), getprop(out, k)) then
+    if not (tagged and S_DKEY == k) and not _keeps(getprop(val, k), getprop(out, k)) then
       return false
     end
   end
@@ -3985,27 +4363,50 @@ _keeps = function(val, out)
   return true
 end
 
--- A spec admits a value when validating the value against it finds no error
--- and gives back the value as it is.
-_admits = function(val, spec, inj, store)
-  -- A Lua node holds no null, so a nil slot below the root is a missing value,
-  -- which the nested validation must see as no value: NOVAL.
-  if nil == val and NONE ~= inj.prior and NONE ~= inj.prior.prior then
-    val = NOVAL
+-- A block, so that its locals stay within the main chunk's limit of 200.
+do
+  -- A value is the record select tagged when it equals the one meta holds.
+  -- No part of a record equals the whole, so a map inside it never is.
+  local function _tagged(meta, val)
+    local record = getprop(meta, S_BKEY)
+    return NONE ~= record and haskey(val, S_DKEY) and _deepequal(val, record)
   end
 
-  local terrs = setmetatable({}, { __jsontype = "array" })
+  -- The keys of a data map that are its own. The $KEY that select tags a
+  -- record with is not one of the record's, though a query can still name it.
+  _ownkeys = function(inj, val)
+    local keys = keysof(val)
+    if not _tagged(inj.meta, val) then
+      return keys
+    end
+    return filter(keys, function(entry)
+      return S_DKEY ~= entry[2]
+    end)
+  end
 
-  local vstore = merge({ {}, store }, 1)
-  vstore["$TOP"] = val
+  -- A spec admits a value when validating the value against it finds no error
+  -- and gives back the value as it is.
+  _admits = function(val, spec, inj, store, meta)
+    -- A Lua node holds no null, so a nil slot below the root is a missing value,
+    -- which the nested validation must see as no value: NOVAL.
+    if nil == val and NONE ~= inj.prior and NONE ~= inj.prior.prior then
+      val = NOVAL
+    end
 
-  local out = validate(val, spec, {
-    extra = vstore,
-    errs = terrs,
-    meta = inj.meta,
-  })
+    local terrs = setmetatable({}, { __jsontype = "array" })
 
-  return 0 == size(terrs) and _keeps(denoval(val), out)
+    local vstore = merge({ {}, store }, 1)
+    vstore["$TOP"] = val
+
+    local vmeta = getdef(meta, inj.meta)
+    local out = validate(val, spec, {
+      extra = vstore,
+      errs = terrs,
+      meta = vmeta,
+    })
+
+    return 0 == size(terrs) and _keeps(denoval(val), out, _tagged(vmeta, denoval(val)))
+  end
 end
 
 -- The bounds of a $NOF count, and the words for it, which are absent when

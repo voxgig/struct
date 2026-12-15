@@ -1,5 +1,5 @@
 "use strict";
-// VERSION: @voxgig/struct 0.5.1
+// VERSION: @voxgig/struct 0.5.2
 // RUN: npm test
 // RUN-SOME: npm run test-some --pattern=getpath
 var __importDefault = (this && this.__importDefault) || function (mod) {
@@ -730,6 +730,24 @@ const { equal, deepEqual, throws } = node_assert_1.default;
     });
     (0, node_test_1.test)('validate-rest', async () => {
         await runsetflags(spec.validate.rest, { null: false }, (vin) => struct.validate(vin.data, vin.spec));
+    });
+    (0, node_test_1.test)('validate-keys', async () => {
+        await runsetflags(spec.validate.keys, { null: false }, (vin) => struct.validate(vin.data, vin.spec));
+    });
+    (0, node_test_1.test)('validate-match', async () => {
+        await runsetflags(spec.validate.match, { null: false }, (vin) => struct.validate(vin.data, vin.spec));
+    });
+    (0, node_test_1.test)('validate-contains', async () => {
+        await runsetflags(spec.validate.contains, { null: false }, (vin) => struct.validate(vin.data, vin.spec));
+    });
+    (0, node_test_1.test)('validate-unique', async () => {
+        await runsetflags(spec.validate.unique, { null: false }, (vin) => struct.validate(vin.data, vin.spec));
+    });
+    (0, node_test_1.test)('validate-if', async () => {
+        await runsetflags(spec.validate.if, { null: false }, (vin) => struct.validate(vin.data, vin.spec));
+    });
+    (0, node_test_1.test)('validate-defs', async () => {
+        await runsetflags(spec.validate.defs, { null: false }, (vin) => struct.validate(vin.data, vin.spec));
     });
     (0, node_test_1.test)('validate-unknown', async () => {
         await runsetflags(spec.validate.unknown, { null: false }, (vin) => struct.validate(vin.data, vin.spec));

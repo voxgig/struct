@@ -859,6 +859,42 @@ class TestVoxgigStruct < Minitest::Test
     })
   end
 
+  def test_validate_keys
+    @runsetflags.call(@spec['validate']['keys'], { 'null' => false }, lambda { |vin|
+      VoxgigStruct.validate(vin['data'], vin['spec'])
+    })
+  end
+
+  def test_validate_match
+    @runsetflags.call(@spec['validate']['match'], { 'null' => false }, lambda { |vin|
+      VoxgigStruct.validate(vin['data'], vin['spec'])
+    })
+  end
+
+  def test_validate_contains
+    @runsetflags.call(@spec['validate']['contains'], { 'null' => false }, lambda { |vin|
+      VoxgigStruct.validate(vin['data'], vin['spec'])
+    })
+  end
+
+  def test_validate_unique
+    @runsetflags.call(@spec['validate']['unique'], { 'null' => false }, lambda { |vin|
+      VoxgigStruct.validate(vin['data'], vin['spec'])
+    })
+  end
+
+  def test_validate_if
+    @runsetflags.call(@spec['validate']['if'], { 'null' => false }, lambda { |vin|
+      VoxgigStruct.validate(vin['data'], vin['spec'])
+    })
+  end
+
+  def test_validate_defs
+    @runsetflags.call(@spec['validate']['defs'], { 'null' => false }, lambda { |vin|
+      VoxgigStruct.validate(vin['data'], vin['spec'])
+    })
+  end
+
   def test_validate_unknown
     @runsetflags.call(@spec['validate']['unknown'], { 'null' => false }, lambda { |vin|
       VoxgigStruct.validate(vin['data'], vin['spec'])
