@@ -1857,7 +1857,11 @@ and validatebound inj store name =
          else begin
            let inbound =
              if islen then
-               let len = float_of_int (match cval with Str s -> utf8_length s | _ -> size cval) in
+               let len =
+                 float_of_int (match cval with
+                     | Str s -> utf8_length s
+                     | Map _ -> List.length (ownkeys inj cval)
+                     | _ -> size cval) in
                lo <= len && (hi = -1.0 || len <= hi)
              else if islike then (match like, cval with Some re, Str s -> Vregex.test re s | _ -> false)
              else inrange bound cval in
@@ -2155,11 +2159,17 @@ and nofcount count numtvals =
     end
   end
 
-(* The keys of a data map that are its own. The $KEY that select tags each
-   child with is not one of them, though a query can still name it. *)
+(* The keys of a data map that are its own. The $KEY that select tags a
+   record with is not one of the record's, though a query can still name it. *)
 and ownkeys inj v =
   let keys = keysof v in
-  if getprop inj.meta (Str s_bkey) = Bool true then List.filter (fun k -> k <> s_dkey) keys else keys
+  if tagged inj.meta v then List.filter (fun k -> k <> s_dkey) keys else keys
+
+(* A value is the record select tagged when it equals the one meta holds.
+   No part of a record equals the whole, so a map inside it never is. *)
+and tagged meta v =
+  let record = getprop meta (Str s_bkey) in
+  not (is_noval record) && haskey v (Str s_dkey) && deepequal v record
 
 (* A spec admits a value when validating the value against it finds no error
    and gives back the value as it is. *)
@@ -2167,10 +2177,10 @@ and admits ?meta v spec inj store =
   let terrs = empty_list () in
   let vstore = merge ~maxdepth:(Num 1.0) (lst [empty_map (); store]) in
   ignore (setprop vstore (Str s_dtop) v);
-  let idef = { (default_injdef ()) with d_extra = vstore; d_errs = terrs;
-                                        d_meta = Option.value ~default:inj.meta meta } in
+  let vmeta = Option.value ~default:inj.meta meta in
+  let idef = { (default_injdef ()) with d_extra = vstore; d_errs = terrs; d_meta = vmeta } in
   let out = validate ~inj:(IDef idef) v spec in
-  size terrs = 0 && keeps v out
+  size terrs = 0 && keeps ~tagged:(tagged vmeta v) v out
 
 (* A condition admits a value as a select query would: its maps are open and
    its literals are what the value has to equal. *)
@@ -2182,12 +2192,15 @@ and admitsquery v cond inj store =
   admits ~meta v query inj store
 
 (* Every member v has is in out, unchanged. A member only out has is a
-   default the spec supplied, and is ignored. *)
-and keeps v out =
+   default the spec supplied, and is ignored. So is the tag of a tagged
+   record, which a closed spec passes over and does not give back. *)
+and keeps ?(tagged = false) v out =
   if is_noval v then true
   else if (t_list lor t_map) land typify v = 0 || islist v <> islist out || not (isnode out) then
     deepequal v out
-  else List.for_all (fun k -> keeps (lookup_ v (Str k)) (lookup_ out (Str k))) (keysof v)
+  else
+    List.for_all (fun k -> (tagged && k = s_dkey) || keeps (lookup_ v (Str k)) (lookup_ out (Str k)))
+      (keysof v)
 
 (* JSON equality: numbers by value, lists in order, maps by key in any order. *)
 and deepequal a b =
@@ -2448,11 +2461,12 @@ and select children query =
        ("$GT", select_cmp); ("$LT", select_cmp); ("$GTE", select_cmp); ("$LTE", select_cmp); ("$LIKE", select_cmp)];
     let q = clone query in
     openquery q;
+    let meta = empty_map () in
+    ignore (setprop meta (Str s_bexact) (Bool true));
     List.iter (fun child ->
         let errs = empty_list () in
-        let meta = empty_map () in
-        ignore (setprop meta (Str s_bexact) (Bool true));
-        ignore (setprop meta (Str s_bkey) (Bool true));
+        (* The record whose $KEY is the tag, and no key of its own. *)
+        ignore (setprop meta (Str s_bkey) child);
         let idef = { (default_injdef ()) with d_errs = errs; d_meta = meta; d_extra = extra } in
         ignore (validate ~inj:(IDef idef) child (clone q));
         if size errs = 0 then ignore (setprop results (Num (float_of_int (size results))) child))
