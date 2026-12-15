@@ -776,6 +776,12 @@ Quote inside a `validate` spec, e.g. `` '`$STRING`' ``.
 | `$RANGE`    | `` ['`$RANGE`', bound, spec?] ``: a number within the bound, a map of `min` or `gt` and `max` or `lt`. |
 | `$LIKE`     | `` ['`$LIKE`', pattern, spec?] ``: a string the pattern finds, with JavaScript's `RegExp`. |
 | `$REST`     | `` '`$REST`': spec `` in a map spec checks each key it does not name; `` ['`$REST`', spec] `` as a list spec's last item checks each item after the named ones. |
+| `$KEYS`     | `` '`$KEYS`': spec `` in a map spec: every key name of the map is a string the spec admits. Neither opens nor closes the map. |
+| `$MATCH`    | `` '`$MATCH`': {pattern: spec, …} `` in a map spec: each key the spec does not name satisfies the spec of every pattern that finds it. Other keys stay closed unless `$OPEN` or `$REST`. |
+| `$CONTAINS` | `` ['`$CONTAINS`', n, spec] ``: a list in which the number of items the spec admits is within `n`, a count written as for `$NOF`. |
+| `$UNIQUE`   | `` ['`$UNIQUE`', key?] ``: a list with no two equal items, or, with a key, no two map items holding equal values at that key. |
+| `$IF`       | `` ['`$IF`', cond, then, else?] ``: a value `then` admits when `cond`, read as a `select` query, admits it, and otherwise one `else` admits, if given. |
+| `$DEFS`     | `` '`$DEFS`': {name: spec, …} `` in a map spec: specs for `$REF` to name, as `` '`$DEFS`.name' ``, never matched against the data. |
 
 A spec admits a value when validating the value against it finds no error
 and gives back every member of the value unchanged. There is no `$ONE`:

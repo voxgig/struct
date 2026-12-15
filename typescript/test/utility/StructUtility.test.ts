@@ -964,6 +964,42 @@ describe('StructUtility', async () => {
     )
   })
 
+  test('validate-keys', async () => {
+    await runsetflags(spec.validate.keys, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-match', async () => {
+    await runsetflags(spec.validate.match, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-contains', async () => {
+    await runsetflags(spec.validate.contains, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-unique', async () => {
+    await runsetflags(spec.validate.unique, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-if', async () => {
+    await runsetflags(spec.validate.if, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
+  test('validate-defs', async () => {
+    await runsetflags(spec.validate.defs, { null: false }, (vin: any) =>
+      struct.validate(vin.data, vin.spec),
+    )
+  })
+
   test('validate-unknown', async () => {
     await runsetflags(spec.validate.unknown, { null: false }, (vin: any) =>
       struct.validate(vin.data, vin.spec),

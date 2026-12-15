@@ -384,6 +384,12 @@ Quote the checker in backticks inside a `validate` spec, e.g. `` `$STRING` ``.
 | `$RANGE`    | `` ['`$RANGE`', bound, spec?] ``: the value must be a number within the bound, a map of `min` or `gt` and `max` or `lt`. |
 | `$LIKE`     | `` ['`$LIKE`', pattern, spec?] ``: the value must be a string the pattern finds, with the port's own regex engine. |
 | `$REST`     | `` '`$REST`': spec `` in a map spec checks each key the spec does not name; `` ['`$REST`', spec] `` as a list spec's last item checks each item after the named ones. |
+| `$KEYS`     | `` '`$KEYS`': spec `` in a map spec: every key name of the data map must be a string the spec admits. It neither opens nor closes the map. |
+| `$MATCH`    | `` '`$MATCH`': {pattern: spec, …} `` in a map spec: the value of each key the spec does not name must satisfy the spec of every pattern that finds the key. The map stays closed to other keys unless `$OPEN` or `$REST` opens it. |
+| `$CONTAINS` | `` ['`$CONTAINS`', n, spec] ``: the value must be a list, and the number of its items the spec admits must be within `n`, a count written as for `$NOF`. |
+| `$UNIQUE`   | `` ['`$UNIQUE`', key?] ``: the value must be a list with no two equal items, or, with a key, no two map items holding equal values at that key. |
+| `$IF`       | `` ['`$IF`', cond, then, else?] ``: the value is validated against `then` when `cond`, read as a `select` query, admits it, and otherwise against `else`, if given. |
+| `$DEFS`     | `` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF` to name, as `` '`$DEFS`.name' ``, and is never matched against the data. |
 
 A spec admits a value when validating the value against it finds no error
 and gives back every member of the value unchanged. A count of `{min: 1}`

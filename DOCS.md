@@ -316,6 +316,73 @@ never reports an unexpected key, and a null in the data is a value like any
 other. `$REST` anywhere but a list spec's last item, or beside `$CHILD`, fails
 before any data is read.
 
+### Check a map's key names
+Header names and extension fields have rules of their own:
+```js
+S.validate(headers, { '`$KEYS`': ['`$LIKE`', '^[a-z_]+$'] })
+S.validate(msg, { id: '`$INTEGER`', '`$MATCH`': { '^x-': '`$STRING`' } })
+```
+`` '`$KEYS`': spec `` checks every key name of the data map as a string, so the
+first spec accepts `{ name: 'Ada', last_seen: 3 }` and refuses
+`{ name: 'Ada', 'X-Id': 3 }` with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map: alone it is open, as `{}` is, and beside named keys
+the map stays closed unless `$OPEN` or `$REST` opens it. `` '`$MATCH`' `` maps a
+pattern to a spec, and checks the value of each key the spec does not name
+against every pattern that finds the key, so the second spec accepts
+`{ id: 1, 'x-trace': 'abc' }` and refuses `{ id: 1, 'x-trace': 7 }`. A key
+several patterns find must satisfy all of them, and a key the spec names is
+checked by its own spec alone. A map spec with `$MATCH` is closed, so
+`{ id: 1, note: 'hi' }` fails with `Unexpected keys at field <root>: note`.
+Beside `$OPEN` any other key passes, and beside `$REST` the rest spec checks
+only the keys neither named nor found. `$MATCH` beside `$CHILD` fails before
+any data is read.
+
+### Count the list items that match a spec
+A list may hold anything, as long as enough of its items have one shape:
+```js
+S.validate(members, ['`$CONTAINS`', { min: 1 }, { role: ['`$EXACT`', 'admin'], '`$OPEN`': true }])
+```
+`` ['`$CONTAINS`', count, spec] `` counts the items the spec admits, with the
+count written as for `$NOF`: an integer for an exact number, or a map with
+`min`, `max` or both. This one accepts
+`[{ role: 'user' }, { role: 'admin', name: 'a' }]` and refuses
+`[{ role: 'user' }]`, and any value but a list fails. The spec fills no
+defaults in the items. It is an ordinary validate spec, where a literal is a
+default rather than a value to equal: `{ role: 'admin' }` would admit any
+string role, so equality is written with `$EXACT`.
+
+### Require the items of a list to differ
+```js
+S.validate(tags, ['`$UNIQUE`'])
+S.validate(users, ['`$UNIQUE`', 'id'])
+```
+`` ['`$UNIQUE`'] `` refuses a list holding two equal items, by the JSON equality
+`$EXACT` uses: `1` equals `1.0`, and two maps are equal with their keys in
+any order. So `['a', 'b', 'a']` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
+`` ['`$UNIQUE`', 'id'] `` compares the values the map items hold at `id`, so
+`[{ id: 1 }, { id: 2 }, { id: 1 }]` fails. An item without the key is not
+compared, and an item that is not a map is an error at its own field.
+
+### Choose a spec by a condition
+A payment is a card or a bank transfer, and each needs different fields:
+```js
+S.validate(pay, ['`$IF`', { kind: 'card' },
+  { kind: '`$STRING`', number: '`$STRING`' },
+  { kind: '`$STRING`', iban: '`$STRING`' }])
+```
+`` ['`$IF`', cond, then, else] `` validates the value against `then` when the
+condition admits it, and against `else` when it does not. The condition is
+read as a `select` query: its maps are open and a literal means equals, so
+`{ kind: 'card' }` admits any map whose `kind` is `'card'`. The chosen spec
+validates the value as if written in place of the directive, so its defaults
+apply and its errors carry their own fields: `{ kind: 'card' }` fails with
+`Expected field number to be string, but found no value.` Without an else, a
+value the condition refuses stands as it is. A condition that tests whether
+a field is present needs a checker that refuses absence, such as `$STRING`:
+`$ANY` admits an absent value, so `` { card: '`$ANY`' } `` admits every map.
+
 ### Reuse a spec, or nest one inside itself
 A tree has the same shape at every level, so its spec has to name itself:
 ```js
@@ -331,6 +398,22 @@ included. A path that starts with a dot counts from the map or list holding
 the reference: `'.x'` names a sibling, and `'..x'` a sibling of that map. A
 path that names nothing, such as one that climbs past the top of the spec,
 leaves its field with no spec, which a closed map refuses.
+
+### Keep named definitions in the spec
+A shape used in several places can be defined once, apart from the data:
+```js
+const spec = {
+  '`$DEFS`': { node: { name: '`$STRING`', kids: ['`$CHILD`', ['`$REF`', '`$DEFS`.node']] } },
+  root: ['`$REF`', '`$DEFS`.node'],
+}
+S.validate({ root: { name: 'a', kids: [{ name: 'b', kids: [] }] } }, spec)
+```
+`` '`$DEFS`' `` holds specs for `$REF` to name and is never matched against the
+data. A reference names a definition by its path, backticks included:
+`` '`$DEFS`.node' ``, or `` 'p.`$DEFS`.num' `` for definitions held in the
+map at `p`. A definition may refer to itself, as `node` does, and one that
+names an unknown checker fails before any data is read, even when nothing
+refers to it.
 
 ### Require an exact literal (no type coercion)
 ```js
@@ -359,7 +442,10 @@ S.select(users, { age: ['`$RANGE`', { min: 18 }] }) // validate checkers work to
 ```
 Every map in a query is open, so a record may hold keys the query does not
 name. A directive's literals are compared as written: the values `$EXACT`
-compares, and the count or bound of `$NOF`, `$LEN` and `$RANGE`.
+compares, and the count or bound of `$NOF`, `$LEN`, `$RANGE` and
+`$CONTAINS`. The `$KEY` tag is not one of a record's own keys: `$REST`,
+`$KEYS`, `$MATCH` and a map closed with `` '`$OPEN`': false `` pass over it.
+A query can still name it, so `{ '$KEY': 'a' }` picks the record at `a`.
 
 ### Build a JSON string deterministically
 ```js
@@ -507,7 +593,10 @@ named function from `extra`).
 exactly), `$NOF` (a count of specs admits the value), `$ALL` (every spec
 admits the value), `$LEN` (a length within a bound), `$RANGE` (a number
 within a bound), `$LIKE` (a string a pattern finds), `$REST` (the keys or
-items a spec does not name). A spec that names any
+items a spec does not name), `$KEYS` (every key name of a map), `$MATCH` (the
+keys a pattern finds), `$CONTAINS` (a count of list items a spec admits),
+`$UNIQUE` (no two equal list items), `$IF` (a spec chosen by a condition),
+`$DEFS` (definitions for `$REF`). A spec that names any
 other checker fails before any data is read, with `Unknown validator $FOO at
 field a.`
 

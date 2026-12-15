@@ -297,6 +297,66 @@ operators: {
     { in: { query: ['`$STRING`',['`$REST`','`$NUMBER`']], obj: [[a,1,2],[a,b],[a]] },
       out: [[a,1,2],[a]] }
 
+    # The validate checkers for lists and keys. A literal in a query is what the
+    # value equals, inside $CONTAINS and $IF too.
+    { in: { query: {tags:['`$CONTAINS`',{min:1},'red']},
+            obj: [{tags:['red','big']},{tags:['blue']},{tags:['red','red']}] },
+      out: [{tags:['red','big'],'$KEY':0},{tags:['red','red'],'$KEY':2}] }
+    { in: { query: {tags:['`$CONTAINS`',2,'red']},
+            obj: [{tags:['red','big']},{tags:['blue']},{tags:['red','red']}] },
+      out: [{tags:['red','red'],'$KEY':2}] }
+    { in: { query: {tags:['`$CONTAINS`',0,'red']},
+            obj: [{tags:['red','big']},{tags:['blue']},{tags:['red','red']}] },
+      out: [{tags:['blue'],'$KEY':1}] }
+    { in: { query: {u:['`$CONTAINS`',{min:1},{r:'admin'}]},
+            obj: [{u:[{r:'admin',n:1}]},{u:[{r:'user',n:2}]}] },
+      out: [{u:[{r:'admin',n:1}],'$KEY':0}] }
+    { in: { query: {tags:['`$UNIQUE`']},
+            obj: [{tags:['red','big']},{tags:['blue']},{tags:['red','red']}] },
+      out: [{tags:['red','big'],'$KEY':0},{tags:['blue'],'$KEY':1}] }
+    { in: { query: {l:['`$UNIQUE`','id']},
+            obj: [{l:[{id:1},{id:2}]},{l:[{id:1},{id:1}]}] },
+      out: [{l:[{id:1},{id:2}],'$KEY':0}] }
+    { in: { query: ['`$IF`',{t:'a'},{n:1},{n:2}],
+            obj: [{t:'a',n:1},{t:'a',n:2},{t:'b',n:2}] },
+      out: [{t:'a',n:1,'$KEY':0},{t:'b',n:2,'$KEY':2}] }
+    { in: { query: ['`$IF`',{t:'a'},{n:'`$NUMBER`'}],
+            obj: [{t:'a',n:1},{t:'b'},{t:'b',n:3}] },
+      out: [{t:'a',n:1,'$KEY':0},{t:'b','$KEY':1},{t:'b',n:3,'$KEY':2}] }
+
+    # The $KEY that select tags each child with is not one of the child's own
+    # keys: $KEYS, $MATCH, $REST and a closed query pass over it.
+    { in: { query: {'`$KEYS`':['`$LIKE`','^[a-z]+$']},
+            obj: [{a:1},{B:1}] },
+      out: [{a:1,'$KEY':0}] }
+    { in: { query: {'`$KEYS`':['`$LIKE`','^[a-z]+$']},
+            obj: {p:{a:1},q:{B:1}} },
+      out: [{a:1,'$KEY':'p'}] }
+    { in: { query: {'`$MATCH`':{'^x-':'`$STRING`'}},
+            obj: [{'x-a':'s'},{'x-a':1},{y:1}] },
+      out: [{'x-a':'s','$KEY':0},{y:1,'$KEY':2}] }
+    { in: { query: {'`$MATCH`':{'KEY':'`$STRING`'}},
+            obj: [{a:1},{aKEY:1},{bKEY:'s'}] },
+      out: [{a:1,'$KEY':0},{bKEY:'s','$KEY':2}] }
+    { in: { query: {'`$REST`':'`$NUMBER`'},
+            obj: {p:{n:1},q:{n:'x'}} },
+      out: [{n:1,'$KEY':'p'}] }
+    { in: { query: {'`$REST`':'`$STRING`'},
+            obj: [{n:'a'},{n:1}] },
+      out: [{n:'a','$KEY':0}] }
+    { in: { query: {'`$MATCH`':{'^x-':'`$STRING`'},'`$REST`':'`$NUMBER`'},
+            obj: {p:{'x-a':'s',n:1},q:{'x-a':'s',n:'t'},r:{'x-a':2,n:3}} },
+      out: [{'x-a':'s',n:1,'$KEY':'p'}] }
+    { in: { query: {a:1,'`$OPEN`':false},
+            obj: [{a:1},{a:1,b:2}] },
+      out: [{a:1,'$KEY':0}] }
+
+    # A query can still name it.
+    { in: { query: {'$KEY':'p'}, obj: {p:{n:1},q:{n:2}} },
+      out: [{n:1,'$KEY':'p'}] }
+    { in: { query: {'$KEY':1}, obj: [{n:1},{n:2}] },
+      out: [{n:2,'$KEY':1}] }
+
   ]
 }
 

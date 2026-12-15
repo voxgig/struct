@@ -57,12 +57,13 @@
   - Zig's `select` has its own matcher: it knows `$EXACT`, `$NOF`, `$ALL`,
     `$LEN`, `$RANGE`, `$LIKE`, `$REST`, the type checkers and the select
     operators, but not `$CHILD`. The C# runner does not run `select.nullkey`.
-  - A `$LIKE` pattern an engine cannot read is an invalid pattern only where
-    the engine refuses it. The in-tree engines refuse few: in OCaml, Haskell
-    and Lean an unclosed `(` or `[` runs to the end and a stray `)` ends the
-    pattern, so `a)b` matches `abc`, and C, Lua, Rust and Zig compile
-    constructs outside the subset, reading some, such as `(?=a)` and `\1`,
-    as literal text. There such a pattern is a mismatch or a different match.
+  - A `$LIKE` or `$MATCH` pattern an engine cannot read is an invalid pattern
+    only where the engine refuses it. The in-tree engines refuse few: in
+    OCaml, Haskell and Lean an unclosed `(` or `[` runs to the end and a stray
+    `)` ends the pattern, so `a)b` matches `abc`, and C, Lua, Rust and Zig
+    compile constructs outside the subset, reading some, such as `(?=a)` and
+    `\1`, as literal text. There such a pattern is a mismatch or a different
+    match.
   - A `$REF` to a null in the spec: TypeScript reads the path as `getpath`
     reads any path, so the null is no value and the field is dropped, as in
     every other port but PHP, which reads the null literally and keeps it.

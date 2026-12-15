@@ -1656,7 +1656,7 @@ const validate_CHILD = (inj) => {
             // _validation reports the mismatch, once.
             return NONE;
         }
-        const ckeys = keysof(tval);
+        const ckeys = _ownkeys(inj, tval);
         for (const ckey of ckeys) {
             setprop(parent, ckey, clone(childtm));
             // NOTE: modifying inj! This extends the child value loop in inject.
@@ -1707,7 +1707,7 @@ const validate_REST = (inj) => {
         const resttm = _lookup(parent, key);
         const tval = getprop(inj.dparent, getelem(path, -2));
         if (ismap(tval)) {
-            for (const ckey of keysof(tval)) {
+            for (const ckey of _ownkeys(inj, tval)) {
                 if (!keys.includes(ckey)) {
                     setprop(parent, ckey, clone(resttm));
                     keys.push(ckey);
@@ -1980,6 +1980,246 @@ function _inrange(bound, val) {
         (NONE === gt || gt < val) &&
         (NONE === lt || val < lt));
 }
+// Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+const validate_KEYS = (inj, _val, _ref, store) => {
+    const { mode, key, parent, path } = inj;
+    if (M_KEYPRE !== mode) {
+        inj.errs.push(_keyonlymsg('$KEYS', path));
+        return NONE;
+    }
+    const keyspec = _lookup(parent, key);
+    const tval = getprop(inj.dparent, getelem(path, -2));
+    if (ismap(tval)) {
+        for (const ckey of _ownkeys(inj, tval)) {
+            if (!_admits(ckey, keyspec, inj, store)) {
+                inj.errs.push('Expected key ' +
+                    ckey +
+                    ' at field ' +
+                    pathify(path, 1, 1) +
+                    ' to match ' +
+                    _specdesc(keyspec) +
+                    '.');
+            }
+        }
+    }
+    inj.setval(NONE);
+    return NONE;
+};
+// The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+// Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+const validate_MATCH = (inj) => {
+    const { mode, key, parent, keys, path } = inj;
+    if (M_KEYPRE !== mode) {
+        inj.errs.push(_keyonlymsg('$MATCH', path));
+        return NONE;
+    }
+    const matchtm = _lookup(parent, key);
+    const tval = getprop(inj.dparent, getelem(path, -2));
+    const field = 'The $MATCH validator at field ' + pathify(path, 1, 1);
+    inj.setval(NONE);
+    inj.prior.named = true;
+    if (!ismap(matchtm)) {
+        inj.errs.push(field + ' must be a map of patterns.');
+        return NONE;
+    }
+    const pats = keysof(matchtm);
+    const likes = [];
+    for (const pat of pats) {
+        const like = _likere(pat);
+        if (NONE === like) {
+            inj.errs.push(field + ' has an invalid pattern: ' + pat + '.');
+            return NONE;
+        }
+        likes.push(like);
+    }
+    if (ismap(tval)) {
+        for (const ckey of _ownkeys(inj, tval)) {
+            if (keys.includes(ckey)) {
+                continue;
+            }
+            const found = [];
+            for (let pI = 0; pI < size(pats); pI++) {
+                if (re_test(likes[pI], ckey)) {
+                    found.push(clone(_lookup(matchtm, pats[pI])));
+                }
+            }
+            if (0 < size(found)) {
+                setprop(parent, ckey, 1 === size(found) ? found[0] : flatten([['`$ALL`'], found]));
+                keys.push(ckey);
+            }
+        }
+    }
+    return NONE;
+};
+// Definitions a $REF can name, which the data is never matched against:
+// { '`$DEFS`': { name: spec, ... } }.
+const validate_DEFS = (inj) => {
+    if (M_KEYPRE !== inj.mode) {
+        inj.errs.push(_keyonlymsg('$DEFS', inj.path));
+        return NONE;
+    }
+    inj.setval(NONE);
+    return NONE;
+};
+function _keyonlymsg(name, path) {
+    return 'The ' + name + ' validator at field ' + pathify(path, 1) + ' must be a key of a map.';
+}
+// A spec as an error message shows it.
+function _specdesc(spec) {
+    return replace(stringify(spec), R_TRANSFORM_NAME, (_m, p1) => p1.toLowerCase());
+}
+// The number of a list's items that a spec admits is within a count:
+// ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+const validate_CONTAINS = (inj, _val, _ref, store) => _validateitems(inj, store, '$CONTAINS');
+// No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+// its map items hold equal values there: ['`$UNIQUE`', key].
+const validate_UNIQUE = (inj, _val, _ref, store) => _validateitems(inj, store, '$UNIQUE');
+// The list directives that read a list's items.
+function _validateitems(inj, store, name) {
+    const { mode, parent, keyI } = inj;
+    if (M_VAL !== mode) {
+        return NONE;
+    }
+    if (!islist(parent) || 0 !== keyI) {
+        inj.errs.push('The ' +
+            name +
+            ' validator at field ' +
+            pathify(inj.path, 1, 1) +
+            ' must be the first element of an array.');
+        return NONE;
+    }
+    const cval = _slotval(inj);
+    inj.keyI = size(inj.keys);
+    // As for the counting directives: SKIP keeps inject off the detached list.
+    inj.setval(cval, 2);
+    inj.path = slice(inj.path, -1);
+    const field = 'The ' + name + ' validator at field ' + pathify(inj.path, 1);
+    const nargs = size(parent) - 1;
+    const contains = '$CONTAINS' === name;
+    if (contains ? 2 !== nargs : 1 < nargs) {
+        inj.errs.push(field + (contains ? ' must have a count and one spec.' : ' must have at most one key.'));
+        return SKIP;
+    }
+    const arg = _lookup(parent, 1);
+    const numitems = islist(cval) ? size(cval) : 0;
+    const [lo, hi, countdesc] = contains ? _nofcount(arg, numitems) : [0, 0, S_MT];
+    const validarg = contains
+        ? NONE !== countdesc
+        : 0 === nargs || (S_string === typeof arg && S_MT !== arg);
+    if (!validarg) {
+        inj.errs.push(field + ' has an invalid ' + (contains ? 'count' : 'key') + ': ' + stringify(arg) + '.');
+        return SKIP;
+    }
+    if (!islist(cval)) {
+        inj.errs.push(_invalidTypeMsg(inj.path, S_list, typify(cval), cval, 'V0510'));
+        return SKIP;
+    }
+    if (contains) {
+        const tval = _lookup(parent, 2);
+        let admitted = 0;
+        for (let iI = 0; iI < numitems; iI++) {
+            const left = numitems - iI;
+            // Stop once the items left cannot change the verdict.
+            if (hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi)) {
+                break;
+            }
+            if (_admits(cval[iI], tval, inj, store)) {
+                admitted++;
+            }
+        }
+        if (admitted < lo || hi < admitted) {
+            const needtype = 'a list containing ' + countdesc + ' of ' + _specdesc(tval);
+            inj.errs.push(_invalidTypeMsg(inj.path, needtype, typify(cval), cval, 'V0520'));
+        }
+        return SKIP;
+    }
+    // The values to compare, and the item each came from. With a key, an item
+    // that lacks it is not compared.
+    const ukey = 0 === nargs ? NONE : arg;
+    const uvals = [];
+    const uitems = [];
+    for (let iI = 0; iI < numitems; iI++) {
+        const item = cval[iI];
+        if (NONE === ukey) {
+            uvals.push(item);
+            uitems.push(iI);
+        }
+        else if (!ismap(item)) {
+            const ipath = flatten([inj.path, strkey(iI)]);
+            inj.errs.push(_invalidTypeMsg(ipath, S_map, typify(item), item, 'V0610'));
+        }
+        else if (NONE !== _lookup(item, ukey)) {
+            uvals.push(_lookup(item, ukey));
+            uitems.push(iI);
+        }
+    }
+    for (let bI = 1; bI < size(uvals); bI++) {
+        for (let aI = 0; aI < bI; aI++) {
+            if (_deepequal(uvals[aI], uvals[bI])) {
+                inj.errs.push('Expected unique ' +
+                    (NONE === ukey ? 'items' : ukey) +
+                    ' at field ' +
+                    pathify(inj.path, 1) +
+                    ', but ' +
+                    uitems[aI] +
+                    ' and ' +
+                    uitems[bI] +
+                    ' are both: ' +
+                    stringify(uvals[bI]) +
+                    '.');
+                return SKIP;
+            }
+        }
+    }
+    return SKIP;
+}
+// The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+// condition admits the value. The condition is read as a select query is.
+const validate_IF = (inj, _val, _ref, store) => {
+    const { mode, parent, keyI } = inj;
+    if (M_VAL !== mode) {
+        return NONE;
+    }
+    if (!islist(parent) || 0 !== keyI) {
+        inj.errs.push('The $IF validator at field ' +
+            pathify(inj.path, 1, 1) +
+            ' must be the first element of an array.');
+        return NONE;
+    }
+    const cval = _slotval(inj);
+    const prior = inj.prior;
+    const nargs = size(parent) - 1;
+    inj.keyI = size(inj.keys);
+    if (nargs < 2 || 3 < nargs) {
+        inj.setval(cval, 2);
+        inj.errs.push('The $IF validator at field ' +
+            pathify(inj.path, 1, 1) +
+            ' must have a condition, a spec, and at most one other spec.');
+        return SKIP;
+    }
+    const admitted = _admitsquery(cval, _lookup(parent, 1), inj, store);
+    // Without an else, a value the condition refuses stands as it is.
+    if (!admitted && 2 === nargs) {
+        inj.setval(cval, 2);
+        return SKIP;
+    }
+    const branch = clone(_lookup(parent, admitted ? 2 : 3));
+    // The branch takes this list's place and is validated there. Neither this
+    // pass nor this element leaves a value for modify to check.
+    prior.modify = NONE;
+    if (NONE === prior.prior) {
+        // A root has no enclosing loop to inject the branch, so validate it here.
+        const vstore = merge([{}, store], 1);
+        vstore.$TOP = cval;
+        const out = validate(cval, branch, { extra: vstore, errs: inj.errs, meta: inj.meta });
+        inj.setval(out, 2);
+    }
+    else {
+        inj.setval(branch, 2);
+        prior.keyI--;
+    }
+    return SKIP;
+};
 // This is the "modify" argument to inject. Use this to perform
 // generic validation. Runs *after* any special commands.
 const _validation = (pval, key, parent, inj) => {
@@ -2009,7 +2249,7 @@ const _validation = (pval, key, parent, inj) => {
             inj.errs.push(_invalidTypeMsg(inj.path, typename(ptype), ctype, cval, 'V0020'));
             return;
         }
-        const ckeys = keysof(cval);
+        const ckeys = _ownkeys(inj, cval);
         const pkeys = keysof(pval);
         // Only a spec written as {} is open, even if named keys resolved away.
         if ((0 < size(pkeys) || inj.named) && true !== getprop(pval, '`$OPEN`')) {
@@ -2103,6 +2343,12 @@ injdef) {
             $RANGE: validate_RANGE,
             $LIKE: validate_LIKE,
             $REST: validate_REST,
+            $KEYS: validate_KEYS,
+            $MATCH: validate_MATCH,
+            $CONTAINS: validate_CONTAINS,
+            $UNIQUE: validate_UNIQUE,
+            $IF: validate_IF,
+            $DEFS: validate_DEFS,
         },
         getdef(extra, {}),
         // A special top level value to collect errors.
@@ -2259,7 +2505,7 @@ function select(children, query) {
     const results = [];
     const injdef = {
         errs: [],
-        meta: { [S_BEXACT]: true },
+        meta: { [S_BEXACT]: true, [S_BKEY]: true },
         extra: {
             $AND: select_AND,
             $OR: select_OR,
@@ -2284,18 +2530,27 @@ function select(children, query) {
 }
 // Open every map in a select query, so a child may hold keys the query does
 // not name, but leave a directive's literals as written: what $EXACT
-// compares, and the count or bound of $NOF, $LEN and $RANGE.
+// compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+// maps $MATCH and $DEFS hold are not specs, though their members are.
 function _openquery(q) {
     if (ismap(q)) {
         setprop(q, '`$OPEN`', getprop(q, '`$OPEN`', true));
         for (const key of keysof(q)) {
-            _openquery(q[key]);
+            const holder = ('`$MATCH`' === key || '`$DEFS`' === key) && ismap(q[key]);
+            if (holder) {
+                for (const hkey of keysof(q[key])) {
+                    _openquery(q[key][hkey]);
+                }
+            }
+            else {
+                _openquery(q[key]);
+            }
         }
     }
     else if (islist(q)) {
         const head = q[0];
         const exact = '`$EXACT`' === head;
-        const bounded = '`$NOF`' === head || '`$LEN`' === head || '`$RANGE`' === head;
+        const bounded = '`$NOF`' === head || '`$LEN`' === head || '`$RANGE`' === head || '`$CONTAINS`' === head;
         for (let i = 0; i < size(q); i++) {
             if (0 === i || !(exact || (bounded && 1 === i))) {
                 _openquery(q[i]);
@@ -2471,8 +2726,13 @@ function _checknames(spec, store, path, errs, last) {
         return;
     }
     const restkey = '`$REST`';
-    if (ismap(spec) && NONE !== _lookup(spec, restkey) && NONE !== _lookup(spec, '`$CHILD`')) {
-        errs.push(_restmsg(path, ' cannot be used with $CHILD.'));
+    if (ismap(spec) && NONE !== _lookup(spec, '`$CHILD`')) {
+        if (NONE !== _lookup(spec, restkey)) {
+            errs.push(_restmsg(path, ' cannot be used with $CHILD.'));
+        }
+        if (NONE !== _lookup(spec, '`$MATCH`')) {
+            errs.push('The $MATCH validator at field ' + pathify(path) + ' cannot be used with $CHILD.');
+        }
     }
     const lastkey = islist(spec) ? strkey(size(spec) - 1) : NONE;
     for (const key of keysof(spec)) {
@@ -2537,18 +2797,33 @@ function _keeps(val, out) {
     }
     return true;
 }
+// The keys of a data map that are its own. The $KEY that select tags each
+// child with is not one of them, though a query can still name it.
+function _ownkeys(inj, val) {
+    const keys = keysof(val);
+    return true === getprop(inj.meta, S_BKEY) ? keys.filter((k) => S_DKEY !== k) : keys;
+}
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
-function _admits(val, spec, inj, store) {
+function _admits(val, spec, inj, store, meta) {
     const terrs = [];
     const vstore = merge([{}, store], 1);
     vstore.$TOP = val;
     const out = validate(val, spec, {
         extra: vstore,
         errs: terrs,
-        meta: inj.meta,
+        meta: getdef(meta, inj.meta),
     });
     return 0 === size(terrs) && _keeps(val, out);
+}
+// A condition admits a value as a select query would: its maps are open and
+// its literals are what the value has to equal.
+function _admitsquery(val, cond, inj, store) {
+    const query = clone(cond);
+    _openquery(query);
+    const meta = merge([{}, inj.meta], 1);
+    setprop(meta, S_BEXACT, true);
+    return _admits(val, query, inj, store, meta);
 }
 // The bounds of a $NOF count, and the words for it, which are absent when
 // the count is invalid. Without a max, the bound is the number of specs.
