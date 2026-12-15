@@ -3175,12 +3175,20 @@ inline void openquery(const Value& q);
 
 namespace validators {
 
-// The keys of a data map that are its own. The $KEY that select tags each
-// child with is not one of them, though a query can still name it.
+inline bool deepequal(const Value& a, const Value& b);
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+inline bool tagged(const std::shared_ptr<Map>& meta, const Value& val) {
+  Value* record = meta ? meta->find(S_BKEY()) : nullptr;
+  return record && !record->is_undef() && haskey(val, Value(S_DKEY())) && deepequal(val, *record);
+}
+
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
 inline std::vector<std::string> ownkeys(const Injection& inj, const Value& val) {
   auto keys = keysof(val);
-  Value* tagged = inj.meta ? inj.meta->find(S_BKEY()) : nullptr;
-  if (tagged && tagged->is_bool() && tagged->as_bool())
+  if (tagged(inj.meta, val))
     keys.erase(std::remove(keys.begin(), keys.end(), S_DKEY()), keys.end());
   return keys;
 }
@@ -3414,8 +3422,9 @@ inline bool deepequal(const Value& a, const Value& b) {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-inline bool keeps(const Value& val, const Value& out) {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+inline bool keeps(const Value& val, const Value& out, bool tagged = false) {
   if (val.is_undef())
     return true;
 
@@ -3427,7 +3436,7 @@ inline bool keeps(const Value& val, const Value& out) {
     return deepequal(val, out);
 
   for (const auto& k : keysof(val)) {
-    if (!keeps(lookup_v(val, Value(k)), lookup_v(out, Value(k))))
+    if (!(tagged && S_DKEY() == k) && !keeps(lookup_v(val, Value(k)), lookup_v(out, Value(k))))
       return false;
   }
 
@@ -3449,12 +3458,13 @@ inline bool admits(const Value& val, const Value& spec, Injection& inj, const Va
   auto opts = std::shared_ptr<Map>(new Map());
   opts->set("extra", Value(vstore));
   opts->set("errs", Value(terrs));
-  if (meta || inj.meta)
-    opts->set("meta", Value(meta ? meta : inj.meta));
+  const std::shared_ptr<Map>& vmeta = meta ? meta : inj.meta;
+  if (vmeta)
+    opts->set("meta", Value(vmeta));
 
   Value out = validate(val, spec, Value(opts));
 
-  return terrs->empty() && keeps(val, out);
+  return terrs->empty() && keeps(val, out, tagged(vmeta, val));
 }
 
 // A condition admits a value as a select query would: its maps are open and
@@ -3804,7 +3814,10 @@ inline Value validatebound(Injection& inj, const Value& store, const std::string
     return SKIP();
   }
 
-  int64_t len = islen ? (cval.is_string() ? codepoints(cval.as_string()) : size(cval)) : 0;
+  int64_t len = islen ? (cval.is_string() ? codepoints(cval.as_string())
+                         : ismap(cval) ? static_cast<int64_t>(validators::ownkeys(inj, cval).size())
+                                       : size(cval))
+                      : 0;
   bool inbound = islen    ? lo <= len && (-1 == hi || len <= hi)
                  : islike ? re_test(like, cval.as_string())
                           : inrange(bound, cval);
@@ -4701,7 +4714,6 @@ inline std::vector<Value> select(const Value& children, const Value& query) {
 
   auto meta = std::shared_ptr<Map>(new Map());
   meta->set(S_BEXACT(), Value(true));
-  meta->set(S_BKEY(), Value(true));
 
   auto extra = std::shared_ptr<Map>(new Map());
   extra->set("$AND", Value(Injector(selectors::AND_FN)));
@@ -4719,6 +4731,9 @@ inline std::vector<Value> select(const Value& children, const Value& query) {
 
   std::vector<Value> results;
   for (const auto& child : childList) {
+    // The record whose $KEY is the tag, and no key of its own.
+    meta->set(S_BKEY(), child);
+
     auto errs_list = std::make_shared<List>();
     auto opts = std::shared_ptr<Map>(new Map());
     opts->set("errs", Value(errs_list));
