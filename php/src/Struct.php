@@ -1105,6 +1105,10 @@ class Struct
             }
         };
         $temp = $replacer($val);
+        // The first pass already copied everything; only callables need restoring.
+        if (0 === count($refs)) {
+            return $temp;
+        }
         $reviver = function (mixed $v) use (&$refs, &$reviver): mixed {
             if (is_string($v)) {
                 if (preg_match('/^`\$FUNCTION:([0-9]+)`$/', $v, $matches)) {

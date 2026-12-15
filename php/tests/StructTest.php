@@ -1568,6 +1568,23 @@ class StructTest extends TestCase
         $this->assertNotSame($x, $xc);
     }
 
+    public function testMinorEdgeClonePlainData(): void
+    {
+        // Plain data skips the pass that restores callables, and a string that
+        // looks like a callable placeholder stays a string.
+        $val = (object) [
+            'a' => '`$FUNCTION:0`',
+            'b' => new ListRef(['`$FUNCTION:1`', (object) ['c' => 1]]),
+            'd' => ['e' => 'x'],
+        ];
+        $cloned = Struct::clone($val);
+        $this->assertEquals($val, $cloned);
+        $this->assertSame('`$FUNCTION:0`', $cloned->a);
+        $this->assertSame('`$FUNCTION:1`', $cloned->b->list[0]);
+        $this->assertNotSame($val->b, $cloned->b);
+        $this->assertNotSame($val->b->list[1], $cloned->b->list[1]);
+    }
+
     public function testMinorEdgeCloneClosures(): void
     {
         // Closure preserved by reference in an object.
