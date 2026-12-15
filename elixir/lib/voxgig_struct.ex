@@ -2344,7 +2344,7 @@ defmodule Voxgig.Struct do
             nil
 
           true ->
-            Enum.each(keysof(tval), fn ckey -> setprop(parent, ckey, clone(childtm)); setprop(keys, size(keys), ckey) end)
+            Enum.each(ownkeys_(inj, tval), fn ckey -> setprop(parent, ckey, clone(childtm)); setprop(keys, size(keys), ckey) end)
             delprop(parent, key)
             nil
         end
@@ -2405,7 +2405,7 @@ defmodule Voxgig.Struct do
         tval = getprop(ig(inj, :dparent), getelem(path, -2))
 
         if ismap(tval) do
-          Enum.each(keysof(tval), fn ckey ->
+          Enum.each(ownkeys_(inj, tval), fn ckey ->
             if ckey not in list_items(keys) do
               setprop(parent, ckey, clone(resttm))
               setprop(keys, size(keys), ckey)
@@ -2707,6 +2707,268 @@ defmodule Voxgig.Struct do
     (min == nil or min <= val) and (max == nil or val <= max) and (gt == nil or gt < val) and (lt == nil or val < lt)
   end
 
+  # Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+  defp validate_keys(inj, _v, _r, store) do
+    path = ig(inj, :path)
+
+    if ig(inj, :mode) != @m_keypre do
+      push_err(inj, keyonlymsg_("$KEYS", path))
+      nil
+    else
+      keyspec = lookup_(ig(inj, :parent), ig(inj, :key))
+      tval = getprop(ig(inj, :dparent), getelem(path, -2))
+
+      if ismap(tval) do
+        Enum.each(ownkeys_(inj, tval), fn ckey ->
+          if not admits_(ckey, true, keyspec, inj, store) do
+            push_err(inj, "Expected key " <> ckey <> " at field " <> pathify(path, 1, 1) <> " to match " <> specdesc_(keyspec) <> ".")
+          end
+        end)
+      end
+
+      inj_setval(inj, nil)
+      nil
+    end
+  end
+
+  # The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+  # Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+  defp validate_match(inj, _v, _r, _s) do
+    parent = ig(inj, :parent)
+    keys = ig(inj, :keys)
+    path = ig(inj, :path)
+
+    if ig(inj, :mode) != @m_keypre do
+      push_err(inj, keyonlymsg_("$MATCH", path))
+      nil
+    else
+      matchtm = lookup_(parent, ig(inj, :key))
+      tval = getprop(ig(inj, :dparent), getelem(path, -2))
+      field = "The $MATCH validator at field " <> pathify(path, 1, 1)
+
+      inj_setval(inj, nil)
+
+      # Patterns name keys, so the map is closed even when they find none.
+      is_(ig(inj, :prior), :named, true)
+
+      if not ismap(matchtm) do
+        push_err(inj, field <> " must be a map of patterns.")
+      else
+        pats = keysof(matchtm)
+        likes = Enum.map(pats, fn pat -> {pat, likere_(pat)} end)
+
+        case Enum.find(likes, fn {_, like} -> like == nil end) do
+          {pat, _} ->
+            push_err(inj, field <> " has an invalid pattern: " <> pat <> ".")
+
+          nil ->
+            if ismap(tval) do
+              Enum.each(ownkeys_(inj, tval), fn ckey ->
+                if ckey not in list_items(keys) do
+                  found = for {pat, like} <- likes, re_test(like, ckey), do: clone(lookup_(matchtm, pat))
+
+                  if found != [] do
+                    setprop(parent, ckey, if(length(found) == 1, do: hd(found), else: vlist_new(["`$ALL`" | found])))
+                    setprop(keys, size(keys), ckey)
+                  end
+                end
+              end)
+            end
+        end
+      end
+
+      nil
+    end
+  end
+
+  # Definitions a $REF can name, which the data is never matched against:
+  # { '`$DEFS`': { name: spec, ... } }.
+  defp validate_defs(inj, _v, _r, _s) do
+    if ig(inj, :mode) != @m_keypre do
+      push_err(inj, keyonlymsg_("$DEFS", ig(inj, :path)))
+    else
+      inj_setval(inj, nil)
+    end
+
+    nil
+  end
+
+  defp keyonlymsg_(name, path), do: "The " <> name <> " validator at field " <> pathify(path, 1) <> " must be a key of a map."
+
+  # A spec as an error message shows it.
+  defp specdesc_(spec), do: Regex.replace(@r_transform_name, stringify(spec), fn _w, g1 -> String.downcase(g1) end)
+
+  # The number of a list's items that a spec admits is within a count:
+  # ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+  defp validate_contains(inj, _v, _r, store), do: validateitems_(inj, store, "$CONTAINS")
+
+  # No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+  # its map items hold equal values there: ['`$UNIQUE`', key].
+  defp validate_unique(inj, _v, _r, store), do: validateitems_(inj, store, "$UNIQUE")
+
+  # The list directives that read a list's items.
+  defp validateitems_(inj, store, name) do
+    parent = ig(inj, :parent)
+
+    cond do
+      ig(inj, :mode) != @m_val ->
+        nil
+
+      not islist(parent) or ig(inj, :keyi) != 0 ->
+        push_err(inj, "The " <> name <> " validator at field " <> pathify(ig(inj, :path), 1, 1) <> " must be the first element of an array.")
+        nil
+
+      true ->
+        {cval, held} = slotval_(inj)
+        is_(inj, :keyi, size(ig(inj, :keys)))
+
+        # As for the counting directives: SKIP keeps inject off the detached list.
+        slotset_(inj, cval, held)
+
+        is_(inj, :path, slice(ig(inj, :path), -1))
+        field = "The " <> name <> " validator at field " <> pathify(ig(inj, :path), 1)
+        nargs = size(parent) - 1
+        contains = name == "$CONTAINS"
+        arg = lookup_(parent, 1)
+        items = if islist(cval), do: list_items(cval), else: []
+        numitems = length(items)
+        {lo, hi, countdesc} = if contains, do: nofcount_(arg, numitems), else: {0, 0, @s_mt}
+        validarg = if contains, do: countdesc != nil, else: nargs == 0 or (is_binary(arg) and arg != @s_mt)
+
+        cond do
+          if(contains, do: nargs != 2, else: nargs > 1) ->
+            push_err(inj, field <> if(contains, do: " must have a count and one spec.", else: " must have at most one key."))
+
+          not validarg ->
+            push_err(inj, field <> " has an invalid " <> if(contains, do: "count", else: "key") <> ": " <> stringify(arg) <> ".")
+
+          not islist(cval) ->
+            push_err(inj, invalid_type_msg(ig(inj, :path), "list", typify(cval), cval, "V0510"))
+
+          contains ->
+            tval = lookup_(parent, 2)
+
+            admitted =
+              items
+              |> Enum.with_index()
+              |> Enum.reduce_while(0, fn {item, ii}, admitted ->
+                left = numitems - ii
+
+                # Stop once the items left cannot change the verdict.
+                if hi < admitted or admitted + left < lo or (lo <= admitted and admitted + left <= hi) do
+                  {:halt, admitted}
+                else
+                  {:cont, if(admits_(item, true, tval, inj, store), do: admitted + 1, else: admitted)}
+                end
+              end)
+
+            if admitted < lo or hi < admitted do
+              needtype = "a list containing " <> countdesc <> " of " <> specdesc_(tval)
+              push_err(inj, invalid_type_msg(ig(inj, :path), needtype, typify(cval), cval, "V0520"))
+            end
+
+          true ->
+            uniqueitems_(inj, items, if(nargs == 0, do: nil, else: arg))
+        end
+
+        @skip
+    end
+  end
+
+  # The values to compare, and the item each came from. With a key, an item
+  # that lacks it is not compared; a null it holds is.
+  defp uniqueitems_(inj, items, ukey) do
+    uvals =
+      items
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {item, ii} ->
+        cond do
+          ukey == nil ->
+            [{item, ii}]
+
+          not ismap(item) ->
+            ipath = vlist_new(list_items(ig(inj, :path)) ++ [strkey(ii)])
+            push_err(inj, invalid_type_msg(ipath, "map", typify(item), item, "V0610"))
+            []
+
+          holds_(item, ukey) ->
+            [{lookup_(item, ukey), ii}]
+
+          true ->
+            []
+        end
+      end)
+
+    dup =
+      Enum.find_value(Enum.with_index(uvals), fn {{bval, bi}, bpos} ->
+        Enum.find_value(Enum.take(uvals, bpos), fn {aval, ai} ->
+          if deepequal_(aval, bval), do: {ai, bi, bval}
+        end)
+      end)
+
+    case dup do
+      {ai, bi, val} ->
+        push_err(inj, "Expected unique " <> if(ukey == nil, do: "items", else: ukey) <> " at field " <> pathify(ig(inj, :path), 1) <>
+          ", but " <> Integer.to_string(ai) <> " and " <> Integer.to_string(bi) <> " are both: " <> stringify(val) <> ".")
+
+      nil ->
+        :ok
+    end
+  end
+
+  # The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+  # condition admits the value. The condition is read as a select query is.
+  defp validate_if(inj, _v, _r, store) do
+    parent = ig(inj, :parent)
+
+    cond do
+      ig(inj, :mode) != @m_val ->
+        nil
+
+      not islist(parent) or ig(inj, :keyi) != 0 ->
+        push_err(inj, "The $IF validator at field " <> pathify(ig(inj, :path), 1, 1) <> " must be the first element of an array.")
+        nil
+
+      true ->
+        {cval, held} = slotval_(inj)
+        prior = ig(inj, :prior)
+        nargs = size(parent) - 1
+        is_(inj, :keyi, size(ig(inj, :keys)))
+
+        if nargs < 2 or nargs > 3 do
+          slotset_(inj, cval, held)
+          push_err(inj, "The $IF validator at field " <> pathify(ig(inj, :path), 1, 1) <> " must have a condition, a spec, and at most one other spec.")
+        else
+          admitted = admitsquery_(cval, held, lookup_(parent, 1), inj, store)
+
+          # Without an else, a value the condition refuses stands as it is.
+          if not admitted and nargs == 2 do
+            slotset_(inj, cval, held)
+          else
+            branch = clone(lookup_(parent, if(admitted, do: 2, else: 3)))
+
+            # The branch takes this list's place and is validated there. Neither this
+            # pass nor this element leaves a value for modify to check.
+            is_(prior, :modify, nil)
+
+            if ig(prior, :prior) == nil do
+              # A root has no enclosing loop to inject the branch, so validate it here.
+              tval = if held, do: cval, else: @noarg
+              vstore = merge(vlist_new([empty_map(), store]), 1)
+              setprop(vstore, @s_dtop, tval)
+              out = validate(tval, branch, vmap_new([{"extra", vstore}, {"errs", ig(inj, :errs)}, {"meta", ig(inj, :meta)}]))
+              if out == @noarg, do: inj_setval(inj, nil, 2), else: slotset_(inj, out, held)
+            else
+              inj_setval(inj, if(branch == nil, do: @heldnull, else: branch), 2)
+              is_(prior, :keyi, ig(prior, :keyi) - 1)
+            end
+          end
+        end
+
+        @skip
+    end
+  end
+
   defp validation(pval, key, parent, inj) do
     if is_skip(pval) do
       :ok
@@ -2733,7 +2995,7 @@ defmodule Voxgig.Struct do
               if not ismap(pval) do
                 push_err(inj, invalid_type_msg(ig(inj, :path), typename(ptype), ctype, cval, "V0020"))
               else
-                ckeys = keysof(cval)
+                ckeys = ownkeys_(inj, cval)
                 pkeys = keysof(pval)
 
                 # Only a spec written as {} is open, even if named keys resolved away.
@@ -2816,6 +3078,12 @@ defmodule Voxgig.Struct do
     setprop(base, "$RANGE", &validate_range/4)
     setprop(base, "$LIKE", &validate_like/4)
     setprop(base, "$REST", &validate_rest/4)
+    setprop(base, "$KEYS", &validate_keys/4)
+    setprop(base, "$MATCH", &validate_match/4)
+    setprop(base, "$CONTAINS", &validate_contains/4)
+    setprop(base, "$UNIQUE", &validate_unique/4)
+    setprop(base, "$IF", &validate_if/4)
+    setprop(base, "$DEFS", &validate_defs/4)
     store = merge(vlist_new([base, if(extra == nil, do: empty_map(), else: extra), vmap_new([{@s_derrs, errs}])]), 1)
     meta = getprop(injdef, "meta", empty_map())
     setprop(meta, @s_bexact, getprop(meta, @s_bexact, false))
@@ -2872,8 +3140,11 @@ defmodule Voxgig.Struct do
         checknames_(lookup_(spec, 1), store, path ++ [1], errs)
 
       true ->
-        if ismap(spec) and holds_(spec, restkey) and holds_(spec, "`$CHILD`") do
-          setprop(errs, size(errs), restmsg_(vlist_new(path), " cannot be used with $CHILD."))
+        if ismap(spec) and holds_(spec, "`$CHILD`") do
+          if holds_(spec, restkey), do: setprop(errs, size(errs), restmsg_(vlist_new(path), " cannot be used with $CHILD."))
+
+          if holds_(spec, "`$MATCH`"),
+            do: setprop(errs, size(errs), "The $MATCH validator at field " <> pathify(vlist_new(path)) <> " cannot be used with $CHILD.")
         end
 
         lastkey = if islist(spec), do: strkey(size(spec) - 1), else: nil
@@ -2959,13 +3230,31 @@ defmodule Voxgig.Struct do
   # A spec admits a value when validating the value against it finds no error
   # and gives back the value as it is. Any output keeps an absent value, which
   # goes down as noarg so that the nested validation reads it as no value.
-  defp admits_(val, held, spec, inj, store) do
+  defp admits_(val, held, spec, inj, store, meta \\ nil) do
     tval = if held, do: val, else: @noarg
     terrs = empty_list()
     vstore = merge(vlist_new([empty_map(), store]), 1)
     setprop(vstore, @s_dtop, tval)
-    out = validate(tval, spec, vmap_new([{"extra", vstore}, {"errs", terrs}, {"meta", ig(inj, :meta)}]))
+    vmeta = if meta == nil, do: ig(inj, :meta), else: meta
+    out = validate(tval, spec, vmap_new([{"extra", vstore}, {"errs", terrs}, {"meta", vmeta}]))
     size(terrs) == 0 and (not held or keeps_(val, out))
+  end
+
+  # A condition admits a value as a select query would: its maps are open and
+  # its literals are what the value has to equal.
+  defp admitsquery_(val, held, cond, inj, store) do
+    query = clone(cond)
+    openquery_(query)
+    meta = merge(vlist_new([empty_map(), ig(inj, :meta)]), 1)
+    setprop(meta, @s_bexact, true)
+    admits_(val, held, query, inj, store, meta)
+  end
+
+  # The keys of a data map that are its own. The $KEY that select tags each
+  # child with is not one of them, though a query can still name it.
+  defp ownkeys_(inj, val) do
+    keys = keysof(val)
+    if getprop(ig(inj, :meta), @s_bkey) == true, do: Enum.reject(keys, &(&1 == @s_dkey)), else: keys
   end
 
   # The bounds of a $NOF count, and the words for it, which are absent when
@@ -3161,6 +3450,7 @@ defmodule Voxgig.Struct do
         errs = empty_list()
         meta = empty_map()
         setprop(meta, @s_bexact, true)
+        setprop(meta, @s_bkey, true)
         idef = vmap_new([{"errs", errs}, {"meta", meta}, {"extra", extra}])
         validate(child, clone(q), idef)
         if size(errs) == 0, do: setprop(results, size(results), child)
@@ -3172,18 +3462,24 @@ defmodule Voxgig.Struct do
 
   # Open every map in a select query, so a child may hold keys the query does
   # not name, but leave a directive's literals as written: what $EXACT
-  # compares, and the count or bound of $NOF, $LEN and $RANGE.
+  # compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+  # maps $MATCH and $DEFS hold are not specs, though their members are.
   defp openquery_(q) do
     cond do
       ismap(q) ->
         setprop(q, @s_bopen, getprop(q, @s_bopen, true))
-        Enum.each(items_pairs(q), fn {_, v} -> openquery_(v) end)
+
+        Enum.each(items_pairs(q), fn {k, v} ->
+          if k in ["`$MATCH`", "`$DEFS`"] and ismap(v),
+            do: Enum.each(items_pairs(v), fn {_, hv} -> openquery_(hv) end),
+            else: openquery_(v)
+        end)
 
       islist(q) ->
         elems = list_items(q)
         head = List.first(elems)
         exact = head == @s_bexact
-        bounded = head in ["`$NOF`", "`$LEN`", "`$RANGE`"]
+        bounded = head in ["`$NOF`", "`$LEN`", "`$RANGE`", "`$CONTAINS`"]
 
         elems
         |> Enum.with_index()
