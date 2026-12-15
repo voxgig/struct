@@ -2310,7 +2310,7 @@ validateBound inj store name = do
           else do
             -- size counts a String's Chars, which are code points.
             inbound <- if islen
-              then do len <- fromIntegral <$> size cval; return (lo <= len && (hi == -1 || len <= hi))
+              then do len <- fromIntegral <$> (if ismap cval then length <$> ownKeys inj cval else size cval); return (lo <= len && (hi == -1 || len <= hi))
               else if islike then return (case (like, cval) of { (Just re, VStr s) -> Vregex.test re s; _ -> False })
               else inRange bound cval
             when (not inbound) $ do
@@ -2639,7 +2639,7 @@ admits val spec inj store meta0 = do
   let idef = (defaultInjDef terrs) { dExtra = vstore, dMeta = meta }
   out <- validate (IDef idef) val spec
   tesz <- size terrs
-  if tesz /= 0 then return False else keeps val out
+  if tesz /= 0 then return False else do tg <- tagged meta val; keepsTagged val out tg
 
 -- | A condition admits a value as a select query would: its maps are open and
 -- its literals are what the value has to equal.
@@ -2652,24 +2652,36 @@ admitsQuery val cond inj store = do
   _ <- setprop meta (VStr s_bexact) (VBool True)
   admits val query inj store meta
 
--- | The keys of a data map that are its own. The @$KEY@ that select tags each
--- child with is not one of them, though a query can still name it.
+-- | The keys of a data map that are its own. The @$KEY@ that select tags a
+-- record with is not one of the record's, though a query can still name it.
 ownKeys :: Inj -> Value -> IO [String]
 ownKeys inj val = do
   ks <- keysof val
   meta <- readIORef (iMeta inj)
-  flag <- getprop meta (VStr s_bkey)
-  return (if vIsTrue flag then L.filter (/= s_dkey) ks else ks)
+  tg <- tagged meta val
+  return (if tg then L.filter (/= s_dkey) ks else ks)
+
+-- | A value is the record select tagged when it equals the one meta holds.
+-- No part of a record equals the whole, so a map inside it never is.
+tagged :: Value -> Value -> IO Bool
+tagged meta val = do
+  record <- getprop meta (VStr s_bkey)
+  hk <- haskey val (VStr s_dkey)
+  if isNoval record || not hk then return False else deepEqual val record
 
 -- | Every member the value has is in the output, unchanged. A member only the
--- output has is a default the spec supplied, and is ignored.
+-- output has is a default the spec supplied, and is ignored. So is the tag of
+-- a tagged record, which a closed spec passes over and does not give back.
 keeps :: Value -> Value -> IO Bool
-keeps val out
+keeps val out = keepsTagged val out False
+
+keepsTagged :: Value -> Value -> Bool -> IO Bool
+keepsTagged val out tg
   | isNoval val = return True
   | (t_list .|. t_map) .&. typify val == 0 || islist val /= islist out || not (isnode out) = deepEqual val out
   | otherwise = do
       ks <- keysof val
-      andM (map (\k -> do v <- lookup_ val (VStr k); o <- lookup_ out (VStr k); keeps v o) ks)
+      andM (map (\k -> if tg && s_dkey == k then return True else do v <- lookup_ val (VStr k); o <- lookup_ out (VStr k); keeps v o) ks)
 
 -- | JSON equality: numbers by value, lists in order, maps by key in any order.
 -- A node or a function equals itself whatever it holds.
@@ -2993,9 +3005,11 @@ select children0 query =
     q <- clone query
     openQuery q
     citems <- listItems children
+    meta <- emptyMap; _ <- setprop meta (VStr s_bexact) (VBool True)
     forM_ citems $ \child -> do
       errs <- emptyList
-      meta <- emptyMap; _ <- setprop meta (VStr s_bexact) (VBool True); _ <- setprop meta (VStr s_bkey) (VBool True)
+      -- The record whose $KEY is the tag, and no key of its own.
+      _ <- setprop meta (VStr s_bkey) child
       qc <- clone q
       let idef = (defaultInjDef errs) { dMeta = meta, dExtra = extra }
       _ <- validate (IDef idef) child qc
