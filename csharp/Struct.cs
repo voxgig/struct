@@ -3295,7 +3295,9 @@ namespace Voxgig.Struct
                 return SKIP;
             }
 
-            int len = !islen ? 0 : cval is string s ? s.EnumerateRunes().Count() : Size(cval);
+            int len = !islen ? 0
+                : cval is string s ? s.EnumerateRunes().Count()
+                : IsMap(cval) ? _OwnKeys(inj, cval).Count : Size(cval);
             bool inbound = islen
                 ? lo <= len && (-1 == hi || len <= hi)
                 : islike
@@ -4214,8 +4216,9 @@ namespace Voxgig.Struct
         }
 
         // Every member val has is in out, unchanged. A member only out has is a
-        // default the spec supplied, and is ignored.
-        private static bool _Keeps(object? val, object? out_)
+        // default the spec supplied, and is ignored. So is the tag of a tagged
+        // record, which a closed spec passes over and does not give back.
+        private static bool _Keeps(object? val, object? out_, bool tagged = false)
         {
             if (ReferenceEquals(val, NONE))
             {
@@ -4229,7 +4232,7 @@ namespace Voxgig.Struct
 
             foreach (string k in KeysOf(val))
             {
-                if (!_Keeps(Lookup(val, k), Lookup(out_, k)))
+                if (!(tagged && S_DKEY == k) && !_Keeps(Lookup(val, k), Lookup(out_, k)))
                 {
                     return false;
                 }
@@ -4238,12 +4241,20 @@ namespace Voxgig.Struct
             return true;
         }
 
-        // The keys of a data map that are its own. The $KEY that select tags each
-        // child with is not one of them, though a query can still name it.
+        // The keys of a data map that are its own. The $KEY that select tags a
+        // record with is not one of the record's, though a query can still name it.
         private static List<string> _OwnKeys(InjectState inj, object? val)
         {
             var keys = KeysOf(val);
-            return GetProp(inj.Meta, S_BKEY) is true ? keys.Where(k => S_DKEY != k).ToList() : keys;
+            return _Tagged(inj.Meta, val) ? keys.Where(k => S_DKEY != k).ToList() : keys;
+        }
+
+        // A value is the record select tagged when it equals the one meta holds.
+        // No part of a record equals the whole, so a map inside it never is.
+        private static bool _Tagged(Dictionary<string, object?>? meta, object? val)
+        {
+            object? record = GetProp(meta, S_BKEY, NONE);
+            return !ReferenceEquals(NONE, record) && HasKey(val, S_DKEY) && _DeepEqual(val, record);
         }
 
         // A spec admits a value when validating the value against it finds no error
@@ -4257,14 +4268,15 @@ namespace Voxgig.Struct
                 new List<object?> { new Dictionary<string, object?>(), store }, 1)!;
             vstore[S_DTOP] = val;
 
+            var vmeta = meta ?? inj.Meta;
             object? out_ = Validate(val, spec, new InjectState
             {
                 Extra = vstore,
                 Errs = terrs,
-                Meta = meta ?? inj.Meta,
+                Meta = vmeta,
             });
 
-            return 0 == Size(terrs) && _Keeps(val, out_);
+            return 0 == Size(terrs) && _Keeps(val, out_, _Tagged(vmeta, val));
         }
 
         // A condition admits a value as a select query would: its maps are open and
@@ -4570,7 +4582,7 @@ namespace Voxgig.Struct
                 ["$LIKE"] = _SelectCmp,
             };
 
-            var meta = new Dictionary<string, object?> { [S_BEXACT] = true, [S_BKEY] = true };
+            var meta = new Dictionary<string, object?> { [S_BEXACT] = true };
             var q = Clone(query);
 
             _OpenQuery(q);
@@ -4578,6 +4590,10 @@ namespace Voxgig.Struct
             foreach (object? child in childList)
             {
                 var errs = new List<object?>();
+
+                // The record whose $KEY is the tag, and no key of its own.
+                SetProp(meta, S_BKEY, child);
+
                 Validate(child, Clone(q), new InjectState
                 {
                     Extra = selectExtra,
