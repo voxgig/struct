@@ -1048,9 +1048,10 @@ def select(children: Any, query: Any) -> list[Any]:
         children = [setprop(n, S_DKEY, i) or n if ismap(n) else n for i, n in enumerate(children)]
 
     results = []
+    meta = {S_BEXACT: True}
     injdef = {
         'errs': [],
-        'meta': {S_BEXACT: True, S_BKEY: True},
+        'meta': meta,
         'extra': {
             '$AND': select_AND,
             '$OR': select_OR,
@@ -1069,6 +1070,10 @@ def select(children: Any, query: Any) -> list[Any]:
 
     for child in children:
         injdef['errs'] = []
+
+        # The record whose $KEY is the tag, and no key of its own.
+        setprop(meta, S_BKEY, child)
+
         validate(child, clone(q), injdef)
 
         if size(injdef['errs']) == 0:
@@ -2826,7 +2831,7 @@ def _validatebound(inj, store, name):
         inj.errs.append(_invalidTypeMsg(inj.path, needtype, ctype, cval, 'V0420'))
         return SKIP
 
-    length = size(cval) if islen else 0
+    length = size(_ownkeys(inj, cval) if ismap(cval) else cval) if islen else 0
 
     if islen:
         inbound = lo <= length and (hi == -1 or length <= hi)
@@ -3649,23 +3654,33 @@ def _deepequal(a, b):
 
 
 # Every member val has is in out, unchanged. A member only out has is a
-# default the spec supplied, and is ignored.
-def _keeps(val, out):
+# default the spec supplied, and is ignored. So is the tag of a tagged
+# record, which a closed spec passes over and does not give back.
+def _keeps(val, out, tagged=False):
     if ((T_list | T_map) & typify(val)) == 0 or islist(val) != islist(out) or not isnode(out):
         return _deepequal(val, out)
 
     for k in keysof(val):
+        if tagged and k == S_DKEY:
+            continue
         if not _present(out, k) or not _keeps(_lookup(val, k), _lookup(out, k)):
             return False
 
     return True
 
 
-# The keys of a data map that are its own. The $KEY that select tags each
-# child with is not one of them, though a query can still name it.
+# The keys of a data map that are its own. The $KEY that select tags a
+# record with is not one of the record's, though a query can still name it.
 def _ownkeys(inj, val):
     keys = keysof(val)
-    return [k for k in keys if k != S_DKEY] if getprop(inj.meta, S_BKEY) is True else keys
+    return [k for k in keys if k != S_DKEY] if _tagged(inj.meta, val) else keys
+
+
+# A value is the record select tagged when it equals the one meta holds.
+# No part of a record equals the whole, so a map inside it never is.
+def _tagged(meta, val):
+    record = getprop(meta, S_BKEY)
+    return record is not UNDEF and haskey(val, S_DKEY) and _deepequal(val, record)
 
 
 # A spec admits a value when validating the value against it finds no error
@@ -3676,18 +3691,19 @@ def _admits(val, present, spec, inj, store, meta=UNDEF):
     vstore = merge([{}, store], 1)
     vstore[S_DTOP] = val if present else _ABSENT
 
+    vmeta = getdef(meta, inj.meta)
     out = validate(
         val,
         spec,
         {
             'extra': vstore,
             'errs': terrs,
-            'meta': getdef(meta, inj.meta),
+            'meta': vmeta,
             '_noval': _ABSENT,
         },
     )
 
-    return size(terrs) == 0 and (not present or _keeps(val, out))
+    return size(terrs) == 0 and (not present or _keeps(val, out, _tagged(vmeta, val)))
 
 
 # A condition admits a value as a select query would: its maps are open and
