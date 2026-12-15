@@ -748,6 +748,31 @@ test "minor-clone" {
     try omni.rungroup(&r, "minor", "clone", omni.sub(wrap_clone), .{});
 }
 
+test "minor-clone-outlives-source" {
+    // The source lives in an arena over a buffer that is overwritten once the
+    // arena is freed, so a clone still pointing into it reads garbage.
+    var buf: [65536]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    var src_arena = std.heap.ArenaAllocator.init(fba.allocator());
+    var dst_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer dst_arena.deinit();
+    const sa = src_arena.allocator();
+    const da = dst_arena.allocator();
+
+    const text = try sa.dupe(u8, "{\"name\":\"alpha\",\"list\":[\"beta\",1.5," ++
+        "{\"gamma\":\"delta\"}],\"big\":123456789012345678901234567890}");
+    const src = try parseValue(sa, text);
+    const expected = try voxgig_struct.jsonifyCompact(da, src);
+    const cloned = try voxgig_struct.clone(da, src);
+
+    src_arena.deinit();
+    @memset(&buf, 'X');
+
+    try testing.expectEqualStrings(expected, try voxgig_struct.jsonifyCompact(da, cloned));
+    const name = try voxgig_struct.getprop(da, cloned, .{ .string = "name" }, .null);
+    try testing.expectEqualStrings("alpha", name.string);
+}
+
 test "minor-flatten" {
     const r = try omni.makeRunner();
     try omni.rungroup(&r, "minor", "flatten", omni.sub(wrap_flatten), .{});

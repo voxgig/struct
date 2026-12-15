@@ -634,7 +634,7 @@ pub fn clone(allocator: Allocator, val: JsonValue) !JsonValue {
             var it = obj.iterator();
             while (it.next()) |kv| {
                 const cloned_val = try clone(allocator, kv.value_ptr.*);
-                try new_obj.put(kv.key_ptr.*, cloned_val);
+                try new_obj.put(try allocator.dupe(u8, kv.key_ptr.*), cloned_val);
             }
             return JsonValue{ .object = new_obj };
         },
@@ -648,6 +648,9 @@ pub fn clone(allocator: Allocator, val: JsonValue) !JsonValue {
             }
             return JsonValue{ .array = new_arr };
         },
+        // Strings are copied too, so the clone outlives the source's memory.
+        .string => |str| JsonValue{ .string = try allocator.dupe(u8, str) },
+        .number_string => |str| JsonValue{ .number_string = try allocator.dupe(u8, str) },
         else => val,
     };
 }
