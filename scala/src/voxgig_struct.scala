@@ -1803,7 +1803,11 @@ object struct {
                 else if (!islen) inrange(bound, cval)
                 else {
                   // size counts a string in UTF-16 units, not code points.
-                  val len = cval match { case VStr(s) => s.codePointCount(0, s.length); case _ => size(cval) }
+                  val len = cval match {
+                    case VStr(s) => s.codePointCount(0, s.length)
+                    case VMap(_) => ownkeys(inj, cval).size
+                    case _ => size(cval)
+                  }
                   lo <= len && (hi == -1.0 || len <= hi)
                 }
               if (!inbound) {
@@ -2185,17 +2189,25 @@ object struct {
     }
 
   // Every member `v` has is in `out`, unchanged. A member only `out` has is a
-  // default the spec supplied, and is ignored.
-  private def keeps(v: Value, out: Value): Boolean =
+  // default the spec supplied, and is ignored. So is the tag of a tagged
+  // record, which a closed spec passes over and does not give back.
+  private def keeps(v: Value, out: Value, tagged: Boolean = false): Boolean =
     if (isNoval(v)) true
     else if (0 == ((T_list | T_map) & typify(v)) || islist(v) != islist(out) || !isnode(out)) deepequal(v, out)
-    else keysof(v).forall(k => keeps(lookup_(v, VStr(k)), lookup_(out, VStr(k))))
+    else keysof(v).forall(k => (tagged && S_DKEY == k) || keeps(lookup_(v, VStr(k)), lookup_(out, VStr(k))))
 
-  // The keys of a data map that are its own. The $KEY that select tags each
-  // child with is not one of them, though a query can still name it.
+  // The keys of a data map that are its own. The $KEY that select tags a
+  // record with is not one of the record's, though a query can still name it.
   private def ownkeys(inj: Inj, v: Value): Seq[String] = {
     val keys = keysof(v)
-    if (getprop(inj.meta, VStr(S_BKEY)) == VBool(true)) keys.filter(_ != S_DKEY) else keys
+    if (tagged(inj.meta, v)) keys.filter(_ != S_DKEY) else keys
+  }
+
+  // A value is the record select tagged when it equals the one meta holds.
+  // No part of a record equals the whole, so a map inside it never is.
+  private def tagged(meta: Value, v: Value): Boolean = {
+    val record = getprop(meta, VStr(S_BKEY))
+    !isNoval(record) && haskey(v, VStr(S_DKEY)) && deepequal(v, record)
   }
 
   // A spec admits a value when validating the value against it finds no error
@@ -2204,9 +2216,10 @@ object struct {
     val terrs = emptyList()
     val vstore = merge(mkList(Seq(emptyMap(), store)), VNum(1.0))
     setprop(vstore, VStr(S_DTOP), v)
-    val d = new InjDef; d.dExtra = vstore; d.dErrs = terrs; d.dMeta = getdef(meta, inj.meta)
+    val vmeta = getdef(meta, inj.meta)
+    val d = new InjDef; d.dExtra = vstore; d.dErrs = terrs; d.dMeta = vmeta
     val out = validate(v, spec, IDef(d))
-    size(terrs) == 0 && keeps(v, out)
+    size(terrs) == 0 && keeps(v, out, tagged(vmeta, v))
   }
 
   // A condition admits a value as a select query would: its maps are open and
@@ -2467,11 +2480,17 @@ object struct {
         .foreach { case (k, f) => setprop(extra, VStr(k), VFunc(f)) }
       val q = clone(query)
       openquery(q)
+      val meta = emptyMap()
+      setprop(meta, VStr(S_BEXACT), VBool(true))
       (children match { case VList(b) => b.toSeq; case _ => Seq.empty }).foreach { child =>
         val errs = emptyList()
+
+        // The record whose $KEY is the tag, and no key of its own.
+        setprop(meta, VStr(S_BKEY), child)
+
         val d = new InjDef
         d.dErrs = errs
-        d.dMeta = { val m = emptyMap(); setprop(m, VStr(S_BEXACT), VBool(true)); setprop(m, VStr(S_BKEY), VBool(true)); m }
+        d.dMeta = meta
         d.dExtra = extra
         validate(child, clone(q), IDef(d))
         if (size(errs) == 0) setprop(results, VNum(size(results).toDouble), child)
