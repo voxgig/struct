@@ -53,6 +53,37 @@ runtime, which defeats functional-but-in-place array updates and would make
 every heap write O(heap). Runtime-created refs stay unshared and update in
 place, so heap writes are O(1).
 
+### Releasing heap slots with `scope`
+
+The context only grows: every node, registered function and injection a
+call makes keeps its slot for the life of the `Ctx`, because a handle to it
+may be held anywhere. A long-running program that calls `transform` or
+`validate` in a loop therefore grows its arrays without bound. `scope`
+releases what a block allocates:
+
+```lean
+def demoScope : IO Unit := do
+  let ctx ← mkCtx
+  let go : SIO Unit := do
+    let data ← jm [.str "a", .num 1.0]
+    let spec ← jm [.str "b", .str "`a`"]
+    let out ← scope (transform data spec)
+    IO.println (← jsonify out)
+  go.run ctx
+```
+
+When the block returns, `scope` truncates the node heap, the two function
+registries and the injection arena back to their sizes before it ran. The
+result is copied to the slots just above that mark first, and so is any
+node, function or injection the block wrote into something older, so every
+handle that survives the scope still resolves. Scopes nest, and nothing
+changes for code that opens none. Finding the older writes means reading
+every slot below the mark once per scope.
+
+Two limits apply. A closure that captured a node made inside the scope
+keeps the old handle, which no longer resolves. If the block throws,
+nothing is released.
+
 ### `noval` vs `null`
 
 Unlike the single-`nil` ports (Python, Clojure, Lua), Lean keeps the two
@@ -97,6 +128,8 @@ Names are the canonical names, lower-smushed or camelCased:
   `injectChild`
 - **Condensed structures:** `condense`, `condenseview`, `expand`,
   `iscondensed`
+- **Context:** `mkCtx`, and `scope`, which releases the slots a block
+  allocates
 
 Optional arguments use Lean default parameters, e.g.
 `getprop v key (alt := .noval)`, `slice v (start := …) (stop := …)

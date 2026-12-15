@@ -49,6 +49,11 @@ def demo : IO Unit := do
   JSON null. They are distinct, as in the canonical implementation.
 - `Value.list`/`Value.map` are heap handles; use `jm`/`jt`/`newMap`/`newList`
   to build them and `getprop`/`setprop`/`getpath`/… to work with them.
+- The context never frees a slot on its own, so a program that calls
+  `transform` or `validate` in a loop grows it without bound. Wrap each call
+  in `scope`, as in `let out ← scope (transform data spec)`: the slots the
+  call made are released when it returns, and a node result is copied out
+  first.
 
 ## Layout
 
