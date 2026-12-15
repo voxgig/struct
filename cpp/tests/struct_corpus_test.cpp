@@ -540,6 +540,18 @@ int main() {
       [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
   run("validate", "rest", false,
       [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
+  run("validate", "keys", false,
+      [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
+  run("validate", "match", false,
+      [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
+  run("validate", "contains", false,
+      [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
+  run("validate", "unique", false,
+      [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
+  run("validate", "if", false,
+      [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
+  run("validate", "defs", false,
+      [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
   run("validate", "unknown", false,
       [](const Value& in) { return validate(getp(in, "data"), getp(in, "spec")); });
 
