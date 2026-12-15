@@ -48,15 +48,45 @@ allocates:
 out = Voxgig.Struct.scope(fn -> Voxgig.Struct.transform(data, spec) end)
 ```
 
-When the function returns, the rows it allocated in this process are
-deleted, apart from what the result still needs: a node result is copied
-into new rows first, and so is any node the function wrote into a node made
-before the scope. Every handle that outlives the scope therefore still
-resolves. Scopes nest, and nothing changes for code that opens none.
+A scope owns the rows allocated in this process while it is the innermost
+one. When the function returns, the scope deletes the rows its result does
+not reach and passes the rest, under the same handles, to the scope around
+it; with none around it they stay for the life of the VM. The walk from the
+result follows nodes, lists, tuples, maps, structs, and the values a
+function captured. A write into a node the scope does not own keeps what
+the write reaches at once, so a node stored into an older node survives the
+scope under its own handle, and another process never reads a handle the
+scope still means to free. Scopes nest, and nothing changes for code that
+opens none.
 
-Two limits apply. A function value that captured a node made inside the
-scope keeps the old handle, which no longer resolves. If the function
-raises, nothing is freed.
+If the function raises, throws, or exits, its rows pass to the scope around
+it, which frees them unless its own result reaches them; with no scope
+around it they stay.
+
+Three calls cover a handle that leaves the heap's view:
+
+- `keep(value)` keeps every row `value` reaches for the life of the VM. Call
+  it before putting a node in the process dictionary, an Agent, another
+  table, or a message to another process.
+- `scope_handoff(fun)` runs `fun` in a scope and returns `{result, handoff}`:
+  the rows the result reaches belong to no scope in this process.
+- `adopt(handoff)` makes those rows part of this process's innermost scope.
+  A helper process returns `{result, handoff}` as its last act, and the
+  process that started it adopts the handoff. Rows that are handed off and
+  never adopted stay for the life of the VM.
+
+```elixir
+{res, handoff} = Task.await(Task.async(fn -> S.scope_handoff(fn -> S.transform(data, spec) end) end))
+S.adopt(handoff)
+```
+
+Three limits remain. A scope keeps only what its result and the writes made
+in this process reach, so a node passed to another process by any route but
+the heap needs `keep/1` first. A helper process must stop using its result
+once it hands it off, because the adopting scope frees what its own result
+no longer reaches. A helper's write into a node it did not allocate keeps
+what the write reaches for the life of the VM, since the helper cannot know
+which scope, if any, owns that node.
 
 ### `nil`: undefined vs JSON null
 
@@ -99,7 +129,8 @@ to the canonical export list:
   injector helpers `check_placement`, `injector_args`, `inject_child`.
 - **Condensed structures:** `condense`, `condenseview`, `expand`,
   `iscondensed`.
-- **Heap:** `scope`, which frees the heap rows a block allocates.
+- **Heap:** `scope`, which frees the heap rows a block allocates, with
+  `keep`, `scope_handoff` and `adopt` for a handle that leaves the heap.
 - **Builders / markers:** `jm`, `jt`, `skip/0`, `delete/0`, `noarg/0`, the
   `t_*` type constants and `m_keypre` / `m_keypost` / `m_val`.
 

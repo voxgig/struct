@@ -104,7 +104,7 @@ defmodule Voxgig.Struct do
     ensure_heap()
     id = :erlang.unique_integer([:positive, :monotonic])
     :ets.insert(@heap, {id, contents})
-    scope_note(:new, id)
+    scope_note(id)
     id
   end
 
@@ -123,114 +123,135 @@ defmodule Voxgig.Struct do
 
   defp hset(id, contents) do
     ensure_heap()
+    scope_written(id, contents)
     :ets.insert(@heap, {id, contents})
-    scope_note(:set, id)
   end
 
   # ---------------------------------------------------------------------------
-  # Scope: frees the heap rows a block allocates
+  # Scope: frees the heap rows a block allocates and nothing reaches
   # ---------------------------------------------------------------------------
 
-  # The heap never frees a row on its own, because a handle may be held
-  # anywhere. scope/1 frees the rows fun allocates, in this process, once it
-  # returns. The result is copied out first, and so is anything fun wrote
-  # into an older node, so no handle that survives the scope names a freed
-  # row. Scopes nest; a copy made on leaving one belongs to the one outside.
-  # A function value that captured a node is not copied, and if fun raises
-  # nothing is freed.
+  # A scope owns the rows allocated while it is innermost, and no row outside
+  # it refers to one. On return it deletes the rows its result does not reach
+  # and passes the rest, ids unchanged, outward. A write into a row it does not
+  # own passes what that write reaches to the row's owner at once.
   @scope_key :vox_struct_scope
 
   def scope(fun) when is_function(fun, 0) do
-    ensure_heap()
-    outer = Process.get(@scope_key, [])
-    Process.put(@scope_key, [{MapSet.new(), MapSet.new()} | outer])
-
-    {created, touched, result} =
-      try do
-        result = fun.()
-        [{created, touched} | _] = Process.get(@scope_key)
-        {created, touched, result}
-      after
-        Process.put(@scope_key, outer)
-      end
-
-    {result, memo} = scope_copy(result, created, %{})
-
-    Enum.reduce(touched, memo, fn id, memo ->
-      if MapSet.member?(created, id) do
-        memo
-      else
-        {contents, memo} = scope_copy(hget(id), created, memo)
-        hset(id, contents)
-        memo
-      end
-    end)
-
-    Enum.each(created, fn id -> :ets.delete(@heap, id) end)
+    {result, kept} = scope_run(fun)
+    scope_give(kept)
     result
   end
 
-  defp scope_note(kind, id) do
-    case Process.get(@scope_key) do
-      [{created, touched} | rest] ->
-        entry =
-          if :new == kind,
-            do: {MapSet.put(created, id), touched},
-            else: {created, MapSet.put(touched, id)}
+  # As scope/1, but the rows the result reaches are owned by no scope here:
+  # this process hands them to another, which adopts them with adopt/1.
+  def scope_handoff(fun) when is_function(fun, 0) do
+    {result, kept} = scope_run(fun)
+    {result, {:vox_handoff, MapSet.to_list(kept)}}
+  end
 
-        Process.put(@scope_key, [entry | rest])
+  # Rows handed off by another process join this process's innermost scope.
+  # With no scope open they stay for the life of the VM.
+  def adopt({:vox_handoff, ids}) do
+    scope_give(MapSet.new(ids))
+    :ok
+  end
+
+  # Every row the value reaches is kept for the life of the VM. For a handle
+  # held outside the heap: a process dictionary, an Agent, another table.
+  def keep(value) do
+    case Process.get(@scope_key, []) do
+      [] ->
+        value
+
+      stack ->
+        kept = reach(value, stack, MapSet.new())
+        Process.put(@scope_key, Enum.map(stack, &MapSet.difference(&1, kept)))
+        value
+    end
+  end
+
+  defp scope_run(fun) do
+    ensure_heap()
+    Process.put(@scope_key, [MapSet.new() | Process.get(@scope_key, [])])
+
+    result =
+      try do
+        fun.()
+      catch
+        kind, reason ->
+          [owned | outer] = Process.get(@scope_key)
+          Process.put(@scope_key, outer)
+          scope_give(owned)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+
+    [owned | outer] = Process.get(@scope_key)
+    kept = reach(result, [owned], MapSet.new())
+    Process.put(@scope_key, outer)
+    Enum.each(MapSet.difference(owned, kept), fn id -> :ets.delete(@heap, id) end)
+    {result, kept}
+  end
+
+  defp scope_give(ids) do
+    case Process.get(@scope_key, []) do
+      [owned | outer] -> Process.put(@scope_key, [MapSet.union(owned, ids) | outer])
+      [] -> :ok
+    end
+  end
+
+  defp scope_note(id) do
+    case Process.get(@scope_key) do
+      [owned | outer] -> Process.put(@scope_key, [MapSet.put(owned, id) | outer])
+      _ -> :ok
+    end
+  end
+
+  defp scope_written(id, contents) do
+    case Process.get(@scope_key) do
+      [owned | _] = stack ->
+        if not MapSet.member?(owned, id) do
+          {inner, rest} = Enum.split_while(stack, &(not MapSet.member?(&1, id)))
+          kept = reach(contents, inner, MapSet.new())
+
+          if MapSet.size(kept) > 0 do
+            inner = Enum.map(inner, &MapSet.difference(&1, kept))
+
+            rest =
+              case rest do
+                [writer | outer] -> [MapSet.union(writer, kept) | outer]
+                [] -> []
+              end
+
+            Process.put(@scope_key, inner ++ rest)
+          end
+        end
 
       _ ->
         :ok
     end
   end
 
-  # A node created in the scope gets a new row, made before its contents are
-  # copied so that a cycle finds it in memo.
-  defp scope_copy({tag, id} = node, created, memo)
-       when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
-    cond do
-      not MapSet.member?(created, id) ->
-        {node, memo}
-
-      Map.has_key?(memo, id) ->
-        {Map.fetch!(memo, id), memo}
-
-      true ->
-        copy = {tag, alloc(nil)}
-        {contents, memo} = scope_copy(hget(id), created, Map.put(memo, id, copy))
-        hset(elem(copy, 1), contents)
-        {copy, memo}
+  # The rows owned by one of `sets` that value reaches. A function value is
+  # read through its captured environment, a struct as the map it is.
+  defp reach({tag, id}, sets, kept) when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
+    if not MapSet.member?(kept, id) and Enum.any?(sets, &MapSet.member?(&1, id)) do
+      reach(hget(id), sets, MapSet.put(kept, id))
+    else
+      kept
     end
   end
 
-  defp scope_copy(list, created, memo) when is_list(list) do
-    scope_copy_list(list, created, memo, [])
+  defp reach([h | t], sets, kept), do: reach(t, sets, reach(h, sets, kept))
+  defp reach(tuple, sets, kept) when is_tuple(tuple), do: reach(Tuple.to_list(tuple), sets, kept)
+  defp reach(map, sets, kept) when is_map(map), do: reach(Map.to_list(map), sets, kept)
+
+  defp reach(fun, sets, kept) when is_function(fun) do
+    {:env, env} = :erlang.fun_info(fun, :env)
+    reach(env, sets, kept)
   end
 
-  defp scope_copy(tuple, created, memo) when is_tuple(tuple) do
-    {items, memo} = scope_copy(Tuple.to_list(tuple), created, memo)
-    {List.to_tuple(items), memo}
-  end
-
-  defp scope_copy(map, created, memo) when is_map(map) and not is_struct(map) do
-    {pairs, memo} = scope_copy(Map.to_list(map), created, memo)
-    {Map.new(pairs), memo}
-  end
-
-  defp scope_copy(other, _created, memo), do: {other, memo}
-
-  defp scope_copy_list([h | t], created, memo, acc) do
-    {h, memo} = scope_copy(h, created, memo)
-    scope_copy_list(t, created, memo, [h | acc])
-  end
-
-  defp scope_copy_list([], _created, memo, acc), do: {:lists.reverse(acc), memo}
-
-  defp scope_copy_list(tail, created, memo, acc) do
-    {tail, memo} = scope_copy(tail, created, memo)
-    {:lists.reverse(acc, tail), memo}
-  end
+  defp reach(_other, _sets, kept), do: kept
 
   defp vmap_new(pairs), do: {:vmap, alloc(pairs)}
   defp vlist_new(items), do: {:vlist, alloc(items)}

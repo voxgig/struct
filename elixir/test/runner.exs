@@ -696,6 +696,112 @@ defmodule Runner do
         {"a nested result survives both scopes", S.getpath(inner, "n.deep") == true}
       ]
     end)
+
+    gone? = fn {_, id} -> :ets.lookup(:vox_struct_heap, id) == [] end
+
+    checks("scope-walks-structs-and-functions", fn ->
+      out = S.scope(fn -> m.(["err", %RuntimeError{message: m.(["op", "load"])}]) end)
+      read = S.scope(fn -> node = m.(["x", 7]); fn -> S.getprop(node, "x") end end)
+      S.scope(fn -> %RuntimeError{message: m.(["op", "drop"])} && :ok end)
+      warm = heap.()
+      Enum.each(1..n, fn _ -> S.scope(fn -> %RuntimeError{message: m.(["op", "drop"])} && :ok end) end)
+
+      [
+        {"a node in a struct field resolves", S.getprop(S.getprop(out, "err").message, "op") == "load"},
+        {"a node a returned function captured resolves", read.() == 7},
+        {"a struct nothing returns is freed", heap.() == warm}
+      ]
+    end)
+
+    checks("scope-shared-write-back", fn ->
+      shared = m.([])
+      parent = self()
+
+      writer =
+        spawn(fn ->
+          S.scope(fn ->
+            S.setprop(shared, "k", m.(["v", "a"]))
+            send(parent, {:wrote, m.(["unshared", true])})
+            receive do: (:go -> :ok)
+          end)
+
+          send(parent, :done)
+        end)
+
+      unshared = receive do: ({:wrote, node} -> node)
+      stale = S.getprop(shared, "k")
+      send(writer, :go)
+      receive do: (:done -> :ok)
+      S.setprop(shared, "k", stale)
+
+      [
+        {"a stale write-back from another process resolves", S.getpath(shared, "k.v") == "a"},
+        {"the scope frees what it did not write", gone?.(unshared)}
+      ]
+    end)
+
+    checks("scope-handoff-adopt", fn ->
+      helper = fn ->
+        # A raise in the task would take the runner down with it.
+        Task.await(Task.async(fn ->
+          try do
+            S.scope_handoff(fn -> m.(["x", m.(["y", 1])]) end)
+          rescue
+            e -> {:raised, e}
+          end
+        end))
+      end
+
+      adopted = fn ->
+        {res, handed} = helper.()
+        S.adopt(handed)
+        S.getpath(res, "x.y") == 1
+      end
+
+      S.scope(adopted)
+      warm = heap.()
+      resolved = Enum.all?(1..n, fn _ -> S.scope(adopted) end)
+      after_adopted = heap.()
+      Enum.each(1..n, fn _ -> S.scope(fn -> helper.() && :ok end) end)
+
+      [
+        {"a handed-off result resolves", resolved},
+        {"adopted rows are freed with the adopting scope", after_adopted == warm},
+        {"rows handed off and never adopted are kept", heap.() > after_adopted}
+      ]
+    end)
+
+    checks("scope-keep", fn ->
+      S.scope(fn ->
+        Process.put(:scope_kept, S.keep(m.(["k", 1])))
+        Process.put(:scope_lost, m.(["k", 2]))
+        :ok
+      end)
+
+      [
+        {"a kept node resolves", S.getprop(Process.get(:scope_kept), "k") == 1},
+        {"a node kept by nothing is freed", gone?.(Process.get(:scope_lost))}
+      ]
+    end)
+
+    checks("scope-raise-passes-out", fn ->
+      raising = fn ->
+        try do
+          S.scope(fn -> calls.() && raise(%RuntimeError{message: m.(["why", "x"])}) end)
+        rescue
+          e -> S.getprop(e.message, "why")
+        end
+      end
+
+      S.scope(raising)
+      warm = heap.()
+      caught = Enum.all?(1..n, fn _ -> S.scope(raising) == "x" end)
+
+      [
+        {"an error's node resolves where it is caught", caught},
+        {"the enclosing scope frees what a raising scope allocated", heap.() == warm}
+      ]
+    end)
   end
 
   defp run_condense_local do

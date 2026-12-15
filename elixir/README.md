@@ -59,12 +59,17 @@ mutation, so the reference stays stable. Build nodes with `jm` / `jt` (or the
 
 The heap frees no row on its own, so a process that calls `transform` or
 `validate` in a loop grows it without bound. Wrap each call in `scope/1`,
-which deletes the rows the call allocated once it returns and copies a node
-result out first:
+which deletes the rows the call allocated, once it returns, apart from those
+its result or its writes into older nodes still reach:
 
 ```elixir
 out = S.scope(fn -> S.transform(data, spec) end)
 ```
+
+A node held outside the heap, in a process dictionary, an Agent, or a message
+to another process, needs `keep/1` before the scope ends, and a helper
+process hands its result over with `scope_handoff/1` and `adopt/1`; see
+[`DOCS.md`](./DOCS.md).
 
 ## API
 
@@ -77,7 +82,8 @@ keysof merge pad pathify select setpath setprop size slice strkey stringify
 transform typify typename validate walk re_compile re_find re_find_all
 re_replace re_test re_escape jm jt check_placement injector_args inject_child
 condense condenseview expand iscondensed`, plus `scope`, which frees the heap
-rows a block allocates.
+rows a block allocates, and `keep`, `scope_handoff` and `adopt`, for a handle
+held outside the heap or allocated by another process.
 
 See [`DOCS.md`](./DOCS.md) for the full guide and
 [the language-neutral docs](../DOCS.md) for concepts and examples.
