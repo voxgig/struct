@@ -1,6 +1,8 @@
 -- Copyright (c) 2025-2026 Voxgig Ltd. MIT LICENSE.
 
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE ViewPatterns #-}
 
 -- |
 -- Module      : VoxgigStruct
@@ -36,7 +38,7 @@
 --
 -- demo :: IO ()
 -- demo = do
---   a <- 'jm' ['VStr' \"a\", 'VNum' 1]; b <- 'jm' ['VStr' \"b\", 'VNum' 2]; xs <- 'jt' [a, b]
+--   a <- 'jm' ['Str' \"a\", 'VNum' 1]; b <- 'jm' ['Str' \"b\", 'VNum' 2]; xs <- 'jt' [a, b]
 --   putStrLn =<< 'stringify' =<< 'merge' xs            -- {a:1,b:2}
 -- @
 module VoxgigStruct where
@@ -49,6 +51,7 @@ import Data.Char (toLower, toUpper)
 import Data.IORef
 import Data.List (findIndex, intercalate, isInfixOf, isPrefixOf, sort)
 import qualified Data.List as L
+import qualified Data.Text as T
 import Data.Maybe (fromMaybe)
 import Numeric (showHex)
 import System.IO.Unsafe (unsafePerformIO)
@@ -69,11 +72,19 @@ data Value
   | VNull                           -- ^ JSON @null@
   | VBool !Bool                     -- ^ boolean
   | VNum !Double                    -- ^ number (integers are whole 'Double's)
-  | VStr !String                    -- ^ string
+  | VStr !T.Text                    -- ^ string
   | VList !(IORef [Value])          -- ^ list \/ array node (mutable, reference-stable)
-  | VMap !(IORef [(String, Value)]) -- ^ map \/ object node (ordered, mutable, reference-stable)
+  | VMap !(IORef [(T.Text, Value)]) -- ^ map \/ object node (ordered, mutable, reference-stable)
   | VFunc Injector                  -- ^ function (a custom injector)
   | VSentinel !String               -- ^ SKIP \/ DELETE marker, compared by tag
+
+-- | A string 'Value' read or built as a 'String': matching unpacks the 'T.Text',
+-- building packs it.
+pattern Str :: String -> Value
+pattern Str s <- VStr (T.unpack -> s)
+  where Str s = VStr (T.pack s)
+
+{-# COMPLETE VNoval, VNull, VBool, VNum, Str, VList, VMap, VFunc, VSentinel #-}
 
 -- | A custom @$@-directive handler: injection state, value, key and parent to a result.
 type Injector = Inj -> Value -> String -> Value -> IO Value
@@ -241,7 +252,7 @@ mkList xs = VList <$> newIORef xs
 
 -- | Build a fresh map node from the given key\/value pairs (insertion order preserved).
 mkMap :: [(String, Value)] -> IO Value
-mkMap es = VMap <$> newIORef es
+mkMap es = VMap <$> newIORef [(T.pack k, v) | (k, v) <- es]
 
 -- | A fresh empty list node.
 emptyList :: IO Value
@@ -260,9 +271,13 @@ listItems :: Value -> IO [Value]
 listItems (VList r) = readIORef r
 listItems _ = return []
 
+-- | The entries of a map node's contents, with the keys as 'String's.
+readMap :: IORef [(T.Text, Value)] -> IO [(String, Value)]
+readMap m = map (\(k, v) -> (T.unpack k, v)) <$> readIORef m
+
 -- | Read the key\/value entries of a map node (@[]@ for non-maps).
 mapEntries :: Value -> IO [(String, Value)]
-mapEntries (VMap m) = readIORef m
+mapEntries (VMap m) = readMap m
 mapEntries _ = return []
 
 -- | True for 'VNoval' (canonical @undefined@).
@@ -288,7 +303,7 @@ is_delete _ = False
 
 -- | True when the value is a string equal to the given text.
 vStrEq :: Value -> String -> Bool
-vStrEq (VStr s) t = s == t
+vStrEq (Str s) t = s == t
 vStrEq _ _ = False
 
 -- | JavaScript-style truthiness of a value.
@@ -298,7 +313,7 @@ vIsTrue _ = False
 
 -- | True for a string value.
 isStr :: Value -> Bool
-isStr (VStr _) = True
+isStr (Str _) = True
 isStr _ = False
 
 -- | Parse a string as an 'Int', or 'Nothing'.
@@ -312,14 +327,14 @@ setAt :: Int -> a -> [a] -> [a]
 setAt i v xs = [if j == i then v else x | (j, x) <- zip [0 ..] xs]
 
 -- | Insert or update a key in an association list, keeping insertion order.
-opPut :: String -> Value -> [(String, Value)] -> [(String, Value)]
+opPut :: Eq k => k -> Value -> [(k, Value)] -> [(k, Value)]
 opPut k v es =
   if any ((== k) . fst) es
     then map (\(k', v') -> if k' == k then (k, v) else (k', v')) es
     else es ++ [(k, v)]
 
 -- | Remove a key from an association list.
-opDel :: String -> [(String, Value)] -> [(String, Value)]
+opDel :: Eq k => k -> [(k, Value)] -> [(k, Value)]
 opDel k = L.filter ((/= k) . fst)
 
 -- | Monadic 'any': True when the predicate holds for some element.
@@ -361,7 +376,7 @@ jsString v = case v of
   VNull -> return "null"
   VBool b -> return (if b then "true" else "false")
   VNum n -> return (numToString n)
-  VStr s -> return s
+  Str s -> return s
   VFunc _ -> return "function"
   VSentinel s -> return s
   VMap _ -> return "[object Object]"
@@ -378,7 +393,7 @@ jsstrPure v = case v of
   VNull -> "null"
   VBool b -> if b then "true" else "false"
   VNum n -> numToString n
-  VStr s -> s
+  Str s -> s
   VFunc _ -> "function"
   VSentinel s -> s
   _ -> ""
@@ -398,13 +413,13 @@ isCanonIndex s = case s of
 listKey :: Value -> Maybe Integer
 listKey key = case key of
   VNum n | isIntegerF n -> Just (truncate n)
-  VStr s | isCanonIndex s -> Just (read s)
+  Str s | isCanonIndex s -> Just (read s)
   _ -> Nothing
 
 -- | True for a string or number key; a key of any other type misses a map.
 isPropKey :: Value -> Bool
 isPropKey key = case key of
-  VStr _ -> True
+  Str _ -> True
   VNum _ -> True
   _ -> False
 
@@ -464,7 +479,7 @@ isfunc _ = False
 
 -- | True when the value can serve as a key (non-empty string or a number).
 iskey :: Value -> Bool
-iskey (VStr s) = s /= ""
+iskey (Str s) = s /= ""
 iskey (VNum _) = True
 iskey _ = False
 
@@ -473,7 +488,7 @@ isempty :: Value -> IO Bool
 isempty v = case v of
   VNoval -> return True
   VNull -> return True
-  VStr s -> return (s == "")
+  Str s -> return (s == "")
   VList r -> null <$> readIORef r
   VMap m -> null <$> readIORef m
   _ -> return False
@@ -491,7 +506,7 @@ typify v = case v of
   VNum n -> if isNaN n then t_noval
             else if isIntegerF n then t_scalar .|. t_number .|. t_integer
             else t_scalar .|. t_number .|. t_decimal
-  VStr _ -> t_scalar .|. t_string
+  Str _ -> t_scalar .|. t_string
   VFunc _ -> t_scalar .|. t_function
   VList _ -> t_node .|. t_list
   VMap _ -> t_node .|. t_map
@@ -508,7 +523,7 @@ size :: Value -> IO Int
 size v = case v of
   VList r -> length <$> readIORef r
   VMap m -> length <$> readIORef m
-  VStr s -> return (length s)
+  Str s -> return (length s)
   VBool b -> return (if b then 1 else 0)
   VNum n -> return (floor n)
   _ -> return 0
@@ -517,7 +532,7 @@ size v = case v of
 strkey :: Value -> String
 strkey key = case key of
   VNoval -> s_mt
-  VStr s -> s
+  Str s -> s
   VBool _ -> s_mt
   VNum n -> if isIntegerF n then numToString n else floorNumStr n
   _ -> s_mt
@@ -525,7 +540,7 @@ strkey key = case key of
 -- | Sorted map keys, or list indices as strings; @[]@ for non-nodes.
 keysof :: Value -> IO [String]
 keysof v = case v of
-  VMap m -> sort . map fst <$> readIORef m
+  VMap m -> sort . map fst <$> readMap m
   VList r -> do elems <- readIORef r; return [show i | i <- [0 .. length elems - 1]]
   _ -> return []
 
@@ -543,7 +558,7 @@ listIndex r key = do
 readprop :: Value -> Value -> IO Value
 readprop v key = case v of
   VList r -> listIndex r key
-  VMap m | isPropKey key -> do k <- jsString key; fromMaybe VNoval . lookup k <$> readIORef m
+  VMap m | isPropKey key -> do k <- jsString key; fromMaybe VNoval . lookup (T.pack k) <$> readIORef m
   _ -> return VNoval
 
 -- | Read a node property by key, returning the alt value when absent.
@@ -594,7 +609,7 @@ getelem = getelemAlt VNoval
 -- | Internal string-keyed property reader.
 getpropRaw :: Value -> String -> IO Value
 getpropRaw v k = case v of
-  VMap m -> fromMaybe VNoval . lookup k <$> readIORef m
+  VMap m -> fromMaybe VNoval . lookup (T.pack k) <$> readIORef m
   VList r -> do
     elems <- readIORef r
     case readIntOpt k of
@@ -612,7 +627,7 @@ itemsPairs v =
 items :: Value -> IO Value
 items v = do
   ps <- itemsPairs v
-  xs <- mapM (\(k, x) -> mkList [VStr k, x]) ps
+  xs <- mapM (\(k, x) -> mkList [Str k, x]) ps
   mkList xs
 
 -- | Map each node entry through a function, collecting the results into a list node.
@@ -646,7 +661,7 @@ setprop parent key v
   | otherwise = do
       condenseGuard parent
       case parent of
-        VMap m -> do k <- jsString key; modifyIORef' m (opPut k v)
+        VMap m -> do k <- jsString key; modifyIORef' m (opPut (T.pack k) v)
         VList r ->
           case listKey key of
             Nothing -> return ()
@@ -666,7 +681,7 @@ delprop parent key
   | otherwise = do
       condenseGuard parent
       case parent of
-        VMap m -> do k <- jsString key; modifyIORef' m (opDel k)
+        VMap m -> do k <- jsString key; modifyIORef' m (opDel (T.pack k))
         VList r ->
           case listKey key of
             Just ki | ki >= 0 -> do
@@ -680,7 +695,7 @@ delprop parent key
 clone :: Value -> IO Value
 clone v = case v of
   VList r -> do its <- readIORef r; xs <- mapM clone its; mkList xs
-  VMap m -> do es <- readIORef m; es' <- mapM (\(k, x) -> (,) k <$> clone x) es; mkMap es'
+  VMap m -> do es <- readIORef m; es' <- mapM (\(k, x) -> (,) k <$> clone x) es; VMap <$> newIORef es'
   _ -> return v
 
 -- | Sub-list\/substring by start\/end with an inclusive-end flag.
@@ -709,11 +724,11 @@ sliceM v start stop mutate = case v of
                 VList r -> do its <- readIORef r
                               let sub = take (e1 - s2) (drop s2 its)
                               if mutate then writeIORef r sub >> return v else mkList sub
-                VStr str -> return (VStr (take (e1 - s2) (drop s2 str)))
+                Str str -> return (Str (take (e1 - s2) (drop s2 str)))
                 _ -> return v
               else case v of
                 VList r -> if mutate then writeIORef r [] >> return v else emptyList
-                VStr _ -> return (VStr "")
+                Str _ -> return (Str "")
                 _ -> return v
           _ -> return v
   _ -> return v
@@ -726,11 +741,11 @@ slice v start stop = sliceM v start stop False
 
 -- | Coerce a value to the source text of a regular expression.
 reStr :: Value -> IO String
-reStr p = case p of VStr s -> return s; _ -> jsString p
+reStr p = case p of Str s -> return s; _ -> jsString p
 
 -- | Compile a pattern value into a regex value.
 re_compile :: Value -> IO Value
-re_compile p = case p of VStr _ -> return p; _ -> VStr <$> jsString p
+re_compile p = case p of Str _ -> return p; _ -> Str <$> jsString p
 
 -- | True when the regex matches the subject.
 re_test :: Value -> Value -> IO Value
@@ -742,7 +757,7 @@ re_find p input = do
   ps <- reStr p
   is <- reStr input
   case Vregex.find (Vregex.compile ps) is of
-    Just groups -> mkList (map VStr groups)
+    Just groups -> mkList (map Str groups)
     Nothing -> return VNull
 
 -- | All matches of the regex in the subject, each as [whole, capture1, ...].
@@ -750,7 +765,7 @@ re_find_all :: Value -> Value -> IO Value
 re_find_all p input = do
   ps <- reStr p
   is <- reStr input
-  ms <- mapM (\m -> mkList (map VStr m)) (Vregex.findAll (Vregex.compile ps) is)
+  ms <- mapM (\m -> mkList (map Str m)) (Vregex.findAll (Vregex.compile ps) is)
   mkList ms
 
 -- | Replace every regex match within the subject ($1..$9 and $& supported).
@@ -759,7 +774,7 @@ re_replace p input r = do
   ps <- reStr p
   is <- reStr input
   rs <- reStr r
-  return (VStr (Vregex.replaceAll (Vregex.compile ps) is rs))
+  return (Str (Vregex.replaceAll (Vregex.compile ps) is rs))
 
 -- | Escape a value for literal use in a regex.
 re_escape :: Value -> IO Value
@@ -768,14 +783,14 @@ re_escape = escre
 -- | Escape a string for literal use in a regular expression.
 escre :: Value -> IO Value
 escre s = do
-  str <- case s of VStr x -> return x; VNoval -> return s_mt; _ -> jsString s
-  return $ VStr $ concatMap (\c -> if c `elem` ".*+?^${}()|[]\\" then ['\\', c] else [c]) str
+  str <- case s of Str x -> return x; VNoval -> return s_mt; _ -> jsString s
+  return $ Str $ concatMap (\c -> if c `elem` ".*+?^${}()|[]\\" then ['\\', c] else [c]) str
 
 -- | Percent-encode a string for use in a URL.
 escurl :: Value -> IO Value
 escurl s = do
-  str <- case s of VStr x -> return x; VNoval -> return s_mt; _ -> jsString s
-  return $ VStr $ concatMap enc str
+  str <- case s of Str x -> return x; VNoval -> return s_mt; _ -> jsString s
+  return $ Str $ concatMap enc str
   where
     enc c = if unreserved c then [c] else '%' : (printf "%02X" (fromEnum c) :: String)
     unreserved c = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
@@ -816,7 +831,7 @@ jsonEncodeWith func srt indent = \v -> do s <- enc v 0; return (s "")
       VNull -> return (showString "null")
       VBool b -> return (showString (if b then "true" else "false"))
       VNum n -> return (showString (numToString n))
-      VStr s -> return (escS s)
+      Str s -> return (escS s)
       VFunc _ -> return (maybe (showString "null") escS func)
       VSentinel _ -> return (showString "null")
       VList r -> do
@@ -831,7 +846,7 @@ jsonEncodeWith func srt indent = \v -> do s <- enc v 0; return (s "")
             parts <- mapM (\x -> enc x (level + 1)) its
             return (showChar '[' . interS (showChar ',') parts . showChar ']')
       VMap m -> do
-        es <- readIORef m
+        es <- readMap m
         let ks0 = map fst es
             ks = if srt then sort ks0 else ks0
         if null ks then return (showString "{}") else case indent of
@@ -900,7 +915,7 @@ stringifyFull v maxlen pretty = case v of
   VNoval -> return (if pretty then "<>" else s_mt)
   _ -> do
     valstr <- case v of
-      VStr s -> return s
+      Str s -> return s
       _ -> do
         cyc <- hasCycle v
         if cyc then return "__STRINGIFY_FAILED__"
@@ -924,10 +939,10 @@ jsonify :: Value -> Value -> IO String
 jsonify v flags = case v of
   VNoval -> return s_null
   _ -> do
-    indentV <- getpropAlt (VNum 2) flags (VStr "indent")
+    indentV <- getpropAlt (VNum 2) flags (Str "indent")
     let indent = case indentV of VNum n -> truncate n; _ -> 2
     str <- if indent > 0 then jsonEncode False (Just indent) v else jsonEncode False Nothing v
-    offV <- getpropAlt (VNum 0) flags (VStr "offset")
+    offV <- getpropAlt (VNum 0) flags (Str "offset")
     let off = case offV of VNum n -> truncate n; _ -> 0
     if off > 0
       then case lines str of
@@ -938,9 +953,9 @@ jsonify v flags = case v of
 -- | Pad a value's string form to a width with a fill character.
 pad :: Value -> Value -> Value -> IO String
 pad s padding padchar = do
-  str <- case s of VStr x -> return x; VNull -> return "null"; _ -> stringify s
+  str <- case s of Str x -> return x; VNull -> return "null"; _ -> stringify s
   let p = case padding of VNum n -> truncate n; _ -> 44
-      pc = case padchar of VStr x -> take 1 (x ++ " "); _ -> " "
+      pc = case padchar of Str x -> take 1 (x ++ " "); _ -> " "
   return $ if p > -1
     then let n = p - length str in if n > 0 then str ++ concat (replicate n pc) else str
     else let n = (-p) - length str in if n > 0 then concat (replicate n pc) ++ str else str
@@ -950,7 +965,7 @@ join :: Value -> Value -> Bool -> IO String
 join arr sep url =
   if not (islist arr) then return s_mt
   else do
-    sepdef <- case sep of VNoval -> return ","; VNull -> return ","; VStr s -> return s; _ -> jsString sep
+    sepdef <- case sep of VNoval -> return ","; VNull -> return ","; Str s -> return s; _ -> jsString sep
     let single = length sepdef == 1
         sc = if single then head sepdef else ' '
         stripTrailing = reverse . dropWhile (== sc) . reverse
@@ -969,7 +984,7 @@ join arr sep url =
     its <- listItems arr
     let sarr = length its
         process idx s0v = case s0v of
-          VStr s | s /= s_mt ->
+          Str s | s /= s_mt ->
             let s1 = if single
                        then if url && idx == 0 then stripTrailing s
                             else let a = if idx > 0 then stripLeading s else s
@@ -983,7 +998,7 @@ join arr sep url =
 
 -- | Join path parts into a normalised URL.
 joinurl :: Value -> IO String
-joinurl arr = join arr (VStr "/") True
+joinurl arr = join arr (Str "/") True
 
 -- | Substring\/regex replacement over a value's string form.
 replace :: Value -> Value -> Value -> IO String
@@ -992,9 +1007,9 @@ replace s from_ to_ = do
   rs <- if (t_string .&. ts) == 0 then stringify s
         else if ((t_noval .|. t_null) .&. ts) > 0 then return s_mt
         else stringify s
-  to_s <- case to_ of VStr x -> return x; _ -> jsString to_
+  to_s <- case to_ of Str x -> return x; _ -> jsString to_
   case from_ of
-    VStr f | f /= "" -> return (replaceAll rs f to_s)
+    Str f | f /= "" -> return (replaceAll rs f to_s)
     _ -> return rs
 
 -- | Render a path value as a dotted string, with an absent-path marker option.
@@ -1015,7 +1030,7 @@ pathifyFull v startin endin absent = do
         let fp = L.filter iskey sub
             mapped = map (\pp -> case pp of
                        VNum n -> floorNumStr n
-                       VStr x -> L.filter (/= '.') x
+                       Str x -> L.filter (/= '.') x
                        _ -> "") fp
         return (Just (intercalate "." mapped))
     _ -> return Nothing
@@ -1054,10 +1069,10 @@ walkImpl before after md key parent mpath v = do
         prefix <- listItems path
         ps <- itemsPairs out0
         forM_ ps $ \(ckey, child) -> do
-          childpath <- mkList (prefix ++ [VStr ckey])
-          result <- walkImpl before after (VNum (fromIntegral mdv)) (VStr ckey) out0 (Just childpath) child
+          childpath <- mkList (prefix ++ [Str ckey])
+          result <- walkImpl before after (VNum (fromIntegral mdv)) (Str ckey) out0 (Just childpath) child
           case out0 of
-            VMap m -> modifyIORef' m (opPut ckey result)
+            VMap m -> modifyIORef' m (opPut (T.pack ckey) result)
             VList r -> modifyIORef' r (\xs -> [if i == (read ckey :: Int) then result else x | (i, x) <- zip [0 :: Int ..] xs])
             _ -> return ()
       case after of Nothing -> return out0; Just f -> f key out0 parent path
@@ -1165,8 +1180,8 @@ getpath :: InjArg -> Value -> Value -> IO Value
 getpath inj store0 path = do
   mpa <- case path of
     VList r -> mapM listPart <$> readIORef r
-    VStr s -> return (Just (map VStr (splitOn '.' s)))
-    VNum n -> return (Just [VStr (numToString n)])
+    Str s -> return (Just (map Str (splitOn '.' s)))
+    VNum n -> return (Just [Str (numToString n)])
     _ -> return Nothing
   base <- iaBase inj
   condensed <- iscondensed store0
@@ -1204,10 +1219,10 @@ getpath inj store0 path = do
             writeIORef vRef src
             p0 <- arrGet 0
             case p0 of
-              VStr s0 -> case metaPathMatch s0 of
+              Str s0 -> case metaPathMatch s0 of
                 Just (g1, _, g3) | not (isNoval injMeta) && iaIsSome inj -> do
-                  mv <- getprop injMeta (VStr g1); writeIORef vRef mv
-                  modifyIORef' paRef (setAt 0 (VStr g3))
+                  mv <- getprop injMeta (Str g1); writeIORef vRef mv
+                  modifyIORef' paRef (setAt 0 (Str g3))
                 _ -> return ()
               _ -> return ()
             let countAsc p acc = do nxt <- arrGet (p + 1); if vStrEq nxt s_mt then countAsc (p + 1) (acc + 1) else return (acc, p)
@@ -1217,16 +1232,16 @@ getpath inj store0 path = do
                   else do
                     raw <- arrGet pii
                     part0 <- case raw of
-                      VStr s | iaIsSome inj && s == s_dkey -> return (if not (isNoval injKey) then injKey else raw)
-                      VStr s | "$GET:" `isPrefixOf` s -> do sl <- sliceM (VStr s) (VNum 5) (VNum (-1)) False; gp <- getpath INone src sl; VStr <$> stringify gp
-                      VStr s | "$REF:" `isPrefixOf` s -> do sl <- sliceM (VStr s) (VNum 5) (VNum (-1)) False; sp <- getprop store (VStr s_dspec); gp <- getpath INone sp sl; VStr <$> stringify gp
-                      VStr s | iaIsSome inj && "$META:" `isPrefixOf` s -> do sl <- sliceM (VStr s) (VNum 6) (VNum (-1)) False; gp <- getpath INone injMeta sl; VStr <$> stringify gp
+                      Str s | iaIsSome inj && s == s_dkey -> return (if not (isNoval injKey) then injKey else raw)
+                      Str s | "$GET:" `isPrefixOf` s -> do sl <- sliceM (Str s) (VNum 5) (VNum (-1)) False; gp <- getpath INone src sl; Str <$> stringify gp
+                      Str s | "$REF:" `isPrefixOf` s -> do sl <- sliceM (Str s) (VNum 5) (VNum (-1)) False; sp <- getprop store (Str s_dspec); gp <- getpath INone sp sl; Str <$> stringify gp
+                      Str s | iaIsSome inj && "$META:" `isPrefixOf` s -> do sl <- sliceM (Str s) (VNum 6) (VNum (-1)) False; gp <- getpath INone injMeta sl; Str <$> stringify gp
                       _ -> return raw
                     -- $$ escapes $; skip replaceAll (which rebuilds the whole
                     -- string) for the common segment that has no "$$".
                     let part = case part0 of
-                          VStr s -> VStr (if "$$" `isInfixOf` s then replaceAll s "$$" "$" else s)
-                          _ -> VStr (strkey part0)
+                          Str s -> Str (if "$$" `isInfixOf` s then replaceAll s "$$" "$" else s)
+                          _ -> Str (strkey part0)
                     if vStrEq part s_mt then do
                       (ascends0, pii2) <- countAsc pii 0
                       if iaIsSome inj && ascends0 > 0 then do
@@ -1259,8 +1274,8 @@ getpath inj store0 path = do
   where
     -- A number part reads as String(n); any other part misses the path.
     listPart p = case p of
-      VNum n -> Just (VStr (numToString n))
-      VStr _ -> Just p
+      VNum n -> Just (Str (numToString n))
+      Str _ -> Just p
       _ -> Nothing
 
 -- | Set the value at a path within a node, creating intermediate nodes as needed.
@@ -1269,7 +1284,7 @@ setpath store path v = do
   condenseGuard store
   let ptype = typify path
   parts <- if (t_list .&. ptype) > 0 then (listItems path >>= mkList)
-           else if (t_string .&. ptype) > 0 then (case path of VStr s -> mkList (map VStr (splitOn '.' s)); _ -> emptyList)
+           else if (t_string .&. ptype) > 0 then (case path of Str s -> mkList (map Str (splitOn '.' s)); _ -> emptyList)
            else if (t_number .&. ptype) > 0 then mkList [path]
            else return VNoval
   if isNoval parts then return VNoval
@@ -1348,17 +1363,17 @@ replaceTransformNames = go
 -- | Create a fresh injection state ('Inj') for a value and store.
 newInj :: Value -> Value -> IO Inj
 newInj v parent = do
-  keys <- mkList [VStr s_dtop]
-  path <- mkList [VStr s_dtop]
+  keys <- mkList [Str s_dtop]
+  path <- mkList [Str s_dtop]
   nodes <- mkList [parent]
   errs <- emptyList
   meta <- emptyMap
-  dpath <- mkList [VStr s_dtop]
+  dpath <- mkList [Str s_dtop]
   Inj <$> newIORef m_val <*> newIORef False <*> newIORef 0
-      <*> newIORef keys <*> newIORef (VStr s_dtop) <*> newIORef v
+      <*> newIORef keys <*> newIORef (Str s_dtop) <*> newIORef v
       <*> newIORef parent <*> newIORef path <*> newIORef nodes
       <*> newIORef injectHandler <*> newIORef errs <*> newIORef meta
-      <*> newIORef VNoval <*> newIORef dpath <*> newIORef (VStr s_dtop)
+      <*> newIORef VNoval <*> newIORef dpath <*> newIORef (Str s_dtop)
       <*> newIORef Nothing <*> newIORef Nothing <*> newIORef VNoval
       <*> newIORef False
 
@@ -1370,7 +1385,7 @@ injDescend inj = do
     VMap _ -> do
       d <- getpropRaw meta "__d"
       let dn = case d of VNum n -> n; _ -> 0
-      _ <- setprop meta (VStr "__d") (VNum (dn + 1)); return ()
+      _ <- setprop meta (Str "__d") (VNum (dn + 1)); return ()
     _ -> return ()
   path <- readIORef (iPath inj)
   parentkey <- getelem path (VNum (-2))
@@ -1395,15 +1410,15 @@ injChild inj keyi keys = do
   kv <- getelem keys (VNum (fromIntegral keyi))
   let key = strkey kv
   v <- readIORef (iIval inj)
-  ival <- getprop v (VStr key)
-  ipath <- readIORef (iPath inj); pitems <- listItems ipath; npath <- mkList (pitems ++ [VStr key])
+  ival <- getprop v (Str key)
+  ipath <- readIORef (iPath inj); pitems <- listItems ipath; npath <- mkList (pitems ++ [Str key])
   inodes <- readIORef (iNodes inj); nitems <- listItems inodes; nnodes <- mkList (nitems ++ [v])
   idpath <- readIORef (iDpath inj); ditems <- listItems idpath; ndpath <- mkList ditems
   mode <- readIORef (iMode inj); full <- readIORef (iFull inj); handler <- readIORef (iHandler inj)
   errs <- readIORef (iErrs inj); meta <- readIORef (iMeta inj); base <- readIORef (iBase inj)
   modify <- readIORef (iModify inj); dparent <- readIORef (iDparent inj); extra <- readIORef (iExtra inj)
   Inj <$> newIORef mode <*> newIORef full <*> newIORef keyi
-      <*> newIORef keys <*> newIORef (VStr key) <*> newIORef ival
+      <*> newIORef keys <*> newIORef (Str key) <*> newIORef ival
       <*> newIORef v <*> newIORef npath <*> newIORef nnodes
       <*> newIORef handler <*> newIORef errs <*> newIORef meta
       <*> newIORef dparent <*> newIORef ndpath <*> newIORef base
@@ -1448,10 +1463,10 @@ inject injarg v store = do
       i <- newInj v parent
       writeIORef (iDparent i) store
       el <- emptyList
-      errs <- getpropAlt el store (VStr s_derrs)
+      errs <- getpropAlt el store (Str s_derrs)
       writeIORef (iErrs i) errs
       meta <- readIORef (iMeta i)
-      case meta of VMap _ -> setprop meta (VStr "__d") (VNum 0) >> return (); _ -> return ()
+      case meta of VMap _ -> setprop meta (Str "__d") (VNum 0) >> return (); _ -> return ()
       case injarg of
         IDef d -> do
           case dModify d of Just _ -> writeIORef (iModify i) (dModify d); Nothing -> return ()
@@ -1464,7 +1479,7 @@ inject injarg v store = do
   writeIORef (iNamed state) False
   v' <- if isnode v then do
           nodekeys0 <- case v of
-            VMap m -> do es <- readIORef m
+            VMap m -> do es <- readMap m
                          let ks = map fst es
                              normal = sort (L.filter (notElem '$') ks)
                              trans = sort (L.filter (elem '$') ks)
@@ -1479,7 +1494,7 @@ inject injarg v store = do
                 nks <- readIORef nkRef
                 if nki >= length nks then return ()
                 else do
-                  keysv <- mkList (map VStr nks)
+                  keysv <- mkList (map Str nks)
                   childinj <- injChild state nki keysv
                   nodekeyV <- readIORef (iKey childinj)
                   writeIORef (iMode childinj) m_keypre
@@ -1505,7 +1520,7 @@ inject injarg v store = do
           case v of VList r -> modifyIORef' r (L.filter (not . is_skip)); _ -> return ()
           return v
         else case v of
-          VStr _ -> do
+          Str _ -> do
             writeIORef (iMode state) m_val
             sv <- jsString v
             nv <- injectstr sv store (Just state)
@@ -1520,7 +1535,7 @@ inject injarg v store = do
     _ -> return ()
   writeIORef (iIval state) v'
   parentS <- readIORef (iParent state)
-  lookup_ parentS (VStr s_dtop)
+  lookup_ parentS (Str s_dtop)
 
 -- | Default injector handler dispatching @$@ directives during injection.
 injectHandler :: Injector
@@ -1534,27 +1549,27 @@ injectHandler inj v refstr store = do
 -- | Expand the injections within a single string.
 injectstr :: String -> Value -> Maybe Inj -> IO Value
 injectstr v store injOpt =
-  if v == s_mt then return (VStr s_mt)
+  if v == s_mt then return (Str s_mt)
   else case injectionFull v of
     Just pathref0 -> do
       case injOpt of Just i -> writeIORef (iFull i) True; Nothing -> return ()
       let pathref = if length pathref0 > 3 then replaceAll (replaceAll pathref0 "$BT" s_bt) "$DS" s_ds else pathref0
           ia = case injOpt of Just i -> IInj i; Nothing -> INone
-      getpath ia store (VStr pathref)
+      getpath ia store (Str pathref)
     Nothing -> do
       out <- injectionPartialReplace v $ \ref0 -> do
         let refp = if length ref0 > 3 then replaceAll (replaceAll ref0 "$BT" s_bt) "$DS" s_ds else ref0
         case injOpt of Just i -> writeIORef (iFull i) False; Nothing -> return ()
         let ia = case injOpt of Just i -> IInj i; Nothing -> INone
-        found <- getpath ia store (VStr refp)
+        found <- getpath ia store (Str refp)
         case found of
           VNoval -> return s_mt
-          VStr s -> return (if s == "__NULL__" then "null" else s)
+          Str s -> return (if s == "__NULL__" then "null" else s)
           VFunc _ -> return s_mt
           _ -> jsonEncode False Nothing found
       case injOpt of
-        Just i -> do writeIORef (iFull i) True; h <- readIORef (iHandler i); h i (VStr out) v store
-        Nothing -> return (VStr out)
+        Just i -> do writeIORef (iFull i) True; h <- readIORef (iHandler i); h i (Str out) v store
+        Nothing -> return (Str out)
 
 -- ---------------------------------------------------------------------------
 -- transform commands
@@ -1578,17 +1593,17 @@ transformKey inj _ _ _ = do
   if mode /= m_val then return VNoval
   else do
     p <- readIORef (iParent inj)
-    keyspec <- lookup_ p (VStr s_bkey)
-    if not (isNoval keyspec) then do _ <- delprop p (VStr s_bkey); dp <- readIORef (iDparent inj); getprop dp keyspec
+    keyspec <- lookup_ p (Str s_bkey)
+    if not (isNoval keyspec) then do _ <- delprop p (Str s_bkey); dp <- readIORef (iDparent inj); getprop dp keyspec
     else do
-      anno <- lookup_ p (VStr s_banno)
-      fromanno <- lookup_ anno (VStr s_key)
+      anno <- lookup_ p (Str s_banno)
+      fromanno <- lookup_ anno (Str s_key)
       if not (isNoval fromanno) then return fromanno
       else do pa <- readIORef (iPath inj); getelem pa (VNum (-2))
 
 -- | @\`$ANNO\`@ annotation transform.
 transformAnno :: Injector
-transformAnno inj _ _ _ = do p <- readIORef (iParent inj); _ <- delprop p (VStr s_banno); return VNoval
+transformAnno inj _ _ _ = do p <- readIORef (iParent inj); _ <- delprop p (Str s_banno); return VNoval
 
 -- | @$MERGE@ transform: merge nodes into the target.
 transformMerge :: Injector
@@ -1632,9 +1647,9 @@ transformEach inj _ _ store = do
     when (isnode src) $ do
       tvall <- case src of
         VList r -> do its <- readIORef r; mapM (\_ -> clone child_tm) its
-        VMap m -> do es <- readIORef m
+        VMap m -> do es <- readMap m
                      mapM (\(k, _) -> do cc <- clone child_tm
-                                         when (ismap cc) (do anno <- mkMap [(s_key, VStr k)]; _ <- setprop cc (VStr s_banno) anno; return ())
+                                         when (ismap cc) (do anno <- mkMap [(s_key, Str k)]; _ <- setprop cc (Str s_banno) anno; return ())
                                          return cc) es
         _ -> return []
       tvalv <- mkList tvall
@@ -1647,19 +1662,19 @@ transformEach inj _ _ store = do
         ckey <- getelem path (VNum (-2))
         plist <- listItems path
         tpath <- mkList (if null plist then [] else take (length plist - 1) plist)
-        dpathRef <- newIORef [VStr s_dtop]
+        dpathRef <- newIORef [Str s_dtop]
         case srcpath of
-          VStr sp | sp /= s_mt -> forM_ (splitOn '.' sp) (\pp -> when (pp /= s_mt) (modifyIORef' dpathRef (++ [VStr pp])))
+          Str sp | sp /= s_mt -> forM_ (splitOn '.' sp) (\pp -> when (pp /= s_mt) (modifyIORef' dpathRef (++ [Str pp])))
           _ -> return ()
         cks <- jsString ckey
-        when (not (isNoval ckey)) $ modifyIORef' dpathRef (++ [VStr ("$:" ++ cks)])
+        when (not (isNoval ckey)) $ modifyIORef' dpathRef (++ [Str ("$:" ++ cks)])
         tcur0 <- mkMap [(cks, tcurrent)]
         tcurRef <- newIORef tcur0
         tpsz <- size tpath
         when (tpsz > 1) $ do
-          pkey <- getelemAlt (VStr s_dtop) path (VNum (-3))
+          pkey <- getelemAlt (Str s_dtop) path (VNum (-3))
           pks <- jsString pkey
-          modifyIORef' dpathRef (++ [VStr ("$:" ++ pks)])
+          modifyIORef' dpathRef (++ [Str ("$:" ++ pks)])
           tc <- readIORef tcurRef; ntc <- mkMap [(pks, tc)]; writeIORef tcurRef ntc
         ckeyList <- if not (isNoval ckey) then mkList [ckey] else emptyList
         tinj <- injChild inj 0 ckeyList
@@ -1705,25 +1720,25 @@ transformPack inj _ _ store = do
       srcstore <- getpropAlt store store base
       src0 <- getpath (IInj inj) srcstore srcpath
       src <- if not (islist src0)
-               then if ismap src0 then do ps <- itemsPairs src0; xs <- mapM (\(k, node) -> do anno <- mkMap [(s_key, VStr k)]; _ <- setprop node (VStr s_banno) anno; return node) ps; mkList xs
+               then if ismap src0 then do ps <- itemsPairs src0; xs <- mapM (\(k, node) -> do anno <- mkMap [(s_key, Str k)]; _ <- setprop node (Str s_banno) anno; return node) ps; mkList xs
                     else return VNoval
                else return src0
       if isNoval src then return VNoval
       else do
-        keypath <- getprop origchildspec (VStr s_bkey)
-        childspec <- delprop origchildspec (VStr s_bkey)
-        child <- getpropAlt childspec childspec (VStr s_bval)
+        keypath <- getprop origchildspec (Str s_bkey)
+        childspec <- delprop origchildspec (Str s_bkey)
+        child <- getpropAlt childspec childspec (Str s_bval)
         tval <- emptyMap
         srcPairs <- itemsPairs src
         forM_ srcPairs $ \(srckey, srcnode) -> do
-          k <- if isNoval keypath then return (VStr srckey)
+          k <- if isNoval keypath then return (Str srckey)
                else case keypath of
-                 VStr kp | s_bt `isPrefixOf` kp -> do em <- emptyMap; dt <- mkMap [(s_dtop, srcnode)]; ls <- mkList [em, store, dt]; mst <- mergeD ls (VNum 1); inject INone (VStr kp) mst
+                 Str kp | s_bt `isPrefixOf` kp -> do em <- emptyMap; dt <- mkMap [(s_dtop, srcnode)]; ls <- mkList [em, store, dt]; mst <- mergeD ls (VNum 1); inject INone (Str kp) mst
                  _ -> getpath (IInj inj) srcnode keypath
           tchild <- clone child
           _ <- setprop tval k tchild
-          anno <- getprop srcnode (VStr s_banno)
-          if isNoval anno then delprop tchild (VStr s_banno) >> return () else setprop tchild (VStr s_banno) anno >> return ()
+          anno <- getprop srcnode (Str s_banno)
+          if isNoval anno then delprop tchild (Str s_banno) >> return () else setprop tchild (Str s_banno) anno >> return ()
         rvalRef <- newIORef =<< emptyMap
         empty <- isempty tval
         when (not empty) $ do
@@ -1732,24 +1747,24 @@ transformPack inj _ _ store = do
           forM_ (zip [0 ..] srcItems) $ \(i, node) -> do
             kn <- if isNoval keypath then return (vint i)
                   else case keypath of
-                    VStr kp | s_bt `isPrefixOf` kp -> do em <- emptyMap; dt <- mkMap [(s_dtop, node)]; ls <- mkList [em, store, dt]; mst <- mergeD ls (VNum 1); inject INone (VStr kp) mst
+                    Str kp | s_bt `isPrefixOf` kp -> do em <- emptyMap; dt <- mkMap [(s_dtop, node)]; ls <- mkList [em, store, dt]; mst <- mergeD ls (VNum 1); inject INone (Str kp) mst
                     _ -> getpath (IInj inj) node keypath
             _ <- setprop tsrc kn node; return ()
           tpath <- sliceM path (VNum (-1)) VNoval False
           ckey <- getelem path (VNum (-2))
-          dpathRef <- newIORef [VStr s_dtop]
+          dpathRef <- newIORef [Str s_dtop]
           case srcpath of
-            VStr sp -> forM_ (splitOn '.' sp) (\pp -> when (pp /= s_mt) (modifyIORef' dpathRef (++ [VStr pp])))
+            Str sp -> forM_ (splitOn '.' sp) (\pp -> when (pp /= s_mt) (modifyIORef' dpathRef (++ [Str pp])))
             _ -> return ()
           cks <- jsString ckey
-          modifyIORef' dpathRef (++ [VStr ("$:" ++ cks)])
+          modifyIORef' dpathRef (++ [Str ("$:" ++ cks)])
           tcur0 <- mkMap [(cks, tsrc)]
           tcurRef <- newIORef tcur0
           tpsz <- size tpath
           when (tpsz > 1) $ do
-            pkey <- getelemAlt (VStr s_dtop) path (VNum (-3))
+            pkey <- getelemAlt (Str s_dtop) path (VNum (-3))
             pks <- jsString pkey
-            modifyIORef' dpathRef (++ [VStr ("$:" ++ pks)])
+            modifyIORef' dpathRef (++ [Str ("$:" ++ pks)])
             tc <- readIORef tcurRef; ntc <- mkMap [(pks, tc)]; writeIORef tcurRef ntc
           ckl <- mkList [ckey]
           tinj <- injChild inj 0 ckl
@@ -1776,7 +1791,7 @@ transformRef inj _ _ store = do
     parent <- readIORef (iParent inj)
     refpath <- lookup_ parent (VNum 1)
     keys <- readIORef (iKeys inj); ksz <- size keys; writeIORef (iKeyi inj) ksz
-    specFunc <- getprop store (VStr s_dspec)
+    specFunc <- getprop store (Str s_dspec)
     case specFunc of
       VFunc f -> do
         spec <- f inj VNoval "" VNoval
@@ -1838,15 +1853,15 @@ type Formatter = Value -> Value -> IO Value
 formatterTbl :: [(String, Formatter)]
 formatterTbl =
   [ ("identity", \_ v -> return v)
-  , ("upper", \_ v -> if isnode v then return v else do s <- jsstr v; return (VStr (map toUpper s)))
-  , ("lower", \_ v -> if isnode v then return v else do s <- jsstr v; return (VStr (map toLower s)))
-  , ("string", \_ v -> if isnode v then return v else do s <- jsstr v; return (VStr s))
+  , ("upper", \_ v -> if isnode v then return v else do s <- jsstr v; return (Str (map toUpper s)))
+  , ("lower", \_ v -> if isnode v then return v else do s <- jsstr v; return (Str (map toLower s)))
+  , ("string", \_ v -> if isnode v then return v else do s <- jsstr v; return (Str s))
   , ("number", \_ v -> if isnode v then return v
                        else do s <- jsstr v; let n = readDoubleOr0 s in return (VNum (if isNaN n then 0 else n)))
   , ("integer", \_ v -> if isnode v then return v
                         else do s <- jsstr v; let n = readDoubleOr0 s in return (VNum (fromIntegral (truncate (if isNaN n then 0 else n) :: Integer))))
   , ("concat", \k v -> if isNoval k && islist v
-                       then do iv <- itemsV v (\(_, x) -> if isnode x then VStr s_mt else VStr (jsstrPure x)); s <- join iv (VStr s_mt) False; return (VStr s)
+                       then do iv <- itemsV v (\(_, x) -> if isnode x then Str s_mt else Str (jsstrPure x)); s <- join iv (Str s_mt) False; return (Str s)
                        else return v)
   ]
 
@@ -1859,7 +1874,7 @@ check_placement modes ijname parenttypes inj = do
         placements = intercalate "," (map (\m -> if m == m_val then "value" else "key") allowed)
         cur = if modenum == m_val then "value" else "key"
     errs <- readIORef (iErrs inj); esz <- size errs
-    _ <- setprop errs (VNum (fromIntegral esz)) (VStr ("$" ++ ijname ++ ": invalid placement as " ++ cur ++ ", expected: " ++ placements ++ "."))
+    _ <- setprop errs (VNum (fromIntegral esz)) (Str ("$" ++ ijname ++ ": invalid placement as " ++ cur ++ ", expected: " ++ placements ++ "."))
     return False
   else do
     ie <- isempty (VNum (fromIntegral parenttypes))
@@ -1868,7 +1883,7 @@ check_placement modes ijname parenttypes inj = do
       let ptype = typify p
       if (parenttypes .&. ptype) == 0 then do
         errs <- readIORef (iErrs inj); esz <- size errs
-        _ <- setprop errs (VNum (fromIntegral esz)) (VStr ("$" ++ ijname ++ ": invalid placement in parent " ++ typename ptype ++ ", expected: " ++ typename parenttypes ++ "."))
+        _ <- setprop errs (VNum (fromIntegral esz)) (Str ("$" ++ ijname ++ ": invalid placement in parent " ++ typename ptype ++ ", expected: " ++ typename parenttypes ++ "."))
         return False
       else return True
     else return True
@@ -1884,7 +1899,7 @@ injector_args argtypes args = do
         let argtype = typify arg
         if (at .&. argtype) == 0 then do
           s <- stringifyMax arg (VNum 22)
-          modifyIORef' foundRef (setAt 0 (VStr ("invalid argument: " ++ s ++ " (" ++ typename argtype ++ " at position " ++ show (1 + argi) ++ ") is not of type: " ++ typename at ++ ".")))
+          modifyIORef' foundRef (setAt 0 (Str ("invalid argument: " ++ s ++ " (" ++ typename argtype ++ " at position " ++ show (1 + argi) ++ ") is not of type: " ++ typename at ++ ".")))
         else do modifyIORef' foundRef (setAt (1 + argi) arg); go rest
   go (zip [0 ..] argtypes)
   readIORef foundRef
@@ -1936,7 +1951,7 @@ transformFormat inj _ _ store = do
           then Just (\k vv -> case name of { VFunc f -> do { ks <- jsString k; f dummyInj vv ks VNoval }; _ -> return vv })
           else lookup nameKey formatterTbl
     case formatter of
-      Nothing -> do errs <- readIORef (iErrs inj); esz <- size errs; _ <- setprop errs (VNum (fromIntegral esz)) (VStr ("$FORMAT: unknown format: " ++ nameKey ++ ".")); return VNoval
+      Nothing -> do errs <- readIORef (iErrs inj); esz <- size errs; _ <- setprop errs (VNum (fromIntegral esz)) (Str ("$FORMAT: unknown format: " ++ nameKey ++ ".")); return VNoval
       Just f -> do
         out <- walk (Just (\k vv _ _ -> f k vv)) Nothing VNoval resolved
         _ <- setprop target tkey out
@@ -1954,7 +1969,7 @@ transformApply inj _ _ store = do
     let err = res !! 0
         applyFn = res !! 1
         child = if length res > 2 then res !! 2 else VNoval
-    if not (isNoval err) then do errs <- readIORef (iErrs inj); esz <- size errs; es <- jsString err; _ <- setprop errs (VNum (fromIntegral esz)) (VStr ("$APPLY: " ++ es)); return VNoval
+    if not (isNoval err) then do errs <- readIORef (iErrs inj); esz <- size errs; es <- jsString err; _ <- setprop errs (VNum (fromIntegral esz)) (Str ("$APPLY: " ++ es)); return VNoval
     else do
       path <- readIORef (iPath inj); tkey <- getelem path (VNum (-2))
       nodes <- readIORef (iNodes inj); target <- do t <- getelem nodes (VNum (-2)); if isNullish t then getelem nodes (VNum (-1)) else return t
@@ -1982,7 +1997,7 @@ transform injarg dat spec0 = do
   extraData <- emptyMap
   when (not (isNoval extra)) $ do
     ps <- itemsPairs extra
-    forM_ ps $ \(k, vv) -> if s_ds `isPrefixOf` k then setprop extraTransforms (VStr k) vv >> return () else setprop extraData (VStr k) vv >> return ()
+    forM_ ps $ \(k, vv) -> if s_ds `isPrefixOf` k then setprop extraTransforms (Str k) vv >> return () else setprop extraData (Str k) vv >> return ()
   edEmpty <- isempty extraData
   dc <- clone dat
   -- Without extra data the clone is already a private copy, so no merge.
@@ -1990,12 +2005,12 @@ transform injarg dat spec0 = do
     ec <- clone extraData
     merge =<< mkList [ec, dc]
   store <- emptyMap
-  let put k vv = setprop store (VStr k) vv >> return ()
+  let put k vv = setprop store (Str k) vv >> return ()
   put s_dtop dataClone
   put s_dspec (VFunc (\_ _ _ _ -> return origspec))
-  put "$BT" (VFunc (\_ _ _ _ -> return (VStr s_bt)))
-  put "$DS" (VFunc (\_ _ _ _ -> return (VStr s_ds)))
-  put "$WHEN" (VFunc (\_ _ _ _ -> return (VStr "1970-01-01T00:00:00.000Z")))
+  put "$BT" (VFunc (\_ _ _ _ -> return (Str s_bt)))
+  put "$DS" (VFunc (\_ _ _ _ -> return (Str s_ds)))
+  put "$WHEN" (VFunc (\_ _ _ _ -> return (Str "1970-01-01T00:00:00.000Z")))
   put "$DELETE" (VFunc transformDelete)
   put "$COPY" (VFunc transformCopy)
   put "$KEY" (VFunc transformKey)
@@ -2015,7 +2030,7 @@ transform injarg dat spec0 = do
         _ -> idef0
   out <- inject (IDef idef) spec store
   esz <- size errs
-  when (esz > 0 && not collect) $ do j <- join errs (VStr " | ") False; throwIO (StructError j)
+  when (esz > 0 && not collect) $ do j <- join errs (Str " | ") False; throwIO (StructError j)
   return out
 
 -- ---------------------------------------------------------------------------
@@ -2024,7 +2039,7 @@ transform injarg dat spec0 = do
 
 -- | Append a validation error message to the injection state.
 pushErr :: Inj -> String -> IO ()
-pushErr inj msg = do errs <- readIORef (iErrs inj); esz <- size errs; _ <- setprop errs (VNum (fromIntegral esz)) (VStr msg); return ()
+pushErr inj msg = do errs <- readIORef (iErrs inj); esz <- size errs; _ <- setprop errs (VNum (fromIntegral esz)) (Str msg); return ()
 
 -- | Format the standard "invalid type" validation error message.
 invalidTypeMsg :: Value -> String -> Int -> Value -> String -> IO String
@@ -2074,13 +2089,13 @@ validateChild inj _ _ _ = do
     tval <- getprop dp pkey
     if isNoval tval then do
       em <- emptyMap; eks <- keysof em
-      forM_ eks $ \ckey -> do cc <- clone childtm; _ <- setprop parent (VStr ckey) cc; ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (VStr ckey); return ()
+      forM_ eks $ \ckey -> do cc <- clone childtm; _ <- setprop parent (Str ckey) cc; ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (Str ckey); return ()
       _ <- delprop parent key; return VNoval
     -- validation reports the mismatch, once.
     else if not (ismap tval) then return VNoval
     else do
       tks <- ownKeys inj tval
-      forM_ tks $ \ckey -> do cc <- clone childtm; _ <- setprop parent (VStr ckey) cc; ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (VStr ckey); return ()
+      forM_ tks $ \ckey -> do cc <- clone childtm; _ <- setprop parent (Str ckey) cc; ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (Str ckey); return ()
       _ <- delprop parent key; return VNoval
   else if mode == m_val then do
     childtm <- getprop parent (VNum 1)
@@ -2092,14 +2107,14 @@ validateChild inj _ _ _ = do
         psz <- size parent; writeIORef (iKeyi inj) psz; return dp
       else do
         ps <- itemsPairs dp
-        forM_ ps $ \(k, _) -> do cc <- clone childtm; _ <- setprop parent (VStr k) cc; return ()
+        forM_ ps $ \(k, _) -> do cc <- clone childtm; _ <- setprop parent (Str k) cc; return ()
         n <- size dp
         case parent of { VList r -> do { a <- readIORef r; writeIORef r (take (min n (length a)) a) }; _ -> return () }
         -- NOTE: modifying inj! This extends the child value loop in inject
         -- to cover every cloned child.
         ksz0 <- size keys
         psz3 <- size parent
-        forM_ [ksz0 .. psz3 - 1] $ \ckeyI -> do ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (VStr (strkey (VNum (fromIntegral ckeyI)))); return ()
+        forM_ [ksz0 .. psz3 - 1] $ \ckeyI -> do ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (Str (strkey (VNum (fromIntegral ckeyI)))); return ()
         -- Restart the child value loop at the first element (the loop
         -- increments keyI on resume) so that the first element is also
         -- validated against the child template.
@@ -2126,8 +2141,8 @@ validateRest inj _ _ _ = do
       forM_ tks $ \ckey -> do
         present <- listItems keys
         when (not (any (`vStrEq` ckey) present)) $ do
-          cc <- clone resttm; _ <- setprop parent (VStr ckey) cc
-          ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (VStr ckey); return ()
+          cc <- clone resttm; _ <- setprop parent (Str ckey) cc
+          ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (Str ckey); return ()
     _ <- injSetval1 inj VNoval
     return VNoval
   else do
@@ -2150,7 +2165,7 @@ validateRest inj _ _ _ = do
             pkeys <- readIORef (iKeys p)
             pksz <- size pkeys
             forM_ [pksz .. numitems - 1] $ \i -> do
-              n <- size pkeys; _ <- setprop pkeys (VNum (fromIntegral n)) (VStr (strkey (VNum (fromIntegral i)))); return ()
+              n <- size pkeys; _ <- setprop pkeys (VNum (fromIntegral n)) (Str (strkey (VNum (fromIntegral i)))); return ()
             pk <- readIORef (iKeyi p); writeIORef (iKeyi p) (pk - 1)
         return skip
       _ -> do
@@ -2290,7 +2305,7 @@ validateBound inj store name = do
     else do
       bound <- lookup_ parent (VNum 1)
       let like = if islike then likeRe bound else Nothing
-          likedesc = case (bound, like) of { (VStr pat, Just _) -> Just ("like /" ++ pat ++ "/"); _ -> Nothing }
+          likedesc = case (bound, like) of { (Str pat, Just _) -> Just ("like /" ++ pat ++ "/"); _ -> Nothing }
       (lo, hi, bdesc) <- if islen then lenBound bound
         else if islike then return (0, 0, likedesc)
         else do { d <- rangeDesc bound; return (0, 0, d) }
@@ -2312,7 +2327,7 @@ validateBound inj store name = do
             -- size counts a String's Chars, which are code points.
             inbound <- if islen
               then do len <- fromIntegral <$> (if ismap cval then length <$> ownKeys inj cval else size cval); return (lo <= len && (hi == -1 || len <= hi))
-              else if islike then return (case (like, cval) of { (Just re, VStr s) -> Vregex.test re s; _ -> False })
+              else if islike then return (case (like, cval) of { (Just re, Str s) -> Vregex.test re s; _ -> False })
               else inRange bound cval
             when (not inbound) $ do
               psz2 <- size path2
@@ -2337,8 +2352,8 @@ lenBound bound = do
 -- | A @$LIKE@ pattern compiled by the port's own regex engine; absent unless
 -- it is a string, since that engine reads every string without failing.
 likeRe :: Value -> Maybe Vregex.Re
-likeRe pattern = case pattern of
-  VStr pat -> Just (Vregex.compile pat)
+likeRe pat0 = case pat0 of
+  Str pat -> Just (Vregex.compile pat)
   _ -> Nothing
 
 -- | The words for a @$RANGE@ bound, which are absent when the bound is invalid.
@@ -2346,8 +2361,8 @@ rangeDesc :: Value -> IO (Maybe String)
 rangeDesc bound
   | not (ismap bound) = return Nothing
   | otherwise = do
-      mn <- lookup_ bound (VStr "min"); mx <- lookup_ bound (VStr "max")
-      gt <- lookup_ bound (VStr "gt"); lt <- lookup_ bound (VStr "lt")
+      mn <- lookup_ bound (Str "min"); mx <- lookup_ bound (Str "max")
+      gt <- lookup_ bound (Str "gt"); lt <- lookup_ bound (Str "lt")
       bsz <- size bound
       let lower = if isNoval mn then gt else mn
           upper = if isNoval mx then lt else mx
@@ -2360,20 +2375,20 @@ rangeDesc bound
             && all isnum [mn, mx, gt, lt]
             && (isNoval lower || isNoval upper || num lower <= num upper)
           part a awords b bwords
-            | not (isNoval a) = VStr . (awords ++) <$> stringify a
-            | not (isNoval b) = VStr . (bwords ++) <$> stringify b
+            | not (isNoval a) = Str . (awords ++) <$> stringify a
+            | not (isNoval b) = Str . (bwords ++) <$> stringify b
             | otherwise = return VNoval
       if not valid then return Nothing
       else do
         parts <- sequence [part mn "at least " gt "greater than ", part mx "at most " lt "less than "]
         pl <- mkList parts
-        Just <$> join pl (VStr " and ") False
+        Just <$> join pl (Str " and ") False
 
 -- | A number within a valid @$RANGE@ bound.
 inRange :: Value -> Value -> IO Bool
 inRange bound val = do
-  mn <- lookup_ bound (VStr "min"); mx <- lookup_ bound (VStr "max")
-  gt <- lookup_ bound (VStr "gt"); lt <- lookup_ bound (VStr "lt")
+  mn <- lookup_ bound (Str "min"); mx <- lookup_ bound (Str "max")
+  gt <- lookup_ bound (Str "gt"); lt <- lookup_ bound (Str "lt")
   let num n = case n of VNum x -> x; _ -> 0 / 0
       v = num val
   return ((isNoval mn || num mn <= v) && (isNoval mx || v <= num mx)
@@ -2394,7 +2409,7 @@ validateKeys inj _ _ store = do
     when (ismap tval) $ do
       cks <- ownKeys inj tval
       forM_ cks $ \ckey -> do
-        ok <- admits (VStr ckey) keyspec inj store VNoval
+        ok <- admits (Str ckey) keyspec inj store VNoval
         when (not ok) $ do
           p <- pathifyFull path (VNum 1) (VNum 1) False
           sd <- specDesc keyspec
@@ -2424,7 +2439,7 @@ validateMatch inj _ _ _ = do
     if not (ismap matchtm) then pushErr inj (field ++ " must be a map of patterns.")
     else do
       pats <- keysof matchtm
-      let likes = map (likeRe . VStr) pats
+      let likes = map (likeRe . Str) pats
       case [pat | (pat, Nothing) <- zip pats likes] of
         (bad : _) -> pushErr inj (field ++ " has an invalid pattern: " ++ bad ++ ".")
         [] -> when (ismap tval) $ do
@@ -2434,12 +2449,12 @@ validateMatch inj _ _ _ = do
             when (not (any (`vStrEq` ckey) present)) $ do
               found <- fmap concat $ forM (zip pats likes) $ \(pat, like) ->
                 case like of
-                  Just re | Vregex.test re ckey -> do s <- lookup_ matchtm (VStr pat); c <- clone s; return [c]
+                  Just re | Vregex.test re ckey -> do s <- lookup_ matchtm (Str pat); c <- clone s; return [c]
                   _ -> return []
               when (not (null found)) $ do
-                placed <- case found of [one] -> return one; _ -> mkList (VStr "`$ALL`" : found)
-                _ <- setprop parent (VStr ckey) placed
-                ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (VStr ckey); return ()
+                placed <- case found of [one] -> return one; _ -> mkList (Str "`$ALL`" : found)
+                _ <- setprop parent (Str ckey) placed
+                ksz <- size keys; _ <- setprop keys (VNum (fromIntegral ksz)) (Str ckey); return ()
     return VNoval
 
 -- | @\`$DEFS\`@ validation rule: definitions a @$REF@ can name, which the data
@@ -2502,7 +2517,7 @@ validateItems inj store name = do
       (lo, hi, countdesc) <- if contains then nofCount arg (fromIntegral numitems) else return (0, 0, Just s_mt)
       let validarg
             | contains = countdesc /= Nothing
-            | otherwise = nargs == 0 || (case arg of VStr s -> s /= s_mt; _ -> False)
+            | otherwise = nargs == 0 || (case arg of Str s -> s /= s_mt; _ -> False)
       if not validarg then do
         as <- stringify arg
         pushErr inj (field ++ " has an invalid " ++ (if contains then "count" else "key") ++ ": " ++ as ++ ".")
@@ -2527,17 +2542,17 @@ validateItems inj store name = do
       else do
         -- The values to compare, and the item each came from. With a key, an
         -- item that lacks it is not compared.
-        let ukey = if nargs == 0 then Nothing else (case arg of VStr s -> Just s; _ -> Nothing)
+        let ukey = if nargs == 0 then Nothing else (case arg of Str s -> Just s; _ -> Nothing)
         pairs <- fmap concat $ forM (zip [0 :: Int ..] citems) $ \(iI, item) -> case ukey of
           Nothing -> return [(item, iI)]
           Just k
             | not (ismap item) -> do
-                ipath <- do its <- listItems sl; mkList (its ++ [VStr (show iI)])
+                ipath <- do its <- listItems sl; mkList (its ++ [Str (show iI)])
                 m <- invalidTypeMsg ipath s_map (typify item) item "V0610"
                 pushErr inj m
                 return []
             | otherwise -> do
-                uv <- lookup_ item (VStr k)
+                uv <- lookup_ item (Str k)
                 return (if isNoval uv then [] else [(uv, iI)])
         let candidates = [(a, b) | bI <- [1 .. length pairs - 1], aI <- [0 .. bI - 1], let a = pairs !! aI, let b = pairs !! bI]
             firstEqual cs = case cs of
@@ -2590,7 +2605,7 @@ validateIf inj _ _ store = do
                 Nothing -> do
                   -- A root has no enclosing loop to inject the branch, so validate it here.
                   em <- emptyMap; ls <- mkList [em, store]; vstore <- mergeD ls (VNum 1)
-                  _ <- setprop vstore (VStr s_dtop) cval
+                  _ <- setprop vstore (Str s_dtop) cval
                   errs <- readIORef (iErrs inj); meta <- readIORef (iMeta inj)
                   let idef = (defaultInjDef errs) { dExtra = vstore, dMeta = meta }
                   out <- validate (IDef idef) cval branch
@@ -2611,8 +2626,8 @@ nofCount count numtvals = do
     let c = num count
     return (c, c, Just (if c == 0 then "none" else "exactly " ++ numToString c))
   else do
-    mn <- lookup_ count (VStr "min")
-    mx <- lookup_ count (VStr "max")
+    mn <- lookup_ count (Str "min")
+    mx <- lookup_ count (Str "max")
     csz <- size count
     let valid = ismap count && csz > 0
           && csz == (if isNoval mn then 0 else 1) + (if isNoval mx then 0 else 1)
@@ -2635,7 +2650,7 @@ admits :: Value -> Value -> Inj -> Value -> Value -> IO Bool
 admits val spec inj store meta0 = do
   terrs <- emptyList
   em <- emptyMap; ls <- mkList [em, store]; vstore <- mergeD ls (VNum 1)
-  _ <- setprop vstore (VStr s_dtop) val
+  _ <- setprop vstore (Str s_dtop) val
   meta <- if isNoval meta0 then readIORef (iMeta inj) else return meta0
   let idef = (defaultInjDef terrs) { dExtra = vstore, dMeta = meta }
   out <- validate (IDef idef) val spec
@@ -2650,7 +2665,7 @@ admitsQuery val cond inj store = do
   openQuery query
   meta0 <- readIORef (iMeta inj)
   em <- emptyMap; ls <- mkList [em, meta0]; meta <- mergeD ls (VNum 1)
-  _ <- setprop meta (VStr s_bexact) (VBool True)
+  _ <- setprop meta (Str s_bexact) (VBool True)
   admits val query inj store meta
 
 -- | The keys of a data map that are its own. The @$KEY@ that select tags a
@@ -2666,8 +2681,8 @@ ownKeys inj val = do
 -- No part of a record equals the whole, so a map inside it never is.
 tagged :: Value -> Value -> IO Bool
 tagged meta val = do
-  record <- getprop meta (VStr s_bkey)
-  hk <- haskey val (VStr s_dkey)
+  record <- getprop meta (Str s_bkey)
+  hk <- haskey val (Str s_dkey)
   if isNoval record || not hk then return False else deepEqual val record
 
 -- | Every member the value has is in the output, unchanged. A member only the
@@ -2682,7 +2697,7 @@ keepsTagged val out tg
   | (t_list .|. t_map) .&. typify val == 0 || islist val /= islist out || not (isnode out) = deepEqual val out
   | otherwise = do
       ks <- keysof val
-      andM (map (\k -> if tg && s_dkey == k then return True else do v <- lookup_ val (VStr k); o <- lookup_ out (VStr k); keeps v o) ks)
+      andM (map (\k -> if tg && s_dkey == k then return True else do v <- lookup_ val (Str k); o <- lookup_ out (Str k); keeps v o) ks)
 
 -- | JSON equality: numbers by value, lists in order, maps by key in any order.
 -- A node or a function equals itself whatever it holds.
@@ -2692,7 +2707,7 @@ deepEqual a b = case (a, b) of
   (VNull, VNull) -> return True
   (VBool x, VBool y) -> return (x == y)
   (VNum x, VNum y) -> return (x == y)
-  (VStr x, VStr y) -> return (x == y)
+  (Str x, Str y) -> return (x == y)
   (VFunc f, VFunc g) -> do sf <- makeStableName =<< evaluate f; sg <- makeStableName =<< evaluate g; return (sf == sg)
   (VSentinel x, VSentinel y) -> return (x == y)
   (VList x, VList y)
@@ -2703,7 +2718,7 @@ deepEqual a b = case (a, b) of
     | otherwise -> do
         ks <- keysof a; ks2 <- keysof b
         if ks /= ks2 then return False
-        else andM (map (\k -> do va <- lookup_ a (VStr k); vb <- lookup_ b (VStr k); deepEqual va vb) ks)
+        else andM (map (\k -> do va <- lookup_ a (Str k); vb <- lookup_ b (Str k); deepEqual va vb) ks)
   _ -> return False
 
 -- | The data value at a list directive's slot. The directive's own dparent was
@@ -2747,28 +2762,28 @@ checkNames spec store path errs isLast = case refName spec of
       sp1 <- lookup_ spec (VNum 1)
       checkNames sp1 store (path ++ [VNum 1]) errs False
     else do
-      rest <- lookup_ spec (VStr restkey)
-      child0 <- lookup_ spec (VStr "`$CHILD`")
+      rest <- lookup_ spec (Str restkey)
+      child0 <- lookup_ spec (Str "`$CHILD`")
       when (ismap spec && not (isNoval child0)) $ do
         when (not (isNoval rest)) $ restAt " cannot be used with $CHILD."
-        match <- lookup_ spec (VStr "`$MATCH`")
+        match <- lookup_ spec (Str "`$MATCH`")
         when (not (isNoval match)) $ do
           p <- pathify =<< mkList path
           push ("The $MATCH validator at field " ++ p ++ " cannot be used with $CHILD.")
       lastkey <- if islist spec then do ssz <- size spec; return (Just (strkey (VNum (fromIntegral (ssz - 1))))) else return Nothing
       ks <- keysof spec
       forM_ ks $ \k -> do
-        when (ismap spec && k /= restkey) $ checkNames (VStr k) store path errs False
-        child <- lookup_ spec (VStr k)
-        checkNames child store (path ++ [VStr k]) errs (lastkey == Just k)
+        when (ismap spec && k /= restkey) $ checkNames (Str k) store path errs False
+        child <- lookup_ spec (Str k)
+        checkNames child store (path ++ [Str k]) errs (lastkey == Just k)
   where
     restkey = "`$REST`"
-    push msg = do esz <- size errs; _ <- setprop errs (VNum (fromIntegral esz)) (VStr msg); return ()
+    push msg = do esz <- size errs; _ <- setprop errs (VNum (fromIntegral esz)) (Str msg); return ()
     restAt problem = do p <- mkList path; m <- restmsg p problem; push m
 
 -- | The name a whole-string reference gives, when it is a checker name in any case.
 refName :: Value -> Maybe String
-refName (VStr s) = case injectionFull s of
+refName (Str s) = case injectionFull s of
   Just name | isCheckerName (map toUpper name) -> Just name
   _ -> Nothing
 refName _ = Nothing
@@ -2777,7 +2792,7 @@ refName _ = Nothing
 -- null in the store disables a name.
 unknownName :: String -> Value -> IO Bool
 unknownName name store = do
-  let known n = if n `elem` validateNames then return True else not . isNullish <$> lookup_ store (VStr n)
+  let known n = if n `elem` validateNames then return True else not . isNullish <$> lookup_ store (Str n)
       upper = map toUpper name
   kn <- known name
   if kn then return False
@@ -2789,7 +2804,7 @@ validation :: ModifyFn
 validation pval key parent inj = do
   when (not (is_skip pval)) $ do
     meta <- readIORef (iMeta inj)
-    exact <- getpropAlt (VBool False) meta (VStr s_bexact)
+    exact <- getpropAlt (VBool False) meta (Str s_bexact)
     dp <- readIORef (iDparent inj)
     cval <- getprop dp key
     let exactB = case exact of VBool True -> True; _ -> False
@@ -2805,15 +2820,15 @@ validation pval key parent inj = do
           else do
             ckeys <- ownKeys inj cval
             pkeys <- keysof pval
-            bopenV <- getprop pval (VStr s_bopen)
+            bopenV <- getprop pval (Str s_bopen)
             named <- readIORef (iNamed inj)
             -- Only a spec written as {} is open, even if named keys resolved away.
             if (not (null pkeys) || named) && not (vIsTrue bopenV) then do
-              badkeys <- filterM (\ck -> do lk <- lookup_ pval (VStr ck); return (isNoval lk)) ckeys
+              badkeys <- filterM (\ck -> do lk <- lookup_ pval (Str ck); return (isNoval lk)) ckeys
               when (not (null badkeys)) $ do p <- pathifyFull path (VNum 1) VNoval False; pushErr inj ("Unexpected keys at field " ++ p ++ s_viz ++ intercalate ", " badkeys)
             else do
               ls <- mkList [pval, cval]; _ <- merge ls
-              when (isnode pval) (delprop pval (VStr s_bopen) >> return ())
+              when (isnode pval) (delprop pval (Str s_bopen) >> return ())
         else if islist cval then
           if not (islist pval) then do m <- invalidTypeMsg path (typename ptype) ctype cval "V0030"; pushErr inj m
           else do
@@ -2839,7 +2854,7 @@ validation pval key parent inj = do
 validateHandler :: Injector
 validateHandler inj v refstr store = case metaPathMatch refstr of
   Just (_, g2, _) -> do
-    if g2 == "=" then do l <- mkList [VStr s_bexact, v]; _ <- injSetval1 inj l; return () else do _ <- injSetval1 inj v; return ()
+    if g2 == "=" then do l <- mkList [Str s_bexact, v]; _ <- injSetval1 inj l; return () else do _ <- injSetval1 inj v; return ()
     writeIORef (iKeyi inj) (-1)
     return skip
   Nothing -> injectHandler inj v refstr store
@@ -2851,7 +2866,7 @@ validate injarg dat spec = do
       collect = case injarg of IDef d -> not (isNoval (dErrs d)); _ -> False
   errs <- case injarg of IDef d | collect -> return (dErrs d); _ -> emptyList
   base <- emptyMap
-  let put k vv = setprop base (VStr k) vv >> return ()
+  let put k vv = setprop base (Str k) vv >> return ()
   forM_ ["$DELETE", "$COPY", "$KEY", "$META", "$MERGE", "$EACH", "$PACK"] (\k -> put k VNull)
   put "$STRING" (VFunc validateString)
   forM_ ["$NUMBER", "$INTEGER", "$DECIMAL", "$BOOLEAN", "$NULL", "$NIL", "$MAP", "$LIST", "$FUNCTION", "$INSTANCE"] (\k -> put k (VFunc validateType))
@@ -2874,7 +2889,7 @@ validate injarg dat spec = do
   errMap <- mkMap [(s_derrs, errs)]
   ls <- mkList [base, extraMap, errMap]; store <- mergeD ls (VNum 1)
   meta <- case injarg of IDef d | not (isNoval (dMeta d)) -> return (dMeta d); _ -> emptyMap
-  bex <- getpropAlt (VBool False) meta (VStr s_bexact); _ <- setprop meta (VStr s_bexact) bex
+  bex <- getpropAlt (VBool False) meta (Str s_bexact); _ <- setprop meta (Str s_bexact) bex
   let idef = (defaultInjDef errs) { dMeta = meta, dExtra = store, dModify = Just validation, dHandler = Just validateHandler }
   -- A spec that names an unknown checker validates nothing.
   numerrs <- size errs
@@ -2882,7 +2897,7 @@ validate injarg dat spec = do
   esz0 <- size errs
   out <- if numerrs < esz0 then clone dat else transform (IDef idef) dat spec
   esz <- size errs
-  when (esz > 0 && not collect) $ do j <- join errs (VStr " | ") False; throwIO (StructError j)
+  when (esz > 0 && not collect) $ do j <- join errs (Str " | ") False; throwIO (StructError j)
   return out
 
 -- ---------------------------------------------------------------------------
@@ -2899,7 +2914,7 @@ selectAnd inj _ _ store = do
     path <- readIORef (iPath inj); ppath <- sliceM path (VNum (-1)) VNoval False
     point <- getpath INone store ppath
     em <- emptyMap; ls <- mkList [em, store]; vstore <- mergeD ls (VNum 1)
-    _ <- setprop vstore (VStr s_dtop) point
+    _ <- setprop vstore (Str s_dtop) point
     ps <- itemsPairs terms
     forM_ ps $ \(_, term) -> do
       terrs <- emptyList
@@ -2923,7 +2938,7 @@ selectOr inj _ _ store = do
     path <- readIORef (iPath inj); ppath <- sliceM path (VNum (-1)) VNoval False
     point <- getpath INone store ppath
     em <- emptyMap; ls <- mkList [em, store]; vstore <- mergeD ls (VNum 1)
-    _ <- setprop vstore (VStr s_dtop) point
+    _ <- setprop vstore (Str s_dtop) point
     doneRef <- newIORef False
     ps <- itemsPairs terms
     forM_ ps $ \(_, term) -> do
@@ -2952,7 +2967,7 @@ selectNot inj _ _ store = do
     path <- readIORef (iPath inj); ppath <- sliceM path (VNum (-1)) VNoval False
     point <- getpath INone store ppath
     em <- emptyMap; ls <- mkList [em, store]; vstore <- mergeD ls (VNum 1)
-    _ <- setprop vstore (VStr s_dtop) point
+    _ <- setprop vstore (Str s_dtop) point
     terrs <- emptyList
     meta <- readIORef (iMeta inj)
     let idef = (defaultInjDef terrs) { dExtra = vstore, dMeta = meta }
@@ -2986,7 +3001,7 @@ selectCmp inj v refstr store = do
         "$LT" -> return (numCmp point term (<))
         "$GTE" -> return (numCmp point term (>=))
         "$LTE" -> return (numCmp point term (<=))
-        "$LIKE" -> case term of { VStr t -> do { sp <- stringify point; return (Vregex.testStr t sp) }; _ -> return False }
+        "$LIKE" -> case term of { Str t -> do { sp <- stringify point; return (Vregex.testStr t sp) }; _ -> return False }
         _ -> return False
       if pass then do nodes <- readIORef (iNodes inj); gp <- getelem nodes (VNum (-2)); _ <- setprop gp gkey point; return ()
       else do pp <- pathify ppath; sp <- stringify point; st <- stringify term; pushErr inj ("CMP: " ++ pp ++ cross ++ sp ++ " fail:" ++ refstr ++ " " ++ st)
@@ -2998,19 +3013,19 @@ select children0 query =
   if not (isnode children0) then emptyList
   else do
     children <- if ismap children0
-      then do ps <- itemsPairs children0; xs <- mapM (\(k, n) -> do _ <- setprop n (VStr s_dkey) (VStr k); return n) ps; mkList xs
-      else do its <- listItems children0; xs <- mapM (\(i, n) -> if ismap n then do _ <- setprop n (VStr s_dkey) (vint i); return n else return n) (zip [0 ..] its); mkList xs
+      then do ps <- itemsPairs children0; xs <- mapM (\(k, n) -> do _ <- setprop n (Str s_dkey) (Str k); return n) ps; mkList xs
+      else do its <- listItems children0; xs <- mapM (\(i, n) -> if ismap n then do _ <- setprop n (Str s_dkey) (vint i); return n else return n) (zip [0 ..] its); mkList xs
     results <- emptyList
     extra <- emptyMap
-    forM_ [("$AND", selectAnd), ("$OR", selectOr), ("$NOT", selectNot), ("$GT", selectCmp), ("$LT", selectCmp), ("$GTE", selectCmp), ("$LTE", selectCmp), ("$LIKE", selectCmp)] $ \(k, f) -> setprop extra (VStr k) (VFunc f) >> return ()
+    forM_ [("$AND", selectAnd), ("$OR", selectOr), ("$NOT", selectNot), ("$GT", selectCmp), ("$LT", selectCmp), ("$GTE", selectCmp), ("$LTE", selectCmp), ("$LIKE", selectCmp)] $ \(k, f) -> setprop extra (Str k) (VFunc f) >> return ()
     q <- clone query
     openQuery q
     citems <- listItems children
-    meta <- emptyMap; _ <- setprop meta (VStr s_bexact) (VBool True)
+    meta <- emptyMap; _ <- setprop meta (Str s_bexact) (VBool True)
     forM_ citems $ \child -> do
       errs <- emptyList
       -- The record whose $KEY is the tag, and no key of its own.
-      _ <- setprop meta (VStr s_bkey) child
+      _ <- setprop meta (Str s_bkey) child
       qc <- clone q
       let idef = (defaultInjDef errs) { dMeta = meta, dExtra = extra }
       _ <- validate (IDef idef) child qc
@@ -3026,8 +3041,8 @@ select children0 query =
 openQuery :: Value -> IO ()
 openQuery q = case q of
   VMap _ -> do
-    bo <- getpropAlt (VBool True) q (VStr s_bopen)
-    _ <- setprop q (VStr s_bopen) bo
+    bo <- getpropAlt (VBool True) q (Str s_bopen)
+    _ <- setprop q (Str s_bopen) bo
     ps <- itemsPairs q
     forM_ ps $ \(k, v) ->
       if (k == "`$MATCH`" || k == "`$DEFS`") && ismap v
@@ -3035,7 +3050,7 @@ openQuery q = case q of
         else openQuery v
   VList r -> do
     elems <- readIORef r
-    let head' = case elems of (VStr s : _) -> s; _ -> ""
+    let head' = case elems of (Str s : _) -> s; _ -> ""
         exact = s_bexact == head'
         bounded = head' `elem` ["`$NOF`", "`$LEN`", "`$RANGE`", "`$CONTAINS`"]
     forM_ (zip [0 :: Int ..] elems) $ \(i, v) ->
@@ -3052,9 +3067,9 @@ jm kv = do
   m <- emptyMap
   let go [] = return ()
       go (k0:rest) = do
-        k <- case k0 of VNull -> return "null"; VStr s -> return s; _ -> stringify k0
+        k <- case k0 of VNull -> return "null"; Str s -> return s; _ -> stringify k0
         let (vv, rest') = case rest of (x:xs) -> (x, xs); [] -> (VNull, [])
-        _ <- setprop m (VStr k) vv
+        _ <- setprop m (Str k) vv
         go rest'
   go kv
   return m
@@ -3083,7 +3098,7 @@ iscondensed v = case v of
   -- The version must match, not merely be numeric: a future profile would
   -- otherwise be decoded under this one's schema.
   VMap m -> do
-    es <- readIORef m
+    es <- readMap m
     let field k = fromMaybe VNoval (lookup k es)
     return (case (field s_condense, field s_condsym, field s_condnode, field s_condroot) of
       (VNum n, VList _, VList _, VNum _) -> n == condense_version
@@ -3096,7 +3111,7 @@ condense :: Value -> IO Value
 condense val = do
   found <- collect val []
   let sym = dedupe (sort found)
-      symtab = A.listArray (0, length sym - 1) (map VStr sym)
+      symtab = A.listArray (0, length sym - 1) (map Str sym)
       symref s = vint (condenseBisect symtab s)
   nodesRef <- newIORef []
   countRef <- newIORef (0 :: Int)
@@ -3122,22 +3137,22 @@ condense val = do
         VList r -> do
           cs <- readIORef r >>= mapM build
           intern (VNum condense_list : map vint cs)
-        VStr s -> intern [VNum condense_str, symref s]
+        Str s -> intern [VNum condense_str, symref s]
         VNum x -> intern [VNum condense_num, VNum x]
         VBool True -> intern [VNum condense_true]
         VBool False -> intern [VNum condense_false]
         _ -> intern [VNum condense_null]
   root <- build val
   nodes <- readIORef nodesRef >>= mapM mkList . reverse
-  symlist <- mkList (map VStr sym)
+  symlist <- mkList (map Str sym)
   nodelist <- mkList nodes
   mkMap [ (s_condense, VNum condense_version), (s_condsym, symlist)
         , (s_condnode, nodelist), (s_condroot, vint root) ]
   where
     collect n acc = case n of
-      VMap m -> readIORef m >>= foldM (\a (k, x) -> collect x (k : a)) acc
+      VMap m -> readMap m >>= foldM (\a (k, x) -> collect x (k : a)) acc
       VList r -> readIORef r >>= foldM (flip collect) acc
-      VStr s -> return (s : acc)
+      Str s -> return (s : acc)
       _ -> return acc
     dedupe = foldr (\x acc -> case acc of { (y:_) | y == x -> acc; _ -> x : acc }) []
 
@@ -3151,14 +3166,14 @@ condenseBisect sym key = uncurry go (A.bounds sym)
       | otherwise =
           let mid = (lo + hi) `div` 2
           in case sym A.! mid of
-               VStr s | s == key -> mid
+               Str s | s == key -> mid
                       | s < key -> go (mid + 1) hi
                _ -> go lo (mid - 1)
 
 -- | One field of a condensed structure ('VNoval' when it has none).
 condenseField :: Value -> String -> IO Value
 condenseField cond name = case cond of
-  VMap m -> fromMaybe VNoval . lookup name <$> readIORef m
+  VMap m -> fromMaybe VNoval . lookup (T.pack name) <$> readIORef m
   _ -> return VNoval
 
 -- | The items of a list node as an array (empty for anything else).
@@ -3238,11 +3253,11 @@ condenseResolve :: Value -> Int -> Value -> IO Int
 condenseResolve cond idx path = do
   parts <- case path of
     VList r -> readIORef r
-    VStr "" -> return []
-    VStr s -> return (map VStr (splitOn '.' s))
+    Str "" -> return []
+    Str s -> return (map Str (splitOn '.' s))
     VNoval -> return []
     VNull -> return []
-    _ -> do s <- jsString path; return [VStr s]
+    _ -> do s <- jsString path; return [Str s]
   foldM step idx parts
   where
     step at part

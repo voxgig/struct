@@ -9,16 +9,16 @@ TypeScript is canonical and the shared `build/test` corpus is the contract.
 
 The library is two files (`src/VoxgigStruct.hs` and the in-tree regex engine
 `src/Vregex.hs`) with no third-party dependencies — only the GHC boot
-libraries. Add `src/` to your include path (`ghc -isrc`) and
+libraries `base`, `array` and `text`. Add `src/` to your include path (`ghc -isrc`) and
 `import VoxgigStruct`.
 
 ## Representation of data
 
 | JSON-shape thing | Haskell representation                         |
 |------------------|------------------------------------------------|
-| object / map     | `VMap (IORef [(String, Value)])` (insertion order) |
+| object / map     | `VMap (IORef [(Text, Value)])` (insertion order) |
 | array / list     | `VList (IORef [Value])`                         |
-| string           | `VStr String`                                  |
+| string           | `VStr Text`, or the `Str String` pattern       |
 | number           | `VNum Double` (integers are whole `Double`s)   |
 | boolean          | `VBool Bool`                                    |
 | JSON `null`      | `VNull`                                         |
@@ -74,6 +74,31 @@ many-arity helpers come in pairs, e.g. `getprop` / `getpropAlt`,
 `slice` / `sliceM`, `pathify` / `pathifyFull`. The injection-aware API takes an
 `InjArg` (`INone` / `IDef InjDef` / `IInj Inj`).
 
+### Strings
+
+A string holds `Data.Text`, not `String`: a `String` is a linked list that
+takes about 24 bytes a character, and a `Text` takes about one byte a
+character of ASCII. Map keys are `Text` too. Build a string either way:
+
+```haskell
+{-# LANGUAGE OverloadedStrings #-}
+import VoxgigStruct
+import qualified Data.Text as T
+
+strings :: IO ()
+strings = do
+  a <- jm [VStr "name", VStr (T.pack "alice")]
+  b <- jm [Str "name", Str "alice"]
+  putStrLn =<< stringify a          -- {name:alice}
+  putStrLn =<< stringify b          -- {name:alice}
+```
+
+`Str` is a pattern over `VStr` that takes and gives a `String`, so code that
+works in `String` can match `Str s` and build `Str s` without packing by hand.
+Matching unpacks the `Text` each time, so a hot loop is better off matching
+`VStr t`. The readers and builders that name keys, such as `mkMap`,
+`mapEntries`, `keysof` and `getpropRaw`, still take and give `String`s.
+
 ## Examples
 
 ```haskell
@@ -82,88 +107,88 @@ import VoxgigStruct
 demo :: IO ()
 demo = do
   -- merge (later wins; the first node is modified in place)
-  a <- jm [VStr "a", VNum 1]; b <- jm [VStr "b", VNum 2]; xs <- jt [a, b]
+  a <- jm [Str "a", VNum 1]; b <- jm [Str "b", VNum 2]; xs <- jt [a, b]
   putStrLn =<< stringify =<< merge xs            -- {a:1,b:2}
 
   -- transform: spec mirrors the desired output, backticks pull from data
-  dat <- jm [VStr "name", VStr "alice"]
-  idsp <- jm [VStr "id", VStr "`name`"]; spec <- jm [VStr "user", idsp]
+  dat <- jm [Str "name", Str "alice"]
+  idsp <- jm [Str "id", Str "`name`"]; spec <- jm [Str "user", idsp]
   putStrLn =<< stringify =<< transform INone dat spec
 
   -- validate: a list led by `$NOF` counts the specs that admit the value
-  cnt <- jm [VStr "min", VNum 1]
-  nof <- jt [VStr "`$NOF`", cnt, VStr "`$STRING`", VStr "`$NUMBER`"]
+  cnt <- jm [Str "min", VNum 1]
+  nof <- jt [Str "`$NOF`", cnt, Str "`$STRING`", Str "`$NUMBER`"]
   putStrLn =<< stringify =<< validate INone (VNum 1) nof   -- 1
 
   -- validate: `$LEN` bounds a length, `$RANGE` a number
-  lb <- jm [VStr "min", VNum 1, VStr "max", VNum 64]
-  len <- jt [VStr "`$LEN`", lb, VStr "`$STRING`"]
-  putStrLn =<< stringify =<< validate INone (VStr "abc") len   -- abc
-  rb <- jm [VStr "min", VNum 0, VStr "lt", VNum 150]
-  rng <- jt [VStr "`$RANGE`", rb, VStr "`$INTEGER`"]
+  lb <- jm [Str "min", VNum 1, Str "max", VNum 64]
+  len <- jt [Str "`$LEN`", lb, Str "`$STRING`"]
+  putStrLn =<< stringify =<< validate INone (Str "abc") len   -- abc
+  rb <- jm [Str "min", VNum 0, Str "lt", VNum 150]
+  rng <- jt [Str "`$RANGE`", rb, Str "`$INTEGER`"]
   putStrLn =<< stringify =<< validate INone (VNum 42) rng   -- 42
 
   -- validate: `$LIKE` finds a pattern in a string
-  like <- jt [VStr "`$LIKE`", VStr "^[A-Z]{3}-[0-9]+$", VStr "`$STRING`"]
-  putStrLn =<< stringify =<< validate INone (VStr "ABC-12") like   -- ABC-12
+  like <- jt [Str "`$LIKE`", Str "^[A-Z]{3}-[0-9]+$", Str "`$STRING`"]
+  putStrLn =<< stringify =<< validate INone (Str "ABC-12") like   -- ABC-12
 
   -- validate: `$KEYS` checks every key name, `$MATCH` the keys a pattern finds
-  kl <- jt [VStr "`$LIKE`", VStr "^[a-z_]+$"]
-  keySpec <- jm [VStr "`$KEYS`", kl]
-  hd <- jm [VStr "name", VStr "Ada", VStr "last_seen", VNum 3]
+  kl <- jt [Str "`$LIKE`", Str "^[a-z_]+$"]
+  keySpec <- jm [Str "`$KEYS`", kl]
+  hd <- jm [Str "name", Str "Ada", Str "last_seen", VNum 3]
   putStrLn =<< stringify =<< validate INone hd keySpec   -- {last_seen:3,name:Ada}
-  pats <- jm [VStr "^x-", VStr "`$STRING`"]
-  msp <- jm [VStr "id", VStr "`$INTEGER`", VStr "`$MATCH`", pats]
-  msg <- jm [VStr "id", VNum 1, VStr "x-trace", VStr "abc"]
+  pats <- jm [Str "^x-", Str "`$STRING`"]
+  msp <- jm [Str "id", Str "`$INTEGER`", Str "`$MATCH`", pats]
+  msg <- jm [Str "id", VNum 1, Str "x-trace", Str "abc"]
   putStrLn =<< stringify =<< validate INone msg msp   -- {id:1,x-trace:abc}
 
   -- validate: `$CONTAINS` counts the items a spec admits, `$UNIQUE` refuses repeats
-  ex <- jt [VStr "`$EXACT`", VStr "admin"]
-  role <- jm [VStr "role", ex, VStr "`$OPEN`", VBool True]
-  one <- jm [VStr "min", VNum 1]
-  csp <- jt [VStr "`$CONTAINS`", one, role]
-  u <- jm [VStr "role", VStr "user"]
-  adm <- jm [VStr "role", VStr "admin", VStr "name", VStr "a"]
+  ex <- jt [Str "`$EXACT`", Str "admin"]
+  role <- jm [Str "role", ex, Str "`$OPEN`", VBool True]
+  one <- jm [Str "min", VNum 1]
+  csp <- jt [Str "`$CONTAINS`", one, role]
+  u <- jm [Str "role", Str "user"]
+  adm <- jm [Str "role", Str "admin", Str "name", Str "a"]
   members <- jt [u, adm]
   putStrLn =<< stringify =<< validate INone members csp
     -- [{role:user},{name:a,role:admin}]
-  tags <- jt [VStr "a", VStr "b"]
-  putStrLn =<< stringify =<< validate INone tags =<< jt [VStr "`$UNIQUE`"]   -- [a,b]
+  tags <- jt [Str "a", Str "b"]
+  putStrLn =<< stringify =<< validate INone tags =<< jt [Str "`$UNIQUE`"]   -- [a,b]
 
   -- validate: `$IF` picks a spec by a condition
-  card <- jm [VStr "kind", VStr "card"]
-  th <- jm [VStr "kind", VStr "`$STRING`", VStr "number", VStr "`$STRING`"]
-  el <- jm [VStr "kind", VStr "`$STRING`", VStr "iban", VStr "`$STRING`"]
-  isp <- jt [VStr "`$IF`", card, th, el]
-  pay <- jm [VStr "kind", VStr "bank", VStr "iban", VStr "DE89"]
+  card <- jm [Str "kind", Str "card"]
+  th <- jm [Str "kind", Str "`$STRING`", Str "number", Str "`$STRING`"]
+  el <- jm [Str "kind", Str "`$STRING`", Str "iban", Str "`$STRING`"]
+  isp <- jt [Str "`$IF`", card, th, el]
+  pay <- jm [Str "kind", Str "bank", Str "iban", Str "DE89"]
   putStrLn =<< stringify =<< validate INone pay isp   -- {iban:DE89,kind:bank}
 
   -- validate: `$DEFS` holds specs for `$REF` to name
-  kidRef <- jt [VStr "`$REF`", VStr "`$DEFS`.node"]
-  ch <- jt [VStr "`$CHILD`", kidRef]
-  node <- jm [VStr "name", VStr "`$STRING`", VStr "kids", ch]
-  defs <- jm [VStr "node", node]
-  root <- jt [VStr "`$REF`", VStr "`$DEFS`.node"]
-  dsp <- jm [VStr "`$DEFS`", defs, VStr "root", root]
+  kidRef <- jt [Str "`$REF`", Str "`$DEFS`.node"]
+  ch <- jt [Str "`$CHILD`", kidRef]
+  node <- jm [Str "name", Str "`$STRING`", Str "kids", ch]
+  defs <- jm [Str "node", node]
+  root <- jt [Str "`$REF`", Str "`$DEFS`.node"]
+  dsp <- jm [Str "`$DEFS`", defs, Str "root", root]
   nokids <- jt []
-  leaf <- jm [VStr "name", VStr "b", VStr "kids", nokids]
-  tree <- jm [VStr "root", leaf]
+  leaf <- jm [Str "name", Str "b", Str "kids", nokids]
+  tree <- jm [Str "root", leaf]
   putStrLn =<< stringify =<< validate INone tree dsp   -- {root:{kids:[],name:b}}
 ```
 
-The count is a `VNum` or a map of `min` and `max`. `` VStr "`$ALL`" `` leads
+The count is a `VNum` or a map of `min` and `max`. `` Str "`$ALL`" `` leads
 a list the same way, without a count, and holds when every spec admits the
 value. There is no `$ONE`; the full checker list is in the
 [language-neutral reference](../DOCS.md#validate-checkers-inside-backticks-in-a-validate-spec).
 A spec that names a checker `validate` does not define is rejected before any
 data is read, with `Unknown validator $FOO at field a.`
 
-`` VStr "`$LEN`" `` takes a bound written as for a `$NOF` count, and holds
+`` Str "`$LEN`" `` takes a bound written as for a `$NOF` count, and holds
 when the value's length is within it: a `VStr` counts code points (the `Char`s
-of its `String`), a `VList` its elements, and a `VMap` its keys, and any other
-value fails. `` VStr "`$RANGE`" `` takes a map of `min` or `gt` with `max` or
+of its `Text`), a `VList` its elements, and a `VMap` its keys, and any other
+value fails. `` Str "`$RANGE`" `` takes a map of `min` or `gt` with `max` or
 `lt`, and fails on anything but a `VNum`. `min` and `max` include their bound,
-while `gt` and `lt` exclude it. `` VStr "`$LIKE`" `` takes a pattern, and holds
+while `gt` and `lt` exclude it. `` Str "`$LIKE`" `` takes a pattern, and holds
 when the in-tree engine in `src/Vregex.hs` finds it in a `VStr`, anywhere
 unless the pattern is anchored; any other value fails. Each takes at most one
 spec, which must also admit the value.
@@ -191,7 +216,7 @@ is a default rather than a value to equal, which is why the example writes
 `$EXACT`. A list led by `` "`$UNIQUE`" `` refuses two equal items, by the
 equality `$EXACT` uses, so `[a,b,a]` fails with
 `Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
-`` [VStr "`$UNIQUE`", VStr "id"] `` compares the values the map items hold at
+`` [Str "`$UNIQUE`", Str "id"] `` compares the values the map items hold at
 `id`: an item without the key is not compared, a stored `VNull` is, and an
 item that is not a map is an error at its own field.
 

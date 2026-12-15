@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: `VStr` holds `Data.Text` and map keys are `Text`, so a string
+  keeps about one byte a character of ASCII where a `String` kept about 24.
+  `text` joins `base` and `array` as an allowed boot library. The `Str`
+  pattern takes and gives a `String`, so `VStr "a"` becomes `Str "a"`, or
+  stays as it is under `OverloadedStrings`.
+
 ## 0.2.0
 
 - `$ONE` is gone. `$NOF` sets how many of its specs a value must match, and

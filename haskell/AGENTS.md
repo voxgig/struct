@@ -16,7 +16,7 @@ make lint    # ghc -fno-code over library + runner (a clean type-check = pass)
 make build   # ghc -fno-code over the library ALONE (no omni)
 ```
 
-Requires only GHC and its boot libraries (`base`, `array`). **Zero third-party
+Requires only GHC and its boot libraries (`base`, `array`, `text`). **Zero third-party
 runtime dependencies** — no Cabal/Stack packages, no `aeson`, no `regex-*`. The
 library vendors a small RE2-subset regex engine (`src/Vregex.hs`).
 
@@ -52,7 +52,7 @@ push the tag. With the boru dry-run filler token in the env, both targets no-op
 loudly instead of touching the network.
 
 Dependency bounds follow PVP — **lower AND upper on every unique dependency**,
-declared once (`base >=4.14 && <5`, `array >=0.5 && <0.6` in the `library`
+declared once (`base >=4.14 && <5`, `array >=0.5 && <0.6`, `text >=1.2 && <2.2` in the `library`
 stanza; there is no separate `test-suite` stanza to duplicate them into).
 Re-run `cabal gen-bounds` if the dependency set ever changes.
 
@@ -61,8 +61,13 @@ Re-run `cabal gen-bounds` if the dependency set ever changes.
 The canonical algorithm mutates nodes in place and relies on reference-stable
 nodes. Haskell has no mutable native collection, so a node holds an `IORef`:
 
-- **maps → `VMap (IORef [(String, Value)])`** — an ordered association list
+- **maps → `VMap (IORef [(Text, Value)])`** — an ordered association list
   (insertion order; re-assigning an existing key keeps its position).
+- **strings → `VStr Text`**. `text` is the one boot library allowed beside
+  `base` and `array`, because a `String` takes about 24 bytes a character.
+  Inside the library code matches and builds strings through the `Str`
+  pattern, which unpacks and packs a `String`, and reads map entries with
+  `readMap`; keep new code on the same two paths.
 - **lists → `VList (IORef [Value])`**.
 
 `ismap`/`islist`/`isnode` pattern-match the constructor; `isfunc` matches
