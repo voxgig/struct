@@ -102,10 +102,11 @@ because they don't preserve insertion order.
   `$FORMAT`, `$APPLY` (plus the `FORMATTER` table for $FORMAT:
   `identity`, `upper`, `lower`, `string`, `number`, `integer`,
   `concat`).
-- `validate` and the 20 validate checkers: `$STRING`, `$NUMBER`,
+- `validate` and the 26 validate checkers: `$STRING`, `$NUMBER`,
   `$INTEGER`, `$DECIMAL`, `$BOOLEAN`, `$NULL`, `$NIL`, `$MAP`,
   `$LIST`, `$FUNCTION`, `$INSTANCE`, `$ANY`, `$CHILD`, `$EXACT`,
-  `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`.
+  `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`,
+  `$MATCH`, `$CONTAINS`, `$UNIQUE`, `$IF`, `$DEFS`.
 - `select` and the 4 select operators: `$AND`, `$OR`, `$NOT`,
   `$CMP` (with `$GT`, `$LT`, `$GTE`, `$LTE`, `$LIKE`).
 - Type constants (`T_any`, `T_noval`, `T_boolean`, …, `T_node`),
@@ -490,6 +491,41 @@ value. `min` and `max` include their bound, while `gt` and `lt` exclude it.
 name, and `` jt('`$REST`', $spec) `` as a list spec's last item checks each
 item after the named ones.
 
+`` '`$KEYS`' => $spec `` in a map spec checks every key name of the data map
+as a string, so `` jm('`$KEYS`' => jt('`$LIKE`', '^[a-z_]+$')) `` refuses
+`jm('X-Id' => 3)` with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It neither
+opens nor closes the map. `` '`$MATCH`' => jm($pattern => $spec, …) `` checks
+the value of each key the spec does not name against every pattern that
+finds the key, with the same regex engine as `$LIKE`, so
+`` jm(id => '`$INTEGER`', '`$MATCH`' => jm('^x-' => '`$STRING`')) `` accepts
+`jm(id => 1, 'x-trace' => 'abc')` and refuses `jm(id => 1, 'x-trace' => 7)`.
+A key the spec names is checked by its own spec alone. A map spec with
+`$MATCH` is closed unless `$OPEN` or `$REST` opens it, and `$REST` then checks
+only the keys neither named nor found. `$MATCH` beside `$CHILD` fails before
+any data is read.
+
+`` jt('`$CONTAINS`', $n, $spec) `` holds when the value is a list and the
+number of its items the spec admits is within `$n`, a count written as for
+`$NOF`. The spec fills no defaults, and a literal in it is a default rather
+than a value to equal, so write equality with `$EXACT`:
+`` jt('`$CONTAINS`', jm(min => 1), jm(role => jt('`$EXACT`', 'admin'), '`$OPEN`' => $Voxgig::Struct::JTRUE)) ``.
+`` jt('`$UNIQUE`') `` refuses a list holding two equal items, by the equality
+`$EXACT` uses, so `jt('a', 'b', 'a')` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.`
+`` jt('`$UNIQUE`', 'id') `` compares the values the map items hold at `id`.
+An item without the key is not compared, a stored `$Voxgig::Struct::JNULL`
+at the key is, and an item that is not a map is an error at its own field.
+
+`` jt('`$IF`', $cond, $then, $else) `` validates the value against `$then`
+when the condition admits it, and otherwise against `$else`, if given; with
+three elements, a value the condition refuses stands as it is. The condition
+is read as a `select` query: its maps are open and a literal means equals.
+The chosen spec validates the value in place of the directive, so its
+defaults apply and its errors carry their own fields.
+`` '`$DEFS`' => jm($name => $spec, …) `` holds specs for `$REF` to name, as
+`` '`$DEFS`.name' ``, and is never matched against the data.
+
 A spec that names a checker `validate` does not define is rejected before
 any data is read, and nothing is validated. The whole-string reference
 `` '`$FOO`' `` names a checker, and so does a misspelling of a defined one
@@ -510,6 +546,10 @@ Voxgig::Struct::select(
 ```
 
 <!-- => [{"$KEY": "a", "age": 30, "name": "Alice"}] -->
+
+Every map in a query is open, and the `$KEY` tag is not one of a child's own
+keys: `$REST`, `$KEYS`, `$MATCH` and a map closed with
+`` '`$OPEN`' => $Voxgig::Struct::JFALSE `` pass over it.
 
 
 ## Regex
