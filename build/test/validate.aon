@@ -1176,6 +1176,11 @@ match: set: [
     err: 'Unknown validator $NOPE at field `$MATCH`.^a.' }
   { in: { data: {a:1}, spec: {a:'`$MATCH`'} },
     err: 'The $MATCH validator at field a must be a key of a map.' }
+
+  # A pattern is text, even one made only of digits.
+  { in: { data: {a1:5,b1:6}, spec: {'`$MATCH`':{'1':'`$NUMBER`'}} }, out: {a1:5,b1:6} }
+  { in: { data: {a1:5,b:2}, spec: {'`$MATCH`':{'1':'`$NUMBER`'}} },
+    err: 'Unexpected keys at field <root>: b' }
 ]
 
 
@@ -1446,6 +1451,14 @@ if: set: [
     err: 'The $IF validator at field a must be the first element of an array.' }
   { in: { data: {a:1}, spec: ['`$IF`','`$STRING`','`$STRING`','`$NOPE`'] },
     err: 'Unknown validator $NOPE at field 3.' }
+
+  # A condition on a key the data lacks: null and $NIL admit it, a type or a literal does not.
+  { in: { data: {a:1}, spec: ['`$IF`',{b:null},{a:'`$STRING`'},{a:'`$NUMBER`'}] },
+    err: 'Expected field a to be string, but found integer: 1.' }
+  { in: { data: {a:1}, spec: ['`$IF`',{b:'`$NIL`'},{a:'`$STRING`'},{a:'`$NUMBER`'}] },
+    err: 'Expected field a to be string, but found integer: 1.' }
+  { in: { data: {a:1}, spec: ['`$IF`',{b:'`$STRING`'},{a:'`$STRING`'},{a:'`$NUMBER`'}] }, out: {a:1} }
+  { in: { data: {a:1}, spec: ['`$IF`',{b:2},{a:'`$STRING`'},{a:'`$NUMBER`'}] }, out: {a:1} }
 ]
 
 

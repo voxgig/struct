@@ -24914,6 +24914,90 @@
                 "`$NOPE`"
               ]
             }
+          },
+          {
+            "err": "Expected field a to be string, but found integer: 1.",
+            "in": {
+              "data": {
+                "a": 1
+              },
+              "spec": [
+                "`$IF`",
+                {
+                  "b": null
+                },
+                {
+                  "a": "`$STRING`"
+                },
+                {
+                  "a": "`$NUMBER`"
+                }
+              ]
+            }
+          },
+          {
+            "err": "Expected field a to be string, but found integer: 1.",
+            "in": {
+              "data": {
+                "a": 1
+              },
+              "spec": [
+                "`$IF`",
+                {
+                  "b": "`$NIL`"
+                },
+                {
+                  "a": "`$STRING`"
+                },
+                {
+                  "a": "`$NUMBER`"
+                }
+              ]
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "a": 1
+              },
+              "spec": [
+                "`$IF`",
+                {
+                  "b": "`$STRING`"
+                },
+                {
+                  "a": "`$STRING`"
+                },
+                {
+                  "a": "`$NUMBER`"
+                }
+              ]
+            },
+            "out": {
+              "a": 1
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "a": 1
+              },
+              "spec": [
+                "`$IF`",
+                {
+                  "b": 2
+                },
+                {
+                  "a": "`$STRING`"
+                },
+                {
+                  "a": "`$NUMBER`"
+                }
+              ]
+            },
+            "out": {
+              "a": 1
+            }
           }
         ]
       },
@@ -26895,6 +26979,37 @@
               },
               "spec": {
                 "a": "`$MATCH`"
+              }
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "a1": 5,
+                "b1": 6
+              },
+              "spec": {
+                "`$MATCH`": {
+                  "1": "`$NUMBER`"
+                }
+              }
+            },
+            "out": {
+              "a1": 5,
+              "b1": 6
+            }
+          },
+          {
+            "err": "Unexpected keys at field <root>: b",
+            "in": {
+              "data": {
+                "a1": 5,
+                "b": 2
+              },
+              "spec": {
+                "`$MATCH`": {
+                  "1": "`$NUMBER`"
+                }
               }
             }
           }
