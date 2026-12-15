@@ -145,6 +145,39 @@ full checker list is in the
 A spec that names a checker `validate` does not define is rejected before any
 data is read, with `Unknown validator $FOO at field a.`
 
+`` .str "`$KEYS`" `` and `` .str "`$MATCH`" `` are keys of a map spec.
+`$KEYS` checks every key name of the data map as a string, and neither opens
+nor closes the map. `$MATCH` maps a pattern to a spec, and checks the value
+of each key the spec does not name against every pattern that finds the key.
+A map spec with `$MATCH` is closed unless `$OPEN` or `$REST` opens it:
+
+```lean
+    let pats ← jm [.str "^x-", .str "`$STRING`"]
+    let spec ← jm [.str "id", .str "`$INTEGER`", .str "`$MATCH`", pats]
+    let msg ← jm [.str "id", .num 1.0, .str "x-trace", .str "abc"]
+    IO.println (← stringify (← validate msg spec))   -- "{id:1,x-trace:abc}"
+```
+
+A list led by `` .str "`$CONTAINS`" `` takes a count, written as the `$NOF`
+count is, and one spec, and holds when the number of list items the spec
+admits is within the count. `` .str "`$UNIQUE`" `` refuses a list holding two
+equal items, by the equality `$EXACT` uses, or, with a key, two map items
+holding equal values at that key:
+
+```lean
+    let tags ← jt [.str "a", .str "b", .str "a"]
+    try
+      let _ ← validate tags (← jt [.str "`$UNIQUE`"])
+    catch e =>
+      IO.println e   -- Expected unique items at field <root>, but 0 and 2 are both: a.
+```
+
+A list led by `` .str "`$IF`" `` holds a condition, a spec, and an optional
+second spec. The value is validated against the first spec when the
+condition, read as a `select` query, admits it, and otherwise against the
+second, if given. A map spec key `` .str "`$DEFS`" `` holds specs for `$REF`
+to name, as `` .str "`$DEFS`.node" ``, and is never matched against the data.
+
 ## Numbers
 
 `Value.num` is a `Float` (like the OCaml and Rust ports). `typify` splits
@@ -156,7 +189,7 @@ prints as `"1.1"`, not `"1.100000"`.
 ## Testing
 
 ```
-make test    # run the shared corpus on voxgig/omni (101 groups)
+make test    # run the shared corpus on voxgig/omni (108 groups)
 make build   # type-check the library alone (no omni)
 make lint    # clean, warnings-free compile = pass
 ```
