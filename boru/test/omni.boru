@@ -1308,6 +1308,12 @@ def ob-main fn [[av:Any] [Any] [
   (ob-group pack "validate" "range" (subs get "validate") false) drop
   (ob-group pack "validate" "like" (subs get "validate") false) drop
   (ob-group pack "validate" "rest" (subs get "validate") false) drop
+  (ob-group pack "validate" "keys" (subs get "validate") false) drop
+  (ob-group pack "validate" "match" (subs get "validate") false) drop
+  (ob-group pack "validate" "contains" (subs get "validate") false) drop
+  (ob-group pack "validate" "unique" (subs get "validate") false) drop
+  (ob-group pack "validate" "if" (subs get "validate") false) drop
+  (ob-group pack "validate" "defs" (subs get "validate") false) drop
   (ob-group pack "validate" "unknown" (subs get "validate") false) drop
   (ob-local "validate.local.childerrs" [ck-validate-child-errs/v]) drop
   (ob-local "validate.local.nofdecimal" [ck-validate-nof-decimal/v]) drop

@@ -3216,7 +3216,7 @@ def vg-v-child fn [[inj:Any val:Any iref:Any store:Any] [Any] [
       none
     ] [
       def tval (if (tval0 is None) [flex {}] [tval0])
-      def ckeys (vg-keysof tval)
+      def ckeys (vgi-ownkeys inj tval)
       (vgl-vchild-keys 0 ckeys parent childtm vkeys) drop
       (vgi-inj-setval inj none 1) drop
       none
@@ -3287,7 +3287,7 @@ def vg-v-rest fn [[inj:Any val:Any iref:Any store:Any] [Any] [
       def resttm (vgi-lookup parent (inj get "key"))
       def tval (vg-getprop (inj get "dparent") (vg-getelem path -2 vg-noarg) vg-noarg)
       if (vg-ismap tval) [
-        (vgl-vrest-keys 0 (vg-keysof tval) parent resttm vkeys) drop
+        (vgl-vrest-keys 0 (vgi-ownkeys inj tval) parent resttm vkeys) drop
         none
       ] [none] drop
       (vgi-inj-setval inj none 1) drop
@@ -3431,7 +3431,7 @@ def vgl-keeps fn [[i:Integer ks:Any val:Any vout:Any] [Boolean] [
 
 # A spec admits a value when validating the value against it finds no error
 # and gives back the value as it is. Any output keeps an absent value.
-def vgi-admits fn [[val:Any held:Boolean spec:Any inj:Any store:Any] [Boolean] [
+def vgi-admits fn [[val:Any held:Boolean spec:Any inj:Any store:Any meta:Any] [Boolean] [
   def terrs (flex [])
   def ml (flex [])
   (append [(flex {})] ml) drop
@@ -3444,13 +3444,45 @@ def vgi-admits fn [[val:Any held:Boolean spec:Any inj:Any store:Any] [Boolean] [
   def idf (flex {})
   (idf set "extra" vstore) drop
   (idf set "errs" terrs) drop
-  (idf set "meta" (inj get "meta")) drop
+  (idf set "meta" (if (vg-is-noarg meta) [inj get "meta"] [meta])) drop
   def vout (vg-validate val spec idf)
   if ((vgz terrs) gt 0) [false] [
     if held [
       def r (vgi-keeps val vout)
       r
     ] [true]
+  ]
+]]
+
+# A condition admits a value as a select query would: its maps are open and
+# its literals are what the value has to equal.
+def vgi-admitsquery fn [[val:Any held:Boolean cond:Any inj:Any store:Any] [Boolean] [
+  def query (vg-clone cond)
+  (vgi-openquery query) drop
+  def ml (flex [])
+  (append [(flex {})] ml) drop
+  (append [(inj get "meta")] ml) drop
+  def meta (vg-merge ml 1)
+  (vg-setprop meta "`$EXACT`" true) drop
+  def r (vgi-admits val held query inj store meta)
+  r
+]]
+
+# The keys of a data map that are its own. The $KEY that select tags each
+# child with is not one of them, though a query can still name it.
+def vgi-ownkeys fn [[inj:Any val:Any] [Any] [
+  def ks (vg-keysof val)
+  if ((vg-getprop (inj get "meta") "`$KEY`" vg-noarg) eq true) [
+    def r (vgl-ownkeys 0 ks (flex []))
+    r
+  ] [ks]
+]]
+def vgl-ownkeys fn [[i:Integer ks:Any acc:Any] [Any] [
+  if (i gte (size ks)) [acc] [
+    def k (ks get i)
+    if (k eq "$KEY") [none] [(append [k] acc) drop none] drop
+    def r (vgl-ownkeys (i add 1) ks acc)
+    r
   ]
 ]]
 
@@ -3510,7 +3542,7 @@ def vgl-count-admits fn [[ti:Integer admitted:Integer lo:Any hi:Any tvals:Any cv
     # Stop once the specs left cannot change the verdict.
     def decided (((hi lt admitted) or (admmax lt lo)) or ((lo lte admitted) and (admmax lte hi)))
     if decided [admitted] [
-      def a1 (if (vgi-admits cval held (tvals get ti) inj store) [admitted add 1] [admitted])
+      def a1 (if (vgi-admits cval held (tvals get ti) inj store vg-noarg) [admitted add 1] [admitted])
       def r (vgl-count-admits (ti add 1) a1 lo hi tvals cval held inj store)
       r
     ]
@@ -3751,11 +3783,11 @@ def vgi-inbound fn [[cval:Any islen:Boolean islike:Boolean bnd:Any likere:Any bo
 # first to fail reports, and the rest are not tried.
 def vgi-checkbound fn [[inj:Any store:Any cval:Any held:Boolean spec:Any nargs:Integer islen:Boolean islike:Boolean bnd:Any likere:Any bounds:Any] [Any] [
   def ctype (vg-typify cval)
-  def admitted (if (nargs eq 2) [vgi-admits cval held spec inj store] [true])
+  def admitted (if (nargs eq 2) [vgi-admits cval held spec inj store vg-noarg] [true])
   def needmask (if islen [BinUtil.bor vg-t-string (BinUtil.bor vg-t-list vg-t-map)] [if islike [vg-t-string] [vg-t-number]])
   def msg (
     if (admitted not) [
-      def specdesc (vg-re-replace "`\\$([A-Z]+)`" (vg-stringify spec vg-noarg vg-noarg) vg-lower-tname-box)
+      def specdesc (vgi-specdesc spec)
       def m1 (vgi-invalid-type-msg (inj get "path") specdesc ctype cval)
       m1
     ] [
@@ -3848,6 +3880,359 @@ def vg-v-like fn [[inj:Any val:Any iref:Any store:Any] [Any] [
   r
 ]]
 
+# Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+def vgl-vkeys fn [[i:Integer ckeys:Any keyspec:Any inj:Any store:Any] [Any] [
+  if (i gte (size ckeys)) [none] [
+    def ckey (ckeys get i)
+    if (vgi-admits ckey true keyspec inj store vg-noarg) [none] [
+      (append [(StringUtil.concat ["Expected key " ckey " at field " (vg-pathify (inj get "path") 1 1) " to match " (vgi-specdesc keyspec) "."])] (inj get "errs")) drop
+      none
+    ] drop
+    def r (vgl-vkeys (i add 1) ckeys keyspec inj store)
+    r
+  ]
+]]
+
+def vg-v-keys fn [[inj:Any val:Any iref:Any store:Any] [Any] [
+  if (((inj get "mode") eq 1) not) [
+    (append [(vgi-keyonlymsg "$KEYS" (inj get "path"))] (inj get "errs")) drop
+    none
+  ] [
+    def keyspec (vgi-lookup (inj get "parent") (inj get "key"))
+    def tval (vg-getprop (inj get "dparent") (vg-getelem (inj get "path") -2 vg-noarg) vg-noarg)
+    if (vg-ismap tval) [
+      (vgl-vkeys 0 (vgi-ownkeys inj tval) keyspec inj store) drop
+      none
+    ] [none] drop
+    (vgi-inj-setval inj none 1) drop
+    none
+  ]
+]]
+
+# Compile each pattern; the first that fails to compile is returned as the
+# second element, with the patterns compiled before it.
+def vgl-vmatch-likes fn [[i:Integer pats:Any likes:Any] [Any] [
+  if (i gte (size pats)) [none] [
+    def pat (pats get i)
+    def lre (vgi-likere pat)
+    if (lre is None) [pat] [
+      (append [lre] likes) drop
+      def r (vgl-vmatch-likes (i add 1) pats likes)
+      r
+    ]
+  ]
+]]
+
+def vgl-vmatch-found fn [[pi:Integer pats:Any likes:Any matchtm:Any ckey:Any found:Any] [Any] [
+  if (pi gte (size pats)) [found] [
+    if (vg-re-test (likes get pi) ckey) [
+      (append [(vg-clone (vgi-raw matchtm (pats get pi)))] found) drop
+      none
+    ] [none] drop
+    def r (vgl-vmatch-found (pi add 1) pats likes matchtm ckey found)
+    r
+  ]
+]]
+
+def vgl-vmatch-keys fn [[i:Integer ckeys:Any pats:Any likes:Any matchtm:Any parent:Any vkeys:Any] [Any] [
+  if (i gte (size ckeys)) [none] [
+    def ckey (ckeys get i)
+    if (vgl-includes 0 vkeys ckey) [none] [
+      def found (vgl-vmatch-found 0 pats likes matchtm ckey (flex []))
+      if ((vgz found) gt 0) [
+        def placed (
+          if ((vgz found) eq 1) [found get 0] [
+            def allv (flex ["`$ALL`"])
+            (vgl-shallow 0 found allv) drop
+            allv
+          ]
+        )
+        (vg-setprop parent ckey placed) drop
+        (append [ckey] vkeys) drop
+        none
+      ] [none] drop
+      none
+    ] drop
+    def r (vgl-vmatch-keys (i add 1) ckeys pats likes matchtm parent vkeys)
+    r
+  ]
+]]
+
+# The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+# Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+def vg-v-match fn [[inj:Any val:Any iref:Any store:Any] [Any] [
+  if (((inj get "mode") eq 1) not) [
+    (append [(vgi-keyonlymsg "$MATCH" (inj get "path"))] (inj get "errs")) drop
+    none
+  ] [
+    def parent (inj get "parent")
+    def path (inj get "path")
+    def matchtm (vgi-lookup parent (inj get "key"))
+    def tval (vg-getprop (inj get "dparent") (vg-getelem path -2 vg-noarg) vg-noarg)
+    def fieldmsg (StringUtil.concat ["The $MATCH validator at field " (vg-pathify path 1 1)])
+    (vgi-inj-setval inj none 1) drop
+    # Patterns name keys, so the map is closed even when they find none.
+    ((inj get "prior") set "named" true) drop
+    if ((vg-ismap matchtm) not) [
+      (append [(StringUtil.concat [fieldmsg " must be a map of patterns."])] (inj get "errs")) drop
+      none
+    ] [
+      def pats (vg-keysof matchtm)
+      def likes (flex [])
+      def badpat (vgl-vmatch-likes 0 pats likes)
+      if ((badpat is None) not) [
+        (append [(StringUtil.concat [fieldmsg " has an invalid pattern: " badpat "."])] (inj get "errs")) drop
+        none
+      ] [
+        if (vg-ismap tval) [
+          (vgl-vmatch-keys 0 (vgi-ownkeys inj tval) pats likes matchtm parent (inj get "keys")) drop
+          none
+        ] [none] drop
+        none
+      ] drop
+      none
+    ] drop
+    none
+  ]
+]]
+
+# Definitions a $REF can name, which the data is never matched against:
+# { '`$DEFS`': { name: spec, ... } }.
+def vg-v-defs fn [[inj:Any val:Any iref:Any store:Any] [Any] [
+  if (((inj get "mode") eq 1) not) [
+    (append [(vgi-keyonlymsg "$DEFS" (inj get "path"))] (inj get "errs")) drop
+    none
+  ] [
+    (vgi-inj-setval inj none 1) drop
+    none
+  ]
+]]
+
+def vgi-keyonlymsg fn [[name:String pth:Any] [String] [
+  def msg (StringUtil.concat ["The " name " validator at field " (vg-pathify pth 1 vg-noarg) " must be a key of a map."])
+  msg
+]]
+
+# A spec as an error message shows it.
+def vgi-specdesc fn [[spec:Any] [String] [
+  def r (vg-re-replace "`\\$([A-Z]+)`" (vg-stringify spec vg-noarg vg-noarg) vg-lower-tname-box)
+  r
+]]
+
+# The number of a list's items that a spec admits is within a count:
+# ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+def vg-v-contains fn [[inj:Any val:Any iref:Any store:Any] [Any] [
+  def r (vgi-validateitems inj store "$CONTAINS")
+  r
+]]
+
+# No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+# its map items hold equal values there: ['`$UNIQUE`', key].
+def vg-v-unique fn [[inj:Any val:Any iref:Any store:Any] [Any] [
+  def r (vgi-validateitems inj store "$UNIQUE")
+  r
+]]
+
+# Count the items the spec admits, from item i on.
+def vgl-count-items fn [[i:Integer admitted:Integer lo:Any hi:Any cval:Any tval:Any inj:Any store:Any] [Integer] [
+  def numitems (size cval)
+  if (i gte numitems) [admitted] [
+    def left (numitems sub i)
+    # Stop once the items left cannot change the verdict.
+    def decided (((hi lt admitted) or ((admitted add left) lt lo)) or ((lo lte admitted) and ((admitted add left) lte hi)))
+    if decided [admitted] [
+      def a1 (if (vgi-admits (cval get i) true tval inj store vg-noarg) [admitted add 1] [admitted])
+      def r (vgl-count-items (i add 1) a1 lo hi cval tval inj store)
+      r
+    ]
+  ]
+]]
+
+# The values to compare, and the item each came from. With a key, an item
+# that lacks it is not compared.
+def vgl-unique-vals fn [[i:Integer cval:Any ukey:Any inj:Any uvals:Any uitems:Any] [Any] [
+  if (i gte (size cval)) [none] [
+    def item (cval get i)
+    if (ukey is None) [
+      (append [item] uvals) drop
+      (append [i] uitems) drop
+      none
+    ] [
+      if ((vg-ismap item) not) [
+        def ipath (vg-clone-shallow (inj get "path"))
+        (append [(vg-strkey i)] ipath) drop
+        (append [(vgi-invalid-type-msg ipath "map" (vg-typify item) item)] (inj get "errs")) drop
+        none
+      ] [
+        if (vgi-haslit item ukey) [
+          (append [(vgi-raw item ukey)] uvals) drop
+          (append [i] uitems) drop
+          none
+        ] [none]
+      ]
+    ] drop
+    def r (vgl-unique-vals (i add 1) cval ukey inj uvals uitems)
+    r
+  ]
+]]
+
+# The first equal pair, as [a b], b from 1 up and a below it; absent when none.
+def vgl-unique-b fn [[bi:Integer uvals:Any] [Any] [
+  if (bi gte (size uvals)) [none] [
+    def ai (vgl-unique-a 0 bi uvals)
+    if (ai is None) [
+      def r (vgl-unique-b (bi add 1) uvals)
+      r
+    ] [flex [ai bi]]
+  ]
+]]
+def vgl-unique-a fn [[ai:Integer bi:Integer uvals:Any] [Any] [
+  if (ai gte bi) [none] [
+    if (vgi-deepequal (uvals get ai) (uvals get bi)) [ai] [
+      def r (vgl-unique-a (ai add 1) bi uvals)
+      r
+    ]
+  ]
+]]
+
+# The list directives that read a list's items.
+def vgi-validateitems fn [[inj:Any store:Any vname:String] [Any] [
+  if ((inj get "mode") eq 4) [
+    def parent (inj get "parent")
+    def keyi (inj get "keyi")
+    if (((vg-islist parent) not) or ((keyi eq 0) not)) [
+      (append [(StringUtil.concat ["The " vname " validator at field " (vg-pathify (inj get "path") 1 1) " must be the first element of an array."])] (inj get "errs")) drop
+      none
+    ] [
+      def cval (vgi-slotval inj)
+      def held (vgi-slotheld inj)
+      (inj set "keyi" (vgz (inj get "keys"))) drop
+      # As for the counting directives: SKIP keeps inject off the detached list.
+      (vgi-slotset inj cval held) drop
+      (inj set "path" (vg-slice (inj get "path") -1 vg-noarg vg-noarg)) drop
+      def fieldmsg (StringUtil.concat ["The " vname " validator at field " (vg-pathify (inj get "path") 1 vg-noarg)])
+      def nargs ((vgz parent) sub 1)
+      def iscontains (vname eq "$CONTAINS")
+      def badnargs (if iscontains [(nargs eq 2) not] [1 lt nargs])
+      if badnargs [
+        def msgtail (if iscontains [" must have a count and one spec."] [" must have at most one key."])
+        (append [(StringUtil.concat [fieldmsg msgtail])] (inj get "errs")) drop
+        none
+      ] [
+        def arg (vgi-lookup parent 1)
+        def numitems (if (vg-islist cval) [vgz cval] [0])
+        def bounds (if iscontains [vgi-nofcount arg numitems] [flex [0 0 ""]])
+        def validarg (
+          if iscontains [((bounds get 2) is None) not] [
+            if (nargs eq 0) [true] [
+              if (arg is String) [(arg eq "") not] [false]
+            ]
+          ]
+        )
+        if (validarg not) [
+          def argname (if iscontains ["count"] ["key"])
+          (append [(StringUtil.concat [fieldmsg " has an invalid " argname ": " (vg-stringify arg vg-noarg vg-noarg) "."])] (inj get "errs")) drop
+          none
+        ] [
+          if ((vg-islist cval) not) [
+            (append [(vgi-invalid-type-msg (inj get "path") "list" (vg-typify cval) cval)] (inj get "errs")) drop
+            none
+          ] [
+            if iscontains [
+              def tval (vgi-lookup parent 2)
+              def lo (bounds get 0)
+              def hi (bounds get 1)
+              def admitted (vgl-count-items 0 0 lo hi cval tval inj store)
+              if ((admitted lt lo) or (hi lt admitted)) [
+                def need (StringUtil.concat ["a list containing " (bounds get 2) " of " (vgi-specdesc tval)])
+                (append [(vgi-invalid-type-msg (inj get "path") need (vg-typify cval) cval)] (inj get "errs")) drop
+                none
+              ] [none] drop
+              none
+            ] [
+              def ukey (if (nargs eq 0) [none] [arg])
+              def uvals (flex [])
+              def uitems (flex [])
+              (vgl-unique-vals 0 cval ukey inj uvals uitems) drop
+              def duppair (vgl-unique-b 1 uvals)
+              if ((duppair is None) not) [
+                def ai (duppair get 0)
+                def bi (duppair get 1)
+                def uname (if (ukey is None) ["items"] [ukey])
+                (append [(StringUtil.concat ["Expected unique " uname " at field " (vg-pathify (inj get "path") 1 vg-noarg) ", but " (vg-num-to-string (uitems get ai)) " and " (vg-num-to-string (uitems get bi)) " are both: " (vg-stringify (uvals get bi) vg-noarg vg-noarg) "."])] (inj get "errs")) drop
+                none
+              ] [none] drop
+              none
+            ] drop
+            none
+          ] drop
+          none
+        ] drop
+        none
+      ] drop
+      vg-skip-marker
+    ]
+  ] [none]
+]]
+
+# The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+# condition admits the value. The condition is read as a select query is.
+def vg-v-if fn [[inj:Any val:Any iref:Any store:Any] [Any] [
+  if ((inj get "mode") eq 4) [
+    def parent (inj get "parent")
+    def keyi (inj get "keyi")
+    if (((vg-islist parent) not) or ((keyi eq 0) not)) [
+      (append [(StringUtil.concat ["The $IF validator at field " (vg-pathify (inj get "path") 1 1) " must be the first element of an array."])] (inj get "errs")) drop
+      none
+    ] [
+      def cval (vgi-slotval inj)
+      def held (vgi-slotheld inj)
+      def prior (inj get "prior")
+      def nargs ((vgz parent) sub 1)
+      (inj set "keyi" (vgz (inj get "keys"))) drop
+      if ((nargs lt 2) or (3 lt nargs)) [
+        (vgi-slotset inj cval held) drop
+        (append [(StringUtil.concat ["The $IF validator at field " (vg-pathify (inj get "path") 1 1) " must have a condition, a spec, and at most one other spec."])] (inj get "errs")) drop
+        none
+      ] [
+        def admitted (vgi-admitsquery cval held (vgi-lookup parent 1) inj store)
+        # Without an else, a value the condition refuses stands as it is.
+        if ((admitted not) and (nargs eq 2)) [
+          (vgi-slotset inj cval held) drop
+          none
+        ] [
+          def bspec (vg-clone (vgi-lookup parent (if admitted [2] [3])))
+          # The branch takes this list's place and is validated there. Neither this
+          # pass nor this element leaves a value for modify to check.
+          (prior set "modify" none) drop
+          if ((prior get "prior") is None) [
+            # A root has no enclosing loop to inject the branch, so validate it here.
+            def ml (flex [])
+            (append [(flex {})] ml) drop
+            (append [store] ml) drop
+            def vstore (vg-merge ml 1)
+            (vg-setprop vstore "$TOP" (if held [cval] [vg-noarg])) drop
+            def idf (flex {})
+            (idf set "extra" vstore) drop
+            (idf set "errs" (inj get "errs")) drop
+            (idf set "meta" (inj get "meta")) drop
+            def vout (vg-validate cval bspec idf)
+            (vgi-slotset inj vout held) drop
+            none
+          ] [
+            (vgi-slotset inj bspec true) drop
+            (prior set "keyi" ((prior get "keyi") sub 1)) drop
+            none
+          ] drop
+          none
+        ] drop
+        none
+      ] drop
+      vg-skip-marker
+    ]
+  ] [none]
+]]
+
 # Literal key presence (stored null still counts as declared).
 def vgl-badkeys fn [[i:Integer ckeys:Any pval:Any acc:Any] [Any] [
   if (i gte (size ckeys)) [acc] [
@@ -3880,7 +4265,7 @@ def vg-validation fn [[pval:Any key:Any parent:Any inj:Any store:Any] [Any] [
                 (append [(vgi-invalid-type-msg (inj get "path") (vg-typename ptype) ctype cval)] (inj get "errs")) drop
                 none
               ] [
-                def ckeys (vg-keysof cval)
+                def ckeys (vgi-ownkeys inj cval)
                 def pkeys (vg-keysof pval)
                 # Only a spec written as {} is open, even if named keys resolved away.
                 if ((((vgz pkeys) gt 0) or ((inj get "named") eq true)) and (((vg-getprop pval "`$OPEN`" vg-noarg) eq true) not)) [
@@ -3981,6 +4366,12 @@ def vg-v-len-box {"`$FN`": vg-v-len/v}
 def vg-v-range-box {"`$FN`": vg-v-range/v}
 def vg-v-like-box {"`$FN`": vg-v-like/v}
 def vg-v-rest-box {"`$FN`": vg-v-rest/v}
+def vg-v-keys-box {"`$FN`": vg-v-keys/v}
+def vg-v-match-box {"`$FN`": vg-v-match/v}
+def vg-v-contains-box {"`$FN`": vg-v-contains/v}
+def vg-v-unique-box {"`$FN`": vg-v-unique/v}
+def vg-v-if-box {"`$FN`": vg-v-if/v}
+def vg-v-defs-box {"`$FN`": vg-v-defs/v}
 
 # Names a validate spec may use besides its checkers: transform's that it keeps, and $OPEN.
 def vg-validate-names {"$TOP": true "$SPEC": true "$BT": true "$DS": true "$WHEN": true "$ANNO": true "$REF": true "$FORMAT": true "$APPLY": true "$OPEN": true}
@@ -4027,8 +4418,15 @@ def vgi-checknames fn [[spec:Any store:Any pth:Any errs:Any islast:Boolean] [Any
         none
       ] [
         if (vg-ismap spec) [
-          if ((vgi-haslit spec "`$REST`") and (vgi-haslit spec "`$CHILD`")) [
-            (append [(vgi-restmsg pth " cannot be used with $CHILD.")] errs) drop
+          if (vgi-haslit spec "`$CHILD`") [
+            if (vgi-haslit spec "`$REST`") [
+              (append [(vgi-restmsg pth " cannot be used with $CHILD.")] errs) drop
+              none
+            ] [none] drop
+            if (vgi-haslit spec "`$MATCH`") [
+              (append [(StringUtil.concat ["The $MATCH validator at field " (vg-pathify pth vg-noarg vg-noarg) " cannot be used with $CHILD."])] errs) drop
+              none
+            ] [none] drop
             none
           ] [none] drop
           none
@@ -4127,6 +4525,12 @@ def vg-validate fn [[data:Any spec:Any injdef:Any] [Any] [
     "$RANGE": (vg-v-range-box)
     "$LIKE": (vg-v-like-box)
     "$REST": (vg-v-rest-box)
+    "$KEYS": (vg-v-keys-box)
+    "$MATCH": (vg-v-match-box)
+    "$CONTAINS": (vg-v-contains-box)
+    "$UNIQUE": (vg-v-unique-box)
+    "$IF": (vg-v-if-box)
+    "$DEFS": (vg-v-defs-box)
   })
   def sl (flex [])
   (append [cmds] sl) drop
@@ -4301,18 +4705,19 @@ def vgl-select-kids fn [[i:Integer prs:Any intkeys:Boolean acc:Any] [Any] [
 
 # Open every map in a select query, so a child may hold keys the query does
 # not name, but leave a directive's literals as written: what $EXACT
-# compares, and the count or bound of $NOF, $LEN and $RANGE.
+# compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+# maps $MATCH and $DEFS hold are not specs, though their members are.
 def vgi-openquery fn [[q:Any] [Any] [
   if (vg-ismap q) [
     (vg-setprop q "`$OPEN`" (vg-getprop q "`$OPEN`" true)) drop
-    (vgl-openquery 0 (vg-keysof q) q false false) drop
+    (vgl-openquery-map 0 (vg-keysof q) q) drop
     none
   ] [
     if (vg-islist q) [
       def q0 (vgi-lookup q 0)
       def qhead (if (q0 is String) [q0] [""])
       def qexact (qhead eq "`$EXACT`")
-      def qbound (((qhead eq "`$NOF`") or (qhead eq "`$LEN`")) or (qhead eq "`$RANGE`"))
+      def qbound (((qhead eq "`$NOF`") or (qhead eq "`$LEN`")) or ((qhead eq "`$RANGE`") or (qhead eq "`$CONTAINS`")))
       (vgl-openquery 0 (vg-keysof q) q qexact qbound) drop
       none
     ] [none]
@@ -4328,12 +4733,27 @@ def vgl-openquery fn [[i:Integer ks:Any q:Any qexact:Boolean qbound:Boolean] [An
   ]
 ]]
 
+def vgl-openquery-map fn [[i:Integer ks:Any q:Any] [Any] [
+  if (i gte (size ks)) [none] [
+    def k (ks get i)
+    def kv (vgi-raw q k)
+    def holder (if ((k eq "`$MATCH`") or (k eq "`$DEFS`")) [vg-ismap kv] [false])
+    if holder [
+      (vgl-openquery 0 (vg-keysof kv) kv false false) drop
+      none
+    ] [(vgi-openquery kv) drop none] drop
+    def r (vgl-openquery-map (i add 1) ks q)
+    r
+  ]
+]]
+
 def vgl-select-match fn [[i:Integer kids:Any q:Any results:Any] [Any] [
   if (i gte (size kids)) [results] [
     def child (kids get i)
     def errs (flex [])
     def meta (flex {})
     (vg-setprop meta "`$EXACT`" true) drop
+    (vg-setprop meta "`$KEY`" true) drop
     def extra (do {
       "$AND": (vg-s-and-box)
       "$OR": (vg-s-or-box)

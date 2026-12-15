@@ -170,6 +170,77 @@ Struct.validate (flex ["a" 1 2]) (flex ["`$STRING`" ["`$REST`" "`$INTEGER`"]]) S
 
 Anywhere else, or beside `$CHILD`, it fails before any data is read.
 
+`$KEYS` checks every key name of the data map, as a string, against one
+spec. `$MATCH` maps a pattern to a spec, and checks the value of each key the
+spec does not name against every pattern that finds the key:
+
+```boru
+Struct.validate (flex {name: "Ada" last_seen: 3}) (flex {"`$KEYS`": ["`$LIKE`" "^[a-z_]+$"]}) Struct.NOARG
+;# {last_seen: 3, name: "Ada"}
+
+Struct.validate (flex {id: 1 "x-trace": "abc"}) (flex {id: "`$INTEGER`" "`$MATCH`": {"^x-": "`$STRING`"}}) Struct.NOARG
+;# {id: 1, x-trace: "abc"}
+```
+
+The first spec refuses `{name: "Ada" "X-Id": 3}` with
+`Expected key X-Id at field <root> to match [like,^[a-z_]+$].` `$KEYS`
+neither opens nor closes the map: alone it is open, as `{}` is, and beside
+named keys the map stays closed unless `$OPEN` or `$REST` opens it. A key
+several `$MATCH` patterns find must satisfy all of them, and a key the spec
+names is checked by its own spec alone. A map spec with `$MATCH` is closed,
+so `{id: 1 note: "hi"}` fails with `Unexpected keys at field <root>: note`.
+Beside `$OPEN` any other key passes, and beside `$REST` the rest spec checks
+only the keys neither named nor found. `$MATCH` beside `$CHILD` fails before
+any data is read.
+
+`$CONTAINS` counts the list items a spec admits, with the count written as
+for `$NOF`, and `$UNIQUE` refuses a list holding two equal items:
+
+```boru
+Struct.validate (flex [{role: "user"} {role: "admin" name: "a"}]) (flex ["`$CONTAINS`" {min: 1} {role: ["`$EXACT`" "admin"] "`$OPEN`": true}]) Struct.NOARG
+;# [{role: "user"}, {name: "a", role: "admin"}]
+
+Struct.validate (flex ["a" "b"]) (flex ["`$UNIQUE`"]) Struct.NOARG
+;# ["a", "b"]
+```
+
+`$CONTAINS` refuses `[{role: "user"}]`, and any value but a list fails. Its
+spec fills no defaults in the items. It is an ordinary validate spec, where a
+literal is a default rather than a value to equal, so equality is written
+with `$EXACT`. `$UNIQUE` compares by the JSON equality `$EXACT` uses: `1`
+equals `1.0`, and two maps are equal with their keys in any order. So
+`["a" "b" "a"]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` With a key,
+`` ["`$UNIQUE`" "id"] `` compares the values the map items hold at `id`. An item
+without the key is not compared, and an item that is not a map is an error
+at its own field.
+
+`$IF` chooses a spec by a condition, and `$DEFS` holds specs for `$REF` to
+name:
+
+```boru
+Struct.validate (flex {kind: "card" number: "4111"}) (flex ["`$IF`" {kind: "card"} {kind: "`$STRING`" number: "`$STRING`"} {kind: "`$STRING`" iban: "`$STRING`"}]) Struct.NOARG
+;# {kind: "card", number: "4111"}
+
+Struct.validate (flex {root: {name: "a" kids: [{name: "b" kids: []}]}}) (flex {"`$DEFS`": {node: {name: "`$STRING`" kids: ["`$CHILD`" ["`$REF`" "`$DEFS`.node"]]}} root: ["`$REF`" "`$DEFS`.node"]}) Struct.NOARG
+;# {root: {kids: [{kids: [], name: "b"}], name: "a"}}
+```
+
+`` ["`$IF`" cond then else] `` validates the value against `then` when the
+condition admits it, and against `else` when it does not. The condition is
+read as a `select` query: its maps are open and a literal means equals. The
+chosen spec validates the value as if written in place of the directive, so
+its defaults apply and its errors carry their own fields: `{kind: "card"}`
+fails with `Expected field number to be string, but found no value.` Without
+an else, a value the condition refuses stands as it is. A condition that
+tests whether a field is present needs a checker that refuses absence, such
+as `$STRING`, since `$ANY` admits an absent value.
+
+`$DEFS` is never matched against the data. A reference names a definition by
+its path, backticks included: `` "`$DEFS`.node" ``. A definition may refer to
+itself, as `node` does, and one that names an unknown checker fails before
+any data is read, even when nothing refers to it.
+
 `select` takes `(children query)` and returns the matching children,
 each annotated with its `$KEY`:
 
