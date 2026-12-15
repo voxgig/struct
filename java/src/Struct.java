@@ -3059,7 +3059,10 @@ public class Struct {
     if (islen) {
       long lo = (Long) lenbound[0];
       long hi = (Long) lenbound[1];
-      int len = cval instanceof String s ? s.codePointCount(0, s.length()) : size(cval);
+      int len =
+          cval instanceof String s
+              ? s.codePointCount(0, s.length())
+              : ismap(cval) ? _ownkeys(inj, cval).size() : size(cval);
       inbound = lo <= len && (-1 == hi || len <= hi);
     } else if (islike) {
       inbound = reTest(like, (String) cval);
@@ -3625,8 +3628,13 @@ public class Struct {
   }
 
   // Every member val has is in out, unchanged. A member only out has is a
-  // default the spec supplied, and is ignored.
+  // default the spec supplied, and is ignored. So is the tag of a tagged
+  // record, which a closed spec passes over and does not give back.
   private static boolean _keeps(Object val, Object out) {
+    return _keeps(val, out, false);
+  }
+
+  private static boolean _keeps(Object val, Object out, boolean tagged) {
     if (UNDEF == val) {
       return true;
     }
@@ -3636,7 +3644,7 @@ public class Struct {
     }
 
     for (String k : keysof(val)) {
-      if (!_keeps(lookup(val, k), lookup(out, k))) {
+      if (!(tagged && S_DKEY.equals(k)) && !_keeps(lookup(val, k), lookup(out, k))) {
         return false;
       }
     }
@@ -3644,14 +3652,21 @@ public class Struct {
     return true;
   }
 
-  // The keys of a data map that are its own. The $KEY that select tags each
-  // child with is not one of them, though a query can still name it.
+  // The keys of a data map that are its own. The $KEY that select tags a
+  // record with is not one of the record's, though a query can still name it.
   private static List<String> _ownkeys(Injection inj, Object val) {
     List<String> keys = keysof(val);
-    if (Boolean.TRUE.equals(getprop(inj.meta, S_BKEY))) {
+    if (_tagged(inj.meta, val)) {
       keys.removeIf(S_DKEY::equals);
     }
     return keys;
+  }
+
+  // A value is the record select tagged when it equals the one meta holds.
+  // No part of a record equals the whole, so a map inside it never is.
+  private static boolean _tagged(Object meta, Object val) {
+    Object record = getprop(meta, S_BKEY, UNDEF);
+    return UNDEF != record && haskey(val, S_DKEY) && _deepequal(val, record);
   }
 
   // A spec admits a value when validating the value against it finds no error
@@ -3673,10 +3688,11 @@ public class Struct {
     Map<String, Object> opts = new LinkedHashMap<>();
     opts.put("extra", vstore);
     opts.put("errs", terrs);
-    opts.put("meta", null == meta ? inj.meta : meta);
+    Object vmeta = null == meta ? inj.meta : meta;
+    opts.put("meta", vmeta);
     Object out = validate(val, spec, opts);
 
-    return terrs.isEmpty() && _keeps(val, out);
+    return terrs.isEmpty() && _keeps(val, out, _tagged(vmeta, val));
   }
 
   // A condition admits a value as a select query would: its maps are open and
@@ -4162,7 +4178,6 @@ public class Struct {
     // Build injdef: meta with $EXACT=true; extras for select_* operators.
     Map<String, Object> meta = new LinkedHashMap<>();
     meta.put("`$EXACT`", true);
-    meta.put(S_BKEY, true);
 
     Map<String, Object> extra = new LinkedHashMap<>();
     extra.put("$AND", select_AND);
@@ -4180,6 +4195,10 @@ public class Struct {
     List<Object> results = new ArrayList<>();
     for (Object child : childList) {
       List<Object> errs = new ArrayList<>();
+
+      // The record whose $KEY is the tag, and no key of its own.
+      setprop(meta, S_BKEY, child);
+
       Map<String, Object> opts = new LinkedHashMap<>();
       opts.put("errs", errs);
       opts.put("meta", meta);
