@@ -2675,17 +2675,17 @@ fn dispatchCmd(allocator: Allocator, cmd: []const u8, store: JsonValue, inj: *In
         if (std.mem.eql(u8, cmd, "$INSTANCE")) return try cmdValidateType(allocator, inj, S_instance, T_instance);
         if (std.mem.eql(u8, cmd, "$ANY")) return try cmdValidateAny(allocator, inj);
         if (std.mem.eql(u8, cmd, "$EXACT")) return try cmdValidateExactCmd(allocator, inj);
-        if (std.mem.eql(u8, cmd, "$NOF")) return try validateCount(allocator, inj, "$NOF", true);
-        if (std.mem.eql(u8, cmd, "$ALL")) return try validateCount(allocator, inj, "$ALL", false);
-        if (std.mem.eql(u8, cmd, "$LEN")) return try validateBound(allocator, inj, "$LEN");
-        if (std.mem.eql(u8, cmd, "$RANGE")) return try validateBound(allocator, inj, "$RANGE");
-        if (std.mem.eql(u8, cmd, "$LIKE")) return try validateBound(allocator, inj, "$LIKE");
+        if (std.mem.eql(u8, cmd, "$NOF")) return try validateCount(allocator, inj, "$NOF", true, store);
+        if (std.mem.eql(u8, cmd, "$ALL")) return try validateCount(allocator, inj, "$ALL", false, store);
+        if (std.mem.eql(u8, cmd, "$LEN")) return try validateBound(allocator, inj, "$LEN", store);
+        if (std.mem.eql(u8, cmd, "$RANGE")) return try validateBound(allocator, inj, "$RANGE", store);
+        if (std.mem.eql(u8, cmd, "$LIKE")) return try validateBound(allocator, inj, "$LIKE", store);
         if (std.mem.eql(u8, cmd, "$REST")) return try cmdValidateRest(allocator, inj);
-        if (std.mem.eql(u8, cmd, "$KEYS")) return try cmdValidateKeys(allocator, inj);
+        if (std.mem.eql(u8, cmd, "$KEYS")) return try cmdValidateKeys(allocator, inj, store);
         if (std.mem.eql(u8, cmd, "$MATCH")) return try cmdValidateMatch(allocator, inj);
-        if (std.mem.eql(u8, cmd, "$CONTAINS")) return try validateItems(allocator, inj, "$CONTAINS");
-        if (std.mem.eql(u8, cmd, "$UNIQUE")) return try validateItems(allocator, inj, "$UNIQUE");
-        if (std.mem.eql(u8, cmd, "$IF")) return try cmdValidateIf(allocator, inj);
+        if (std.mem.eql(u8, cmd, "$CONTAINS")) return try validateItems(allocator, inj, "$CONTAINS", store);
+        if (std.mem.eql(u8, cmd, "$UNIQUE")) return try validateItems(allocator, inj, "$UNIQUE", store);
+        if (std.mem.eql(u8, cmd, "$IF")) return try cmdValidateIf(allocator, inj, store);
         if (std.mem.eql(u8, cmd, "$DEFS")) return try cmdValidateDefs(allocator, inj);
         if (std.mem.eql(u8, cmd, "$CHILD")) return try cmdValidateChildCmd(allocator, inj, store);
     }
@@ -2938,7 +2938,7 @@ fn cmdValidateExactCmd(allocator: Allocator, inj: *Injection) anyerror!JsonValue
 
 // The counting list directives, $NOF and $ALL. Without a count, every spec
 // has to admit.
-fn validateCount(allocator: Allocator, inj: *Injection, name: []const u8, counted: bool) anyerror!JsonValue {
+fn validateCount(allocator: Allocator, inj: *Injection, name: []const u8, counted: bool, store: JsonValue) anyerror!JsonValue {
     if (inj.mode != M_VAL) return .null;
 
     if (inj.parent != .array or inj.key_i != 0) {
@@ -2995,7 +2995,7 @@ fn validateCount(allocator: Allocator, inj: *Injection, name: []const u8, counte
 
         if (decided(bounds, admitted, left)) break;
 
-        if (try admits(allocator, cval, tval, inj, null)) admitted += 1;
+        if (try admits(allocator, cval, tval, inj, store, null)) admitted += 1;
     }
 
     if (admitted < bounds.lo or bounds.hi < admitted) {
@@ -3008,7 +3008,7 @@ fn validateCount(allocator: Allocator, inj: *Injection, name: []const u8, counte
 
 // The bounding list directives, $LEN, $RANGE and $LIKE: a bound or pattern,
 // then at most one spec that also admits.
-fn validateBound(allocator: Allocator, inj: *Injection, name: []const u8) anyerror!JsonValue {
+fn validateBound(allocator: Allocator, inj: *Injection, name: []const u8, store: JsonValue) anyerror!JsonValue {
     if (inj.mode != M_VAL) return .null;
 
     if (inj.parent != .array or inj.key_i != 0) {
@@ -3062,7 +3062,7 @@ fn validateBound(allocator: Allocator, inj: *Injection, name: []const u8) anyerr
 
     const val: JsonValue = cval orelse .null;
 
-    if (3 == elems.len and !(try admits(allocator, cval, elems[2], inj, null))) {
+    if (3 == elems.len and !(try admits(allocator, cval, elems[2], inj, store, null))) {
         try inj.errs.append(try invalidTypeMsg(allocator, inj.path, try valdesc(allocator, elems[2..]), val));
         return .null;
     }
@@ -3074,7 +3074,7 @@ fn validateBound(allocator: Allocator, inj: *Injection, name: []const u8) anyerr
         return .null;
     }
 
-    const len = lenof(val);
+    const len = lenof(val, tagged(inj.meta, val));
     const inbound = if (islen) bounds.lo <= len and (-1 == bounds.hi or len <= bounds.hi) else if (islike) re_test(like.?, val.string) else inrange(bound, val);
 
     if (!inbound) {
@@ -3086,9 +3086,9 @@ fn validateBound(allocator: Allocator, inj: *Injection, name: []const u8) anyerr
     return .null;
 }
 
-// The length $LEN bounds: a list's elements, a map's keys, and a string's code
-// points, one for each byte that is not a UTF-8 continuation byte.
-fn lenof(val: JsonValue) i64 {
+// The length $LEN bounds: a list's elements, a map's own keys, and a string's
+// code points, one for each byte that is not a UTF-8 continuation byte.
+fn lenof(val: JsonValue, istagged: bool) i64 {
     return switch (val) {
         .string => |s| blk: {
             var n: i64 = 0;
@@ -3098,7 +3098,7 @@ fn lenof(val: JsonValue) i64 {
             break :blk n;
         },
         .array => |a| @intCast(a.data.items.len),
-        .object => |o| @intCast(o.count()),
+        .object => |o| @as(i64, @intCast(o.count())) - @intFromBool(istagged),
         else => 0,
     };
 }
@@ -3280,8 +3280,9 @@ fn numval(v: JsonValue) ?f64 {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-fn keeps(val: ?JsonValue, out: ?JsonValue) bool {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+fn keeps(val: ?JsonValue, out: ?JsonValue, istagged: bool) bool {
     const v = val orelse return true;
     const o = out orelse return false;
     if (!isnode(v) or islist(v) != islist(o) or !isnode(o)) return deepequal(v, o);
@@ -3290,14 +3291,15 @@ fn keeps(val: ?JsonValue, out: ?JsonValue) bool {
         .object => |vo| {
             var it = vo.iterator();
             while (it.next()) |kv| {
-                if (!keeps(kv.value_ptr.*, o.object.get(kv.key_ptr.*))) return false;
+                if (istagged and std.mem.eql(u8, kv.key_ptr.*, S_DKEY)) continue;
+                if (!keeps(kv.value_ptr.*, o.object.get(kv.key_ptr.*), false)) return false;
             }
         },
         .array => |va| {
             const oitems = o.array.data.items;
             for (va.data.items, 0..) |item, i| {
                 const oitem: ?JsonValue = if (i < oitems.len) oitems[i] else null;
-                if (!keeps(item, oitem)) return false;
+                if (!keeps(item, oitem, false)) return false;
             }
         },
         else => {},
@@ -3307,15 +3309,16 @@ fn keeps(val: ?JsonValue, out: ?JsonValue) bool {
 
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
-fn admits(allocator: Allocator, val: ?JsonValue, spec: JsonValue, inj: *Injection, meta: ?JsonValue) anyerror!bool {
+fn admits(allocator: Allocator, val: ?JsonValue, spec: JsonValue, inj: *Injection, store: JsonValue, meta: ?JsonValue) anyerror!bool {
     var terrs = std.array_list.Managed([]const u8).init(allocator);
-    const out = try validateInto(allocator, val, spec, meta orelse inj.meta, &terrs);
-    return 0 == terrs.items.len and keeps(val, out);
+    const vmeta = meta orelse inj.meta;
+    const out = try validateInto(allocator, val, spec, vmeta, &terrs, store);
+    return 0 == terrs.items.len and keeps(val, out, if (val) |v| tagged(vmeta, v) else false);
 }
 
 // A condition admits a value as a select query would: its maps are open and
 // its literals are what the value has to equal.
-fn admitsquery(allocator: Allocator, val: ?JsonValue, cond: JsonValue, inj: *Injection) anyerror!bool {
+fn admitsquery(allocator: Allocator, val: ?JsonValue, cond: JsonValue, inj: *Injection, store: JsonValue) anyerror!bool {
     const query = try clone(allocator, cond);
     try openquery(query);
 
@@ -3323,7 +3326,7 @@ fn admitsquery(allocator: Allocator, val: ?JsonValue, cond: JsonValue, inj: *Inj
     try mergeIntoMap(meta, inj.meta);
     try meta.object.put(S_BEXACT, JsonValue{ .bool = true });
 
-    return try admits(allocator, val, query, inj, meta);
+    return try admits(allocator, val, query, inj, store, meta);
 }
 
 // The specs or items left cannot change a count's verdict.
@@ -3581,7 +3584,7 @@ fn cmdValidateChildCmd(allocator: Allocator, inj: *Injection, store: JsonValue) 
 
         if (tval == .object) {
             // For each key in data, clone the child spec into the parent.
-            for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ck| {
+            for (try ownkeys(allocator, tagged(inj.meta, tval), tval)) |ck| {
                 try inj.parent.object.put(ck, try clone(allocator, child));
                 // Append to keys for further processing.
                 inj.keys = appendSlice(allocator, []const u8, inj.keys, ck) catch inj.keys;
@@ -3651,7 +3654,7 @@ fn cmdValidateRest(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
         const tval = getprop(allocator, inj.dparent, JsonValue{ .string = pkey }, .null) catch .null;
 
         if (tval == .object) {
-            for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ck| {
+            for (try ownkeys(allocator, tagged(inj.meta, tval), tval)) |ck| {
                 if (!keyin(inj.keys, ck)) {
                     _ = try setprop(allocator, inj.parent, JsonValue{ .string = ck }, try clone(allocator, resttm));
                     inj.keys = try appendSlice(allocator, []const u8, inj.keys, ck);
@@ -3700,7 +3703,7 @@ fn cmdValidateRest(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
 }
 
 // Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
-fn cmdValidateKeys(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
+fn cmdValidateKeys(allocator: Allocator, inj: *Injection, store: JsonValue) anyerror!JsonValue {
     if (inj.mode != M_KEYPRE) {
         try inj.errs.append(try keyonlymsg(allocator, "$KEYS", inj.path));
         return .null;
@@ -3711,8 +3714,8 @@ fn cmdValidateKeys(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
     const tval = getprop(allocator, inj.dparent, JsonValue{ .string = pkey }, .null) catch .null;
 
     if (tval == .object) {
-        for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ckey| {
-            if (!(try admits(allocator, JsonValue{ .string = ckey }, keyspec, inj, null))) {
+        for (try ownkeys(allocator, tagged(inj.meta, tval), tval)) |ckey| {
+            if (!(try admits(allocator, JsonValue{ .string = ckey }, keyspec, inj, store, null))) {
                 try inj.errs.append(try std.fmt.allocPrint(
                     allocator,
                     "Expected key {s} at field {s} to match {s}.",
@@ -3762,7 +3765,7 @@ fn cmdValidateMatch(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
     }
 
     if (tval == .object) {
-        for (try ownkeys(allocator, keytagged(inj.meta), tval)) |ckey| {
+        for (try ownkeys(allocator, tagged(inj.meta, tval), tval)) |ckey| {
             if (keyin(inj.keys, ckey)) continue;
             if (try matchspec(allocator, matchtm, pats, ckey)) |found| {
                 _ = try setprop(allocator, inj.parent, JsonValue{ .string = ckey }, found);
@@ -3818,7 +3821,7 @@ fn specdesc(allocator: Allocator, spec: JsonValue) anyerror![]const u8 {
 
 // The list directives that read a list's items: ['`$CONTAINS`', count, spec],
 // where the count is as for $NOF, and ['`$UNIQUE`'] or ['`$UNIQUE`', key].
-fn validateItems(allocator: Allocator, inj: *Injection, name: []const u8) anyerror!JsonValue {
+fn validateItems(allocator: Allocator, inj: *Injection, name: []const u8, store: JsonValue) anyerror!JsonValue {
     if (inj.mode != M_VAL) return .null;
 
     if (inj.parent != .array or inj.key_i != 0) {
@@ -3883,7 +3886,7 @@ fn validateItems(allocator: Allocator, inj: *Injection, name: []const u8) anyerr
         var admitted: i64 = 0;
         for (items_, 0..) |item, iI| {
             if (decided(bounds, admitted, numitems - @as(i64, @intCast(iI)))) break;
-            if (try admits(allocator, item, tval, inj, null)) admitted += 1;
+            if (try admits(allocator, item, tval, inj, store, null)) admitted += 1;
         }
 
         if (admitted < bounds.lo or bounds.hi < admitted) {
@@ -3944,7 +3947,7 @@ fn firstdup(vals: []const JsonValue) ?[2]usize {
 
 // The spec a condition picks: ['`$IF`', cond, then, else?], then when the
 // condition admits the value. The condition is read as a select query is.
-fn cmdValidateIf(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
+fn cmdValidateIf(allocator: Allocator, inj: *Injection, store: JsonValue) anyerror!JsonValue {
     if (inj.mode != M_VAL) return .null;
 
     const prior = inj.prior orelse return .null;
@@ -3976,7 +3979,7 @@ fn cmdValidateIf(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
         return .null;
     }
 
-    const admitted = try admitsquery(allocator, cval, elems[1], inj);
+    const admitted = try admitsquery(allocator, cval, elems[1], inj, store);
 
     // Without an else, a value the condition refuses stands as it is.
     if (!admitted and 2 == nargs) {
@@ -3992,7 +3995,7 @@ fn cmdValidateIf(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
 
     if (null == prior.prior) {
         // A root has no enclosing loop to inject the branch, so validate it here.
-        try setslot(allocator, inj, try validateInto(allocator, cval, branch, inj.meta, inj.errs));
+        try setslot(allocator, inj, try validateInto(allocator, cval, branch, inj.meta, inj.errs, store));
     } else {
         _ = try inj.setval(branch, 2);
         prior.key_i = prior.key_i -% 1;
@@ -4001,21 +4004,23 @@ fn cmdValidateIf(allocator: Allocator, inj: *Injection) anyerror!JsonValue {
     return .null;
 }
 
-// The keys of a data map that are its own. The $KEY that select tags each
-// child with is not one of them, though a query can still name it.
-fn ownkeys(allocator: Allocator, tagged: bool, val: JsonValue) anyerror![]const []const u8 {
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
+fn ownkeys(allocator: Allocator, istagged: bool, val: JsonValue) anyerror![]const []const u8 {
     var own = std.array_list.Managed([]const u8).init(allocator);
     for ((try keysof(allocator, val)).array.data.items) |k| {
-        if (!(tagged and std.mem.eql(u8, k.string, S_DKEY))) try own.append(k.string);
+        if (!(istagged and std.mem.eql(u8, k.string, S_DKEY))) try own.append(k.string);
     }
     return own.items;
 }
 
-// The meta flag select sets for the $KEY tag.
-fn keytagged(meta: JsonValue) bool {
-    if (meta != .object) return false;
-    const flag = meta.object.get(S_BKEY) orelse return false;
-    return flag == .bool and flag.bool;
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+fn tagged(meta: JsonValue, val: JsonValue) bool {
+    if (meta != .object or val != .object) return false;
+    const record = meta.object.get(S_BKEY) orelse return false;
+    if (record == .null or val.object.get(S_DKEY) == null) return false;
+    return (record == .object and record.object == val.object) or deepequal(val, record);
 }
 
 fn keyin(keys: []const []const u8, key: []const u8) bool {
@@ -4865,7 +4870,7 @@ fn validateValue(allocator: Allocator, data: ?JsonValue, spec: JsonValue, injdef
     const errs = try allocator.create(std.array_list.Managed([]const u8));
     errs.* = std.array_list.Managed([]const u8).init(allocator);
 
-    const result = try validateInto(allocator, data, spec, meta, errs);
+    const result = try validateInto(allocator, data, spec, meta, errs, .null);
 
     if (errs.items.len > 0) {
         // Canonical is `throw new Error(join(errs, ' | '))` - the collected
@@ -4883,17 +4888,20 @@ fn validateValue(allocator: Allocator, data: ?JsonValue, spec: JsonValue, injdef
 }
 
 // Validate into an error list the caller holds, as canonical validate does
-// when it is given errs.
+// when it is given errs. A nested call passes its enclosing store, so that a
+// $REF still names the spec the outermost call was given.
 fn validateInto(
     allocator: Allocator,
     data: ?JsonValue,
     spec: JsonValue,
     meta: JsonValue,
     errs: *std.array_list.Managed([]const u8),
+    outer: JsonValue,
 ) anyerror!JsonValue {
     const spec_clone = try clone(allocator, spec);
     const data_clone: ?JsonValue = if (data) |d| try clone(allocator, d) else null;
-    const orig_spec = try clone(allocator, spec);
+    const outer_spec: ?JsonValue = if (outer == .object) outer.object.get(S_DSPEC) else null;
+    const orig_spec = outer_spec orelse try clone(allocator, spec);
 
     // Build store with data and spec.
     const store = try allocator.create(MapRef);
@@ -4972,7 +4980,7 @@ fn validationModify(allocator: Allocator, pval: JsonValue, key: []const u8, pare
             }
 
             // Closed: report unexpected keys.
-            const ckeys = ownkeys(allocator, keytagged(inj.meta), cval) catch return;
+            const ckeys = ownkeys(allocator, tagged(inj.meta, cval), cval) catch return;
             {
                 var bad = std.array_list.Managed([]const u8).init(allocator);
                 for (ckeys) |ck| {
@@ -5157,6 +5165,7 @@ fn selectCount(
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
     counted: bool,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     const elems = spec_val.array.data.items;
     const count: ?JsonValue = if (counted and 1 < elems.len) elems[1] else null;
@@ -5173,7 +5182,7 @@ fn selectCount(
     var matched: i64 = 0;
     for (terms) |term| {
         var terrs = std.array_list.Managed([]const u8).init(allocator);
-        _ = try validateExactMatch(allocator, term, data_val, &terrs, path);
+        _ = try validateExactMatch(allocator, term, data_val, &terrs, path, meta);
         if (0 == terrs.items.len) matched += 1;
     }
 
@@ -5197,6 +5206,7 @@ fn selectBound(
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
     name: []const u8,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     const elems = spec_val.array.data.items;
     const bound: JsonValue = if (1 < elems.len) elems[1] else .null;
@@ -5213,7 +5223,7 @@ fn selectBound(
 
     if (3 == elems.len) {
         var terrs = std.array_list.Managed([]const u8).init(allocator);
-        _ = try validateExactMatch(allocator, elems[2], data_val, &terrs, path);
+        _ = try validateExactMatch(allocator, elems[2], data_val, &terrs, path, meta);
         if (0 < terrs.items.len) {
             try errs.append("Spec not matched.");
             return data_val;
@@ -5221,7 +5231,7 @@ fn selectBound(
     }
 
     const tbits: i64 = if (islen) T_string | T_list | T_map else if (islike) T_string else T_number;
-    const len = lenof(data_val);
+    const len = lenof(data_val, tagged(meta, data_val));
     const inbound = if (islen) bounds.lo <= len and (-1 == bounds.hi or len <= bounds.hi) else if (islike) data_val == .string and re_test(like.?, data_val.string) else inrange(bound, data_val);
 
     if (0 == (tbits & typify(data_val)) or !inbound) {
@@ -5242,6 +5252,7 @@ fn selectContains(
     data_val: JsonValue,
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     const elems = spec_val.array.data.items;
     const items_: []const JsonValue = if (data_val == .array) data_val.array.data.items else &[_]JsonValue{};
@@ -5256,7 +5267,7 @@ fn selectContains(
     for (items_, 0..) |item, iI| {
         if (decided(bounds, matched, numitems - @as(i64, @intCast(iI)))) break;
         var terrs = std.array_list.Managed([]const u8).init(allocator);
-        _ = try validateExactMatch(allocator, elems[2], item, &terrs, path);
+        _ = try validateExactMatch(allocator, elems[2], item, &terrs, path, meta);
         if (0 == terrs.items.len) matched += 1;
     }
 
@@ -5314,6 +5325,7 @@ fn selectIf(
     data_val: JsonValue,
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     const elems = spec_val.array.data.items;
     if (elems.len < 3 or 4 < elems.len) {
@@ -5322,9 +5334,9 @@ fn selectIf(
     }
 
     var cerrs = std.array_list.Managed([]const u8).init(allocator);
-    _ = try validateExactMatch(allocator, elems[1], data_val, &cerrs, path);
-    if (0 == cerrs.items.len) return try validateExactMatch(allocator, elems[2], data_val, errs, path);
-    if (4 == elems.len) return try validateExactMatch(allocator, elems[3], data_val, errs, path);
+    _ = try validateExactMatch(allocator, elems[1], data_val, &cerrs, path, meta);
+    if (0 == cerrs.items.len) return try validateExactMatch(allocator, elems[2], data_val, errs, path, meta);
+    if (4 == elems.len) return try validateExactMatch(allocator, elems[3], data_val, errs, path, meta);
     return data_val;
 }
 
@@ -5454,13 +5466,17 @@ pub fn select(allocator: Allocator, children: JsonValue, query: JsonValue) anyer
     try checknames(allocator, query, &[_][]const u8{}, &qerrs, &SELECT_NAMES, false);
     if (0 < qerrs.items.len) return JsonValue{ .array = result_lr };
 
+    const meta = try JsonValue.makeMap(allocator);
     for (child_list.items) |child| {
         var terrs = std.array_list.Managed([]const u8).init(allocator);
         const q = try clone(allocator, query);
         try openquery(q);
 
+        // The record whose $KEY is the tag, and no key of its own.
+        try meta.object.put(S_BKEY, child);
+
         // Validate with exact matching.
-        _ = try validateExactMatch(allocator, q, child, &terrs, &[_][]const u8{});
+        _ = try validateExactMatch(allocator, q, child, &terrs, &[_][]const u8{}, meta);
 
         if (terrs.items.len == 0) {
             try result_lr.append(child);
@@ -5512,6 +5528,7 @@ fn validateExactMatch(
     data_val: JsonValue,
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     // Operator handling for select queries. Operators ($AND/$OR/$NOT/$CMP)
     // are combined AND-style with the rest of the spec keys at the same
@@ -5532,13 +5549,13 @@ fn validateExactMatch(
         }
 
         if (spec_val.object.get("`$AND`")) |terms| {
-            _ = try selectAnd(allocator, terms, data_val, errs, path);
+            _ = try selectAnd(allocator, terms, data_val, errs, path, meta);
         }
         if (spec_val.object.get("`$OR`")) |terms| {
-            _ = try selectOr(allocator, terms, data_val, errs, path);
+            _ = try selectOr(allocator, terms, data_val, errs, path, meta);
         }
         if (spec_val.object.get("`$NOT`")) |term| {
-            _ = try selectNot(allocator, term, data_val, errs, path);
+            _ = try selectNot(allocator, term, data_val, errs, path, meta);
         }
         if (spec_val.object.get("`$GT`")) |term| {
             _ = try selectCmp(allocator, "$GT", term, data_val, errs, path);
@@ -5559,9 +5576,10 @@ fn validateExactMatch(
         const rest = spec_val.object.get("`$REST`");
         const keyspec = spec_val.object.get("`$KEYS`");
         const matchtm = spec_val.object.get("`$MATCH`");
+        const childtm = spec_val.object.get("`$CHILD`");
         const open = spec_val.object.get(S_BOPEN);
         const closed = if (open) |o| !(o == .bool and o.bool) else false;
-        const keyed = keyspec != null or matchtm != null or closed or spec_val.object.get("`$DEFS`") != null;
+        const keyed = keyspec != null or matchtm != null or childtm != null or closed or spec_val.object.get("`$DEFS`") != null;
         if (!has_plain_key and rest == null and !keyed) return data_val;
 
         if (data_val != .object) {
@@ -5585,7 +5603,7 @@ fn validateExactMatch(
             new_path[path.len] = k;
 
             if (data_val.object.get(k)) |child_data| {
-                _ = try validateExactMatch(allocator, kv.value_ptr.*, child_data, errs, new_path);
+                _ = try validateExactMatch(allocator, kv.value_ptr.*, child_data, errs, new_path, meta);
             } else {
                 const p = try pathifySlice(allocator, new_path);
                 try errs.append(try std.fmt.allocPrint(
@@ -5596,13 +5614,18 @@ fn validateExactMatch(
             }
         }
 
-        // The data's own keys: select's $KEY tag is not one of them.
-        const own = try ownkeys(allocator, true, data_val);
+        const own = try ownkeys(allocator, tagged(meta, data_val), data_val);
+
+        if (childtm) |ctm| {
+            for (own) |k| {
+                _ = try validateExactMatch(allocator, ctm, data_val.object.get(k).?, errs, try appendSlice(allocator, []const u8, path, k), meta);
+            }
+        }
 
         if (keyspec) |kspec| {
             for (own) |k| {
                 var terrs = std.array_list.Managed([]const u8).init(allocator);
-                _ = try validateExactMatch(allocator, kspec, JsonValue{ .string = k }, &terrs, path);
+                _ = try validateExactMatch(allocator, kspec, JsonValue{ .string = k }, &terrs, path, meta);
                 if (0 < terrs.items.len) {
                     try errs.append(try std.fmt.allocPrint(allocator, "Key {s} at {s} not matched.", .{ k, try pathifySlice(allocator, path) }));
                 }
@@ -5627,7 +5650,7 @@ fn validateExactMatch(
                 if (spec_val.object.get(k) != null) continue;
                 if (try matchspec(allocator, mtm, pats, k)) |mspec| {
                     try found.append(k);
-                    _ = try validateExactMatch(allocator, mspec, data_val.object.get(k).?, errs, try appendSlice(allocator, []const u8, path, k));
+                    _ = try validateExactMatch(allocator, mspec, data_val.object.get(k).?, errs, try appendSlice(allocator, []const u8, path, k), meta);
                 }
             }
         }
@@ -5637,7 +5660,7 @@ fn validateExactMatch(
         for (own) |k| {
             if (spec_val.object.get(k) != null or keyin(found.items, k)) continue;
             if (rest) |rspec| {
-                _ = try validateExactMatch(allocator, rspec, data_val.object.get(k).?, errs, try appendSlice(allocator, []const u8, path, k));
+                _ = try validateExactMatch(allocator, rspec, data_val.object.get(k).?, errs, try appendSlice(allocator, []const u8, path, k), meta);
             } else if (closed) {
                 try errs.append(try std.fmt.allocPrint(allocator, "Unexpected key at {s}: {s}.", .{ try pathifySlice(allocator, path), k }));
             }
@@ -5652,21 +5675,21 @@ fn validateExactMatch(
                 if (std.mem.eql(u8, first.string, "`$EXACT`"))
                     return try validateExact(allocator, spec_val, data_val, errs, path);
                 if (std.mem.eql(u8, first.string, "`$NOF`"))
-                    return try selectCount(allocator, spec_val, data_val, errs, path, true);
+                    return try selectCount(allocator, spec_val, data_val, errs, path, true, meta);
                 if (std.mem.eql(u8, first.string, "`$ALL`"))
-                    return try selectCount(allocator, spec_val, data_val, errs, path, false);
+                    return try selectCount(allocator, spec_val, data_val, errs, path, false, meta);
                 if (std.mem.eql(u8, first.string, "`$LEN`"))
-                    return try selectBound(allocator, spec_val, data_val, errs, path, "$LEN");
+                    return try selectBound(allocator, spec_val, data_val, errs, path, "$LEN", meta);
                 if (std.mem.eql(u8, first.string, "`$RANGE`"))
-                    return try selectBound(allocator, spec_val, data_val, errs, path, "$RANGE");
+                    return try selectBound(allocator, spec_val, data_val, errs, path, "$RANGE", meta);
                 if (std.mem.eql(u8, first.string, "`$LIKE`"))
-                    return try selectBound(allocator, spec_val, data_val, errs, path, "$LIKE");
+                    return try selectBound(allocator, spec_val, data_val, errs, path, "$LIKE", meta);
                 if (std.mem.eql(u8, first.string, "`$CONTAINS`"))
-                    return try selectContains(allocator, spec_val, data_val, errs, path);
+                    return try selectContains(allocator, spec_val, data_val, errs, path, meta);
                 if (std.mem.eql(u8, first.string, "`$UNIQUE`"))
                     return try selectUnique(allocator, spec_val, data_val, errs, path);
                 if (std.mem.eql(u8, first.string, "`$IF`"))
-                    return try selectIf(allocator, spec_val, data_val, errs, path);
+                    return try selectIf(allocator, spec_val, data_val, errs, path, meta);
             }
         }
         // Plain array spec: compare to data element-by-element. Length and
@@ -5693,7 +5716,7 @@ fn validateExactMatch(
                 const sv = if (i < named) sitems[i] else rspec;
                 const dv: JsonValue = if (i < ditems.len) ditems[i] else .null;
                 const key = try std.fmt.allocPrint(allocator, "{d}", .{i});
-                _ = try validateExactMatch(allocator, sv, dv, errs, try appendSlice(allocator, []const u8, path, key));
+                _ = try validateExactMatch(allocator, sv, dv, errs, try appendSlice(allocator, []const u8, path, key), meta);
             }
             return data_val;
         }
@@ -5712,7 +5735,7 @@ fn validateExactMatch(
             var new_path = try allocator.alloc([]const u8, path.len + 1);
             @memcpy(new_path[0..path.len], path);
             new_path[path.len] = idx_buf;
-            _ = try validateExactMatch(allocator, sv, dv, errs, new_path);
+            _ = try validateExactMatch(allocator, sv, dv, errs, new_path, meta);
         }
         return data_val;
     }
@@ -5747,11 +5770,12 @@ fn selectAnd(
     data_val: JsonValue,
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     if (terms != .array) return data_val;
     for (terms.array.data.items) |term| {
         var terrs = std.array_list.Managed([]const u8).init(allocator);
-        _ = try validateExactMatch(allocator, term, data_val, &terrs, path);
+        _ = try validateExactMatch(allocator, term, data_val, &terrs, path, meta);
         if (terrs.items.len > 0) {
             try errs.append("AND condition failed");
             return data_val;
@@ -5766,11 +5790,12 @@ fn selectOr(
     data_val: JsonValue,
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     if (terms != .array) return data_val;
     for (terms.array.data.items) |term| {
         var terrs = std.array_list.Managed([]const u8).init(allocator);
-        _ = try validateExactMatch(allocator, term, data_val, &terrs, path);
+        _ = try validateExactMatch(allocator, term, data_val, &terrs, path, meta);
         if (terrs.items.len == 0) return data_val;
     }
     try errs.append("OR: no condition matched");
@@ -5783,9 +5808,10 @@ fn selectNot(
     data_val: JsonValue,
     errs: *std.array_list.Managed([]const u8),
     path: []const []const u8,
+    meta: JsonValue,
 ) anyerror!JsonValue {
     var terrs = std.array_list.Managed([]const u8).init(allocator);
-    _ = try validateExactMatch(allocator, term, data_val, &terrs, path);
+    _ = try validateExactMatch(allocator, term, data_val, &terrs, path, meta);
     if (terrs.items.len == 0) {
         try errs.append("NOT: condition should not have matched");
     }
