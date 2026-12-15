@@ -148,8 +148,9 @@ and otherwise against `else`, if given. The chosen spec takes the directive's pl
 apply and its errors carry their own fields. `` `$DEFS` `` as a key holds a map
 of specs for `$REF` to name, as `` `$DEFS`.name ``, and is never matched
 against the data. Inside `select`, the `$KEY` tag on each child is not one of
-its own keys, so `$REST`, `$KEYS`, `$MATCH` and a map closed with
-`` `$OPEN`: false `` pass over it.
+its own keys, so `$CHILD`, `$REST`, `$KEYS`, `$MATCH`, `$LEN` and a map closed
+with `` `$OPEN`: false `` pass over it. A map inside a child keeps a `$KEY` of
+its own as a key.
 
 ## Testing
 
@@ -166,7 +167,7 @@ omni's immutable `Json` into this port's mutable `ArrayBuffer` /
 node, and the arguments go back to omni after the call, which is what
 `match.args` asserts on in `minor/setpath` and `merge/integrity`.
 
-Every group the corpus defines runs — 2050 entries in 88 groups —
+Every group the corpus defines runs — 2085 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set. Keep it
 green, keep `python3 ../tools/check_parity.py` green, and add no runtime

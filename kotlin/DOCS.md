@@ -224,7 +224,7 @@ language-neutral form:
   `transform`, `validate`, `select`, …) preserve it literally.
 
 [`../REPORT.md`](../design/REPORT.md) records this port as **already Group A**;
-the shared corpus passes 2050/2050 entries here. If your data source
+the shared corpus passes 2085/2085 entries here. If your data source
 returns `null` for "not set", decide which
 you mean before handing it to `struct`. The corpus bridges the two with
 the `"__NULL__"` / `"__UNDEF__"` / `"__EXISTS__"` markers (see
@@ -279,7 +279,7 @@ consumed as a local checkout `build.gradle.kts` finds via `$OMNI_HOME` or
 beside this repository, in its own source set so it reaches the tests and
 nothing else.
 
-`StructCorpusTest` runs every group the corpus defines: 2050 entries in 88
+`StructCorpusTest` runs every group the corpus defines: 2085 entries in 88
 groups. `ClientTest` runs the two `check` entries —
 `DEF.client`, client-scoped options, and `contextify`. `StructTests` holds
 what the corpus shape cannot express: identity, presence, and the hand-built

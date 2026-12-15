@@ -3,7 +3,7 @@
 > Swift port of the canonical TypeScript implementation.
 > Status: **complete** — the full shared corpus passes (`make test`) on
 > [voxgig/omni](https://github.com/voxgig/omni), the shared test runner:
-> 2050 entries in 88 groups, plus the two `check` entries and three single
+> 2085 entries in 88 groups, plus the two `check` entries and three single
 > entries that are not part of any set. That covers all 29 minor utilities,
 > `walk`, `merge`, `setpath`, `getpath`, `inject`, `transform` (all 11
 > commands), `validate` (all 26 checkers), `select` (all 5 groups), and the
@@ -373,9 +373,11 @@ select(
 
 <!-- => [{"$KEY": "a", "age": 30, "name": "Alice"}] -->
 
-The `$KEY` tag is not one of a record's own keys: `$REST`, `$KEYS`, `$MATCH`
-and a map closed with ``"`$OPEN`": false`` pass over it. A query can still
-name it, so `{"$KEY": "a"}` picks the record at `a`.
+The `$KEY` tag is not one of a record's own keys: `$CHILD`, `$REST`, `$KEYS`,
+`$MATCH`, `$LEN` and a map closed with ``"`$OPEN`": false`` pass over it. The
+tag is the record's alone, so a map inside a record keeps a `$KEY` of its own
+as a key. A query can still name the tag, so `{"$KEY": "a"}` picks the record
+at `a`.
 
 ### Language adaptations
 
@@ -445,7 +447,7 @@ make test
 Runs `../build/test/test.json` (the cross-port corpus) through
 [voxgig/omni](https://github.com/voxgig/omni), the shared test runner — so
 the entry loop, the comparison and the `err` and `match` handling are
-literally the same code every other port runs. **2050** entries over 88
+literally the same code every other port runs. **2085** entries over 88
 groups, plus the smoke tests.
 
 `make test` needs an omni checkout, found via `$OMNI_HOME` or beside this

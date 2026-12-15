@@ -209,8 +209,9 @@ itself, as `node` does, and one that names an unknown checker fails before any
 data is read, even when nothing refers to it.
 
 In a `select` query, the `$KEY` tag `select` adds to each child is not one of
-the child's own keys: `$REST`, `$KEYS`, `$MATCH` and a map closed with
-`` "`$OPEN`" `` false pass over it, while a query can still name it.
+the child's own keys: `$CHILD`, `$REST`, `$KEYS`, `$MATCH`, `$LEN` and a map
+closed with `` "`$OPEN`" `` false pass over it, while a query can still name
+it. A map inside a child keeps a `$KEY` of its own as a key.
 
 ## Testing
 
@@ -228,7 +229,7 @@ omni's `Json` into the library's `IORef`-backed nodes (`tostruct`) and back
 arguments go back to omni after the call, which is what `match.args` asserts on
 in `minor/setpath` and `merge/integrity`.
 
-Every group the corpus defines runs — 2050 entries in 88 groups —
+Every group the corpus defines runs — 2085 entries in 88 groups —
 plus the two `check` entries (`DEF.client`, client-scoped options,
 `contextify`) and three single entries that are not part of any set. Keep it
 green, keep `python3 ../tools/check_parity.py` green, and add no runtime

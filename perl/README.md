@@ -548,8 +548,9 @@ Voxgig::Struct::select(
 <!-- => [{"$KEY": "a", "age": 30, "name": "Alice"}] -->
 
 Every map in a query is open, and the `$KEY` tag is not one of a child's own
-keys: `$REST`, `$KEYS`, `$MATCH` and a map closed with
-`` '`$OPEN`' => $Voxgig::Struct::JFALSE `` pass over it.
+keys: `$CHILD`, `$REST`, `$KEYS`, `$MATCH`, `$LEN` and a map closed with
+`` '`$OPEN`' => $Voxgig::Struct::JFALSE `` pass over it. A map inside a child
+keeps a `$KEY` of its own as a key.
 
 
 ## Regex

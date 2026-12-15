@@ -64,11 +64,12 @@
     and PHP.
   - Zig's `select` has its own matcher. It knows the type checkers, `$EXACT`,
     `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`,
-    `$CONTAINS`, `$UNIQUE`, `$IF` and the select operators, but not `$REF` or
-    the map form of `$CHILD`, and `$FUNCTION` and `$INSTANCE` pass any value
-    there. It drops a child that lacks a key the query names, whatever the
-    query gives for the key, where TypeScript keeps one that a null, `$NIL`,
-    `$ANY` or a none-of admits. The C# runner does not run `select.nullkey`.
+    `$CONTAINS`, `$UNIQUE`, `$IF`, the map form of `$CHILD` and the select
+    operators, but not `$REF` or the list form of `$CHILD`, and `$FUNCTION`
+    and `$INSTANCE` pass any value there. It drops a child that lacks a key
+    the query names, whatever the query gives for the key, where TypeScript
+    keeps one that a null, `$NIL`, `$ANY` or a none-of admits. The C# runner
+    does not run `select.nullkey`.
   - A whole number a host holds as a float: TypeScript has one number type,
     so `1.0` is `1`. Python, PHP and Ruby type a float `1.0` as a decimal, so
     a `select` query or an `$IF` condition that gives `1.0` refuses data `1`,

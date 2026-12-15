@@ -1,7 +1,7 @@
 # Struct for Rust
 
 > Rust port of the canonical TypeScript implementation.
-> Status: **complete** — the full shared corpus passes (`make test` → 2056
+> Status: **complete** — the full shared corpus passes (`make test` → 2091
 > checks; `cargo clippy` clean): minor utilities, `walk`, `merge`, `getpath`,
 > `setpath`, `inject`, `transform` (all 10 commands), `validate` (all 26
 > checkers), `select` (all operators), and the `primary.check` SDK test.
@@ -536,9 +536,11 @@ select(
 
 <!-- => [{"$KEY": "a", "age": 30, "name": "Alice"}] -->
 
-The `$KEY` tag is not one of a record's own keys: `$REST`, `$KEYS`, `$MATCH`
-and a map closed with `` '`$OPEN`': false `` pass over it. A query can still
-name it, so `{ '$KEY': 'a' }` picks the record at `a`.
+The `$KEY` tag is not one of a record's own keys: `$CHILD`, `$REST`, `$KEYS`,
+`$MATCH`, `$LEN` and a map closed with `` '`$OPEN`': false `` pass over it. The
+tag is the record's alone, so a map inside a record keeps a `$KEY` of its own
+as a key. A query can still name the tag, so `{ '$KEY': 'a' }` picks the record
+at `a`.
 
 
 ## Regex

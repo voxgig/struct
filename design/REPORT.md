@@ -48,10 +48,10 @@ NFA engine in-tree (c/cpp/lua/rust/zig).
 | **php** | 52 | 15 | 2 | 134 tests, 0 fail (2 incomplete) | already Group A |
 | **ruby** | 52+ | 15 | 2 | 128 runs, 0 fail | Group A/B + UNDEF setval |
 | **lua** | 52+ | 15 | 2 | 120/120 pass (48 entries dropped) | already Group A |
-| **rust** | 52+ | 15 | 2 | 2056 corpus checks pass | already Group A |
-| **c** | 52 | 15 | 2 | 2050/2050 corpus | Group A/B applied |
+| **rust** | 52+ | 15 | 2 | 2091 corpus checks pass | already Group A |
+| **c** | 52 | 15 | 2 | 2085/2085 corpus | Group A/B applied |
 | **java** | 52 | 15 | 2 | 127/127 pass | full TS-canonical parity |
-| **cpp** | 52 | 15 | 2 | 2050/2050 corpus | full TS-canonical parity |
+| **cpp** | 52 | 15 | 2 | 2085/2085 corpus | full TS-canonical parity |
 | **csharp** | 52 | 15 | 2 | 126/126 pass | already Group A |
 | **kotlin** | 52 | 15 | 2 | 129/129 pass | full TS-canonical parity |
 | **zig** | 52 | 15 | 2 | 104/104 pass in CI \*1 \*4 | cycle-break + 7 latent-bug fixes |

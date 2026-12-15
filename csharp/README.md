@@ -9,7 +9,7 @@
 > canonical injector machinery: 11 transform commands, 26 validate
 > checkers, 4 select operators.
 >
-> Passes the full shared corpus (2050/2050). The xUnit suite
+> Passes the full shared corpus (2085/2085). The xUnit suite
 > (`StructTest.cs`, 121 tests) is the green-bar regression baseline;
 > the `CorpusScoreboard` test mirrors the Java/C++ runners and writes
 > `corpus-scoreboard.json` after each run with per-`.aon`-file pass

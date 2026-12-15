@@ -636,8 +636,9 @@ otherwise against `else`, if given. The chosen spec takes the directive's place,
 its errors carry their own fields. `` ['`$DEFS`'] = { name = spec, … } `` in a
 map spec holds specs for `$REF` to name, as `` '`$DEFS`.name' ``, and is never
 matched against the data. Inside `select`, the `$KEY` tag on each child is not
-one of its own keys, so `$REST`, `$KEYS`, `$MATCH` and a map closed with
-`` ['`$OPEN`'] = false `` pass over it.
+one of its own keys, so `$CHILD`, `$REST`, `$KEYS`, `$MATCH`, `$LEN` and a map
+closed with `` ['`$OPEN`'] = false `` pass over it. A map inside a child keeps
+a `$KEY` of its own as a key.
 
 A spec that names a checker `validate` does not define is rejected before
 any data is read, and nothing is validated. The whole-string reference
