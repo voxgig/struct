@@ -424,7 +424,10 @@ private func _validatebound(_ inj: Injection, _ store: Value, _ name: String) ->
     return .sentinel(SKIP)
   }
 
-  let len = islen ? (cval.asString?.unicodeScalars.count ?? size(cval)) : 0
+  let len =
+    islen
+    ? (cval.asString?.unicodeScalars.count
+      ?? (ismap(cval) ? _ownkeys(inj, cval).count : size(cval))) : 0
   let inbound =
     islen
     ? lo <= len && (-1 == hi || len <= hi)
@@ -1101,24 +1104,31 @@ private func _deepequal(_ a: Value, _ b: Value) -> Bool {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-private func _keeps(_ val: Value, _ out: Value) -> Bool {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+private func _keeps(_ val: Value, _ out: Value, _ tagged: Bool = false) -> Bool {
   if val.isNoval { return true }
   if 0 == ((T_list | T_map) & typify(val)) || islist(val) != islist(out) || !isnode(out) {
     return _deepequal(val, out)
   }
-  for k in keysof(val) {
+  for k in keysof(val) where !(tagged && S_DKEY == k) {
     if !_keeps(lookup(val, .string(k)), lookup(out, .string(k))) { return false }
   }
   return true
 }
 
-// The keys of a data map that are its own. The $KEY that select tags each
-// child with is not one of them, though a query can still name it.
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
 private func _ownkeys(_ inj: Injection, _ val: Value) -> [String] {
   let keys = keysof(val)
-  return .bool(true) == getprop(.map(inj.meta), .string(S_BKEY))
-    ? keys.filter { S_DKEY != $0 } : keys
+  return _tagged(inj.meta, val) ? keys.filter { S_DKEY != $0 } : keys
+}
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+private func _tagged(_ meta: VMap, _ val: Value) -> Bool {
+  let record = getprop(.map(meta), .string(S_BKEY))
+  return !record.isNoval && haskey(val, .string(S_DKEY)) && _deepequal(val, record)
 }
 
 // A spec admits a value when validating the value against it finds no error
@@ -1132,9 +1142,10 @@ private func _admits(
   let sub = Injection(val: .noval, parent: .noval)
   sub.extra = vstore
   sub.errs = terrs
-  sub.meta = meta ?? inj.meta
+  let vmeta = meta ?? inj.meta
+  sub.meta = vmeta
   let out = validateCollect(val, spec, sub, terrs)
-  return terrs.items.isEmpty && _keeps(val, out)
+  return terrs.items.isEmpty && _keeps(val, out, _tagged(vmeta, val))
 }
 
 // A condition admits a value as a select query would: its maps are open and

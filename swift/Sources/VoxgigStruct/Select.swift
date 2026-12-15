@@ -178,7 +178,6 @@ public func select(_ children: Value, _ query: Value) -> Value {
   var results: [Value] = []
   let meta = VMap()
   meta.entries[S_BEXACT] = .bool(true)
-  meta.entries[S_BKEY] = .bool(true)
   let extra = VMap()
   extra.entries["$AND"] = .function(select_AND)
   extra.entries["$OR"] = .function(select_OR)
@@ -196,6 +195,8 @@ public func select(_ children: Value, _ query: Value) -> Value {
     inj.meta = meta
     inj.extra = .map(extra)
     inj.errs = errs
+    // The record whose $KEY is the tag, and no key of its own.
+    meta.entries[S_BKEY] = child
     _ = validateCollect(child, clone(q), inj, errs)
     if errs.items.isEmpty { results.append(child) }
   }
