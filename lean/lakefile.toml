@@ -1,5 +1,5 @@
 name = "voxgig-struct"
-version = "0.2.3"
+version = "0.2.4"
 defaultTargets = ["VoxgigStruct", "runner"]
 
 [[lean_lib]]
