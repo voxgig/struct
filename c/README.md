@@ -6,10 +6,10 @@
 > bit-flags, 3 mode constants (`VOXGIG_M_KEYPRE` / `VOXGIG_M_KEYPOST` / `VOXGIG_M_VAL`),
 > `SKIP` / `DELETE` sentinels (pointer-identity), and the `voxgig_injection`
 > state machine. `inject` / `transform` / `validate` / `select` all dispatch
-> through the canonical injector machinery: 13 transform commands, 19
+> through the canonical injector machinery: 13 transform commands, 26
 > validate checkers, 8 select operators.
 >
-> Passes the shared corpus (1808/1808), run on
+> Passes the shared corpus (2044/2044), run on
 > [voxgig/omni](https://github.com/voxgig/omni) — the shared test runner,
 > consumed as a local checkout. Run it with `make test` from `c/`.
 
@@ -547,6 +547,24 @@ finds, with the in-tree engine in `src/regex.c`, anywhere in it unless the
 pattern is anchored. Each takes at most one spec, which must also admit the
 value. `min` and `max` include their bound, while `gt` and `lt` exclude it.
 
+Six more checkers constrain a map's keys or a list's items. In a map spec,
+`` "`$KEYS`": spec `` holds when the spec admits every key name of the data
+map as a string, and `` "`$MATCH`": {pattern: spec, …} `` checks the value of
+each key the spec does not name against the spec of every pattern that finds
+the key, with the same in-tree engine `$LIKE` uses. A map spec with `$MATCH`
+stays closed to other keys unless `$OPEN` or `$REST` opens it.
+`` "`$DEFS`": {name: spec, …} `` holds specs for `$REF` to name, as
+`` "`$DEFS`.name" ``, and is never matched against the data.
+`` ["`$CONTAINS`", n, spec] `` holds when the value is a list and the number of
+its items the spec admits is within `n`, a count written as for `$NOF`.
+`` ["`$UNIQUE`", key?] `` holds when the value is a list with no two equal
+items, or, with a key, no two map items holding equal values at that key, so
+`["a","b","a"]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.`
+`` ["`$IF`", cond, then, else?] `` validates the value against `then` when
+`cond`, read as a `voxgig_select` query, admits it, and otherwise against
+`else`, if given.
+
 A spec that names a checker `voxgig_validate` does not define is rejected
 before any data is read, and nothing is validated. The whole-string reference
 `` "`$FOO`" `` names a checker, and so does a misspelling of a defined one in
@@ -642,7 +660,7 @@ voxgig_value
 
 `tests/struct_corpus_test.c` runs `../build/test/test.json` on
 [voxgig/omni](https://github.com/voxgig/omni), the shared test runner. Every
-group the corpus defines runs — **1808 entries in 82 groups**, plus `merge.basic`, `inject.basic` and `transform.basic` (single
+group the corpus defines runs — **2044 entries in 88 groups**, plus `merge.basic`, `inject.basic` and `transform.basic` (single
 entries, not sets) and the two `check` entries in `tests/client_test.c`.
 
 Each group is one assertion: the runner stops at its first failing entry and

@@ -1181,6 +1181,28 @@ static voxgig_value* va_ANY(voxgig_injection* inj, voxgig_value* val, const char
   return out;
 }
 
+/* The keys of a data map that are its own. The $KEY that select tags each
+   child with is not one of them, though a query can still name it. */
+static voxgig_strvec _ownkeys(voxgig_injection* inj, voxgig_value* val) {
+  voxgig_strvec keys = voxgig_keysof(val);
+  voxgig_value* bkey = voxgig_new_string("`$KEY`");
+  voxgig_value* flag = voxgig_getprop(inj->meta, bkey, NULL);
+  voxgig_release(bkey);
+  bool tagged = voxgig_is_bool(flag) && voxgig_as_bool(flag);
+  voxgig_release(flag);
+  if (!tagged)
+    return keys;
+
+  voxgig_strvec own;
+  voxgig_strvec_init(&own);
+  for (size_t i = 0; i < keys.len; i++) {
+    if (0 != strcmp(keys.data[i], "$KEY"))
+      voxgig_strvec_push(&own, keys.data[i]);
+  }
+  voxgig_strvec_free(&keys);
+  return own;
+}
+
 static voxgig_value* va_CHILD(voxgig_injection* inj, voxgig_value* val, const char* ref,
                               voxgig_value* store, void* ud) {
   (void)val;
@@ -1205,7 +1227,7 @@ static voxgig_value* va_CHILD(voxgig_injection* inj, voxgig_value* val, const ch
       voxgig_release(childtm);
       return voxgig_new_undef();
     }
-    voxgig_strvec ckeys = voxgig_keysof(tval);
+    voxgig_strvec ckeys = _ownkeys(inj, tval);
     for (size_t i = 0; i < ckeys.len; i++) {
       voxgig_value* ckv = voxgig_new_string(ckeys.data[i]);
       voxgig_value* ctm = voxgig_clone(childtm);
@@ -1306,9 +1328,9 @@ static char* _fieldpath(voxgig_injection* inj, size_t endin) {
   return ps;
 }
 
-/* Stringify a validator alternative, lowering each `$NAME` marker in it to
+/* A spec as an error message shows it: each `$NAME` marker in it lowered to
    name (R_TRANSFORM_NAME). The caller frees the result. */
-static char* _lower_transform_names(voxgig_value* tval) {
+static char* _specdesc(voxgig_value* tval) {
   char* s = voxgig_stringify(tval, -1);
   size_t sl = strlen(s);
   char* ls = (char*)malloc(sl + 1);
@@ -1338,7 +1360,7 @@ static char* _describe(voxgig_list* pl, size_t first) {
   char* out = xstrdup_t("");
   size_t len = 0;
   for (size_t i = first; i < pl->len; i++) {
-    char* s = _lower_transform_names(pl->items[i]);
+    char* s = _specdesc(pl->items[i]);
     size_t sl = strlen(s);
     char* grown = (char*)realloc(out, len + sl + 3);
     if (!grown)
@@ -1417,7 +1439,7 @@ static bool _keeps(voxgig_value* val, voxgig_value* out) {
 /* A spec admits a value when validating the value against it finds no error
    and gives back the value as it is. */
 static bool _admits(voxgig_value* val, voxgig_value* spec, voxgig_injection* inj,
-                    voxgig_value* store) {
+                    voxgig_value* store, voxgig_value* meta) {
   voxgig_value* mlist = voxgig_new_list();
   voxgig_list_push(voxgig_as_list(mlist), voxgig_new_map());
   voxgig_list_push(voxgig_as_list(mlist), voxgig_retain(store));
@@ -1428,7 +1450,7 @@ static bool _admits(voxgig_value* val, voxgig_value* spec, voxgig_injection* inj
   voxgig_injection* sub = voxgig_inj_new(NULL, NULL);
   sub->extra = vstore;
   voxgig_release(sub->meta);
-  sub->meta = voxgig_retain(inj->meta);
+  sub->meta = voxgig_retain(meta ? meta : inj->meta);
 
   voxgig_value* out = voxgig_validate(val, spec, sub);
   bool admits = 0 == voxgig_list_len(voxgig_as_list(sub->errs)) && _keeps(val, out);
@@ -1436,6 +1458,29 @@ static bool _admits(voxgig_value* val, voxgig_value* spec, voxgig_injection* inj
   voxgig_release(out);
   voxgig_inj_free(sub);
   voxgig_release(vstore);
+  return admits;
+}
+
+static void _openquery(voxgig_value* q);
+
+/* A condition admits a value as a select query would: its maps are open and
+   its literals are what the value has to equal. */
+static bool _admitsquery(voxgig_value* val, voxgig_value* cond, voxgig_injection* inj,
+                         voxgig_value* store) {
+  voxgig_value* query = voxgig_clone(cond);
+  _openquery(query);
+
+  voxgig_value* mlist = voxgig_new_list();
+  voxgig_list_push(voxgig_as_list(mlist), voxgig_new_map());
+  voxgig_list_push(voxgig_as_list(mlist), voxgig_retain(inj->meta));
+  voxgig_value* meta = voxgig_merge(mlist, 1);
+  voxgig_release(mlist);
+  voxgig_map_set(voxgig_as_map(meta), "`$EXACT`", voxgig_new_bool(true));
+
+  bool admits = _admits(val, query, inj, store, meta);
+
+  voxgig_release(meta);
+  voxgig_release(query);
   return admits;
 }
 
@@ -1532,7 +1577,7 @@ static voxgig_value* va_REST(voxgig_injection* inj, voxgig_value* val, const cha
     voxgig_release(pkv);
 
     if (voxgig_is_map(tval)) {
-      voxgig_strvec ckeys = voxgig_keysof(tval);
+      voxgig_strvec ckeys = _ownkeys(inj, tval);
       for (size_t i = 0; i < ckeys.len; i++) {
         if (_haskey(&inj->keys, ckeys.data[i]))
           continue;
@@ -1717,7 +1762,7 @@ static voxgig_value* _validatecount(voxgig_injection* inj, voxgig_value* store, 
     if (hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi))
       break;
 
-    if (_admits(cval, pl->items[first + tI], inj, store))
+    if (_admits(cval, pl->items[first + tI], inj, store, NULL))
       admitted++;
   }
 
@@ -1923,8 +1968,8 @@ static voxgig_value* _validatebound(voxgig_injection* inj, voxgig_value* store, 
   char* needtype = NULL;
 
   /* One error at most: the spec's, then the type's, then the bound's. */
-  if (2 == nargs && !_admits(cval, pl->items[2], inj, store))
-    needtype = _lower_transform_names(pl->items[2]);
+  if (2 == nargs && !_admits(cval, pl->items[2], inj, store, NULL))
+    needtype = _specdesc(pl->items[2]);
   else if (0 == (needbits & ctype))
     needtype = xstrdup_t(islen ? "string, list or map" : islike ? "string" : "number");
   else if (!(islen    ? _inlength(cval, lo, hi)
@@ -1970,6 +2015,434 @@ static voxgig_value* va_LIKE(voxgig_injection* inj, voxgig_value* val, const cha
   (void)ref;
   (void)ud;
   return _validatebound(inj, store, "$LIKE");
+}
+
+/* The caller frees the result. */
+static char* _keyonlymsg(const char* name, voxgig_injection* inj) {
+  char* field = _fieldpath(inj, 0);
+  char* msg = _concat(
+      5, (const char*[]){"The ", name, " validator at field ", field, " must be a key of a map."});
+  free(field);
+  return msg;
+}
+
+/* The data map a key directive's map spec stands for. Owned. */
+static voxgig_value* _keydata(voxgig_injection* inj) {
+  const char* pkey = inj->path.len >= 2 ? inj->path.data[inj->path.len - 2] : "";
+  voxgig_value* pkv = voxgig_new_string(pkey);
+  voxgig_value* tval = voxgig_getprop(inj->dparent, pkv, NULL);
+  voxgig_release(pkv);
+  return tval;
+}
+
+/* The directive's own value in its map spec, read literally. Owned. */
+static voxgig_value* _keyspec(voxgig_injection* inj) {
+  voxgig_value* keyv = voxgig_new_string(inj->key);
+  voxgig_value* found = voxgig_lookup(inj->parent, keyv);
+  voxgig_release(keyv);
+  return found ? voxgig_retain(found) : voxgig_new_undef();
+}
+
+/* Every key of the data map is admitted by a spec: { '`$KEYS`': spec }. */
+static voxgig_value* va_KEYS(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                             voxgig_value* store, void* ud) {
+  (void)val;
+  (void)ref;
+  (void)ud;
+  if (inj->mode != VOXGIG_M_KEYPRE) {
+    _pushmsg(inj, _keyonlymsg("$KEYS", inj));
+    return voxgig_new_undef();
+  }
+
+  voxgig_value* keyspec = _keyspec(inj);
+  voxgig_value* tval = _keydata(inj);
+
+  if (voxgig_is_map(tval)) {
+    voxgig_strvec ckeys = _ownkeys(inj, tval);
+    for (size_t i = 0; i < ckeys.len; i++) {
+      voxgig_value* ckv = voxgig_new_string(ckeys.data[i]);
+      if (!_admits(ckv, keyspec, inj, store, NULL)) {
+        char* field = _fieldpath(inj, 1);
+        char* desc = _specdesc(keyspec);
+        _pushmsg(inj, _concat(7, (const char*[]){"Expected key ", ckeys.data[i], " at field ",
+                                                 field, " to match ", desc, "."}));
+        free(desc);
+        free(field);
+      }
+      voxgig_release(ckv);
+    }
+    voxgig_strvec_free(&ckeys);
+  }
+
+  voxgig_inj_setval(inj, NULL, 0);
+  voxgig_release(tval);
+  voxgig_release(keyspec);
+  return voxgig_new_undef();
+}
+
+/* The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+   Each gets a clone of its pattern's spec, or of every one that finds it under $ALL. */
+static voxgig_value* va_MATCH(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                              voxgig_value* store, void* ud) {
+  (void)val;
+  (void)ref;
+  (void)store;
+  (void)ud;
+  if (inj->mode != VOXGIG_M_KEYPRE) {
+    _pushmsg(inj, _keyonlymsg("$MATCH", inj));
+    return voxgig_new_undef();
+  }
+
+  voxgig_value* matchtm = _keyspec(inj);
+  voxgig_value* tval = _keydata(inj);
+  char* path = _fieldpath(inj, 1);
+  char* field = _concat(2, (const char*[]){"The $MATCH validator at field ", path});
+  free(path);
+
+  voxgig_inj_setval(inj, NULL, 0);
+
+  /* Patterns name keys, so the map is closed even when they find none. */
+  if (inj->prior)
+    inj->prior->named = true;
+
+  voxgig_strvec pats;
+  voxgig_strvec_init(&pats);
+  voxgig_regex** likes = NULL;
+  bool valid = voxgig_is_map(matchtm);
+
+  if (!valid) {
+    _pushmsg(inj, _concat(2, (const char*[]){field, " must be a map of patterns."}));
+  } else {
+    pats = voxgig_keysof(matchtm);
+    likes = (voxgig_regex**)calloc(pats.len + 1, sizeof(voxgig_regex*));
+    if (!likes)
+      abort();
+    for (size_t pI = 0; valid && pI < pats.len; pI++) {
+      voxgig_value* pat = voxgig_new_string(pats.data[pI]);
+      likes[pI] = _likere(pat);
+      voxgig_release(pat);
+      if (!likes[pI]) {
+        _pushmsg(inj, _concat(4, (const char*[]){field, " has an invalid pattern: ", pats.data[pI],
+                                                 "."}));
+        valid = false;
+      }
+    }
+  }
+
+  if (valid && voxgig_is_map(tval)) {
+    voxgig_strvec ckeys = _ownkeys(inj, tval);
+    for (size_t i = 0; i < ckeys.len; i++) {
+      if (_haskey(&inj->keys, ckeys.data[i]))
+        continue;
+
+      voxgig_value* found = voxgig_new_list();
+      for (size_t pI = 0; pI < pats.len; pI++) {
+        if (voxgig_re_test_re(likes[pI], ckeys.data[i])) {
+          voxgig_value* pv = voxgig_new_string(pats.data[pI]);
+          voxgig_list_push(voxgig_as_list(found), voxgig_clone(voxgig_lookup(matchtm, pv)));
+          voxgig_release(pv);
+        }
+      }
+
+      voxgig_list* fl = voxgig_as_list(found);
+      if (0 < fl->len) {
+        voxgig_value* ctm = NULL;
+        if (1 == fl->len) {
+          ctm = voxgig_retain(fl->items[0]);
+        } else {
+          ctm = voxgig_new_list();
+          voxgig_list_push(voxgig_as_list(ctm), voxgig_new_string("`$ALL`"));
+          for (size_t iI = 0; iI < fl->len; iI++)
+            voxgig_list_push(voxgig_as_list(ctm), voxgig_retain(fl->items[iI]));
+        }
+        voxgig_value* ckv = voxgig_new_string(ckeys.data[i]);
+        voxgig_setprop(inj->parent, ckv, ctm);
+        voxgig_release(ckv);
+        voxgig_release(ctm);
+        voxgig_strvec_push(&inj->keys, ckeys.data[i]);
+      }
+      voxgig_release(found);
+    }
+    voxgig_strvec_free(&ckeys);
+  }
+
+  if (likes) {
+    for (size_t pI = 0; pI < pats.len; pI++)
+      voxgig_regex_free(likes[pI]);
+    free((void*)likes);
+  }
+  voxgig_strvec_free(&pats);
+  free(field);
+  voxgig_release(tval);
+  voxgig_release(matchtm);
+  return voxgig_new_undef();
+}
+
+/* Definitions a $REF can name, which the data is never matched against:
+   { '`$DEFS`': { name: spec, ... } }. */
+static voxgig_value* va_DEFS(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                             voxgig_value* store, void* ud) {
+  (void)val;
+  (void)ref;
+  (void)store;
+  (void)ud;
+  if (inj->mode != VOXGIG_M_KEYPRE) {
+    _pushmsg(inj, _keyonlymsg("$DEFS", inj));
+    return voxgig_new_undef();
+  }
+
+  voxgig_inj_setval(inj, NULL, 0);
+  return voxgig_new_undef();
+}
+
+/* The list directives that read a list's items. */
+static voxgig_value* _validateitems(voxgig_injection* inj, voxgig_value* store, const char* name) {
+  if (inj->mode != VOXGIG_M_VAL)
+    return voxgig_new_undef();
+
+  if (!voxgig_is_list(inj->parent) || inj->keyI != 0) {
+    _notfirst(inj, name);
+    return voxgig_new_undef();
+  }
+
+  voxgig_value* cval = _slotval(inj);
+
+  inj->keyI = inj->keys.len;
+
+  /* As for the counting directives: SKIP keeps inject off the detached list. */
+  voxgig_inj_setval(inj, cval, 2);
+
+  _droplast(&inj->path);
+
+  voxgig_list* pl = voxgig_as_list(inj->parent);
+  char* path = _fieldpath(inj, 0);
+  char* field = _concat(4, (const char*[]){"The ", name, " validator at field ", path});
+  size_t nargs = 0 < pl->len ? pl->len - 1 : 0;
+  bool contains = 0 == strcmp("$CONTAINS", name);
+
+  if (contains ? 2 != nargs : 1 < nargs) {
+    _pushmsg(inj, _concat(2, (const char*[]){field, contains ? " must have a count and one spec."
+                                                             : " must have at most one key."}));
+    goto done;
+  }
+
+  voxgig_value* arg = 1 < pl->len ? pl->items[1] : NULL;
+  int64_t numitems = voxgig_is_list(cval) ? (int64_t)voxgig_list_len(voxgig_as_list(cval)) : 0;
+  int64_t lo = 0;
+  int64_t hi = 0;
+  char countdesc[64] = "";
+  bool validarg = contains ? _nofcount(arg, numitems, &lo, &hi, countdesc, sizeof(countdesc))
+                           : 0 == nargs || (voxgig_is_string(arg) && 0 < voxgig_string_len(arg));
+
+  if (!validarg) {
+    char* argstr = voxgig_stringify(arg, -1);
+    _pushmsg(inj, _concat(6, (const char*[]){field, " has an invalid ", contains ? "count" : "key",
+                                             ": ", argstr, "."}));
+    free(argstr);
+    goto done;
+  }
+
+  if (!voxgig_is_list(cval)) {
+    voxgig_list_push(voxgig_as_list(inj->errs),
+                     _invalid_type_msg(&inj->path, "list", voxgig_typify(cval), cval));
+    goto done;
+  }
+
+  voxgig_list* items = voxgig_as_list(cval);
+
+  if (contains) {
+    voxgig_value* tval = pl->items[2];
+
+    int64_t admitted = 0;
+    for (int64_t iI = 0; iI < numitems; iI++) {
+      int64_t left = numitems - iI;
+
+      /* Stop once the items left cannot change the verdict. */
+      if (hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi))
+        break;
+
+      if (_admits(items->items[iI], tval, inj, store, NULL))
+        admitted++;
+    }
+
+    if (admitted < lo || hi < admitted) {
+      char* desc = _specdesc(tval);
+      char* needtype = _concat(4, (const char*[]){"a list containing ", countdesc, " of ", desc});
+      voxgig_list_push(voxgig_as_list(inj->errs),
+                       _invalid_type_msg(&inj->path, needtype, voxgig_typify(cval), cval));
+      free(needtype);
+      free(desc);
+    }
+
+    goto done;
+  }
+
+  /* The values to compare, and the item each came from. With a key, an item
+     that lacks it is not compared. */
+  voxgig_value* ukey = 0 == nargs ? NULL : arg;
+  voxgig_value** uvals = (voxgig_value**)calloc((size_t)numitems + 1, sizeof(voxgig_value*));
+  size_t* uitems = (size_t*)calloc((size_t)numitems + 1, sizeof(size_t));
+  if (!uvals || !uitems)
+    abort();
+  size_t numuvals = 0;
+  for (int64_t iI = 0; iI < numitems; iI++) {
+    voxgig_value* item = items->items[iI];
+    voxgig_value* uval = item;
+    if (ukey && !voxgig_is_map(item)) {
+      voxgig_strvec ipath;
+      voxgig_strvec_init(&ipath);
+      voxgig_strvec_copy(&ipath, &inj->path);
+      char kbuf[32];
+      snprintf(kbuf, sizeof(kbuf), "%lld", (long long)iI);
+      voxgig_strvec_push(&ipath, kbuf);
+      voxgig_list_push(voxgig_as_list(inj->errs),
+                       _invalid_type_msg(&ipath, "map", voxgig_typify(item), item));
+      voxgig_strvec_free(&ipath);
+      continue;
+    }
+    if (ukey) {
+      uval = voxgig_lookup(item, ukey);
+      if (!uval || voxgig_is_undef(uval))
+        continue;
+    }
+    uvals[numuvals] = uval;
+    uitems[numuvals] = (size_t)iI;
+    numuvals++;
+  }
+
+  bool dup = false;
+  for (size_t bI = 1; !dup && bI < numuvals; bI++) {
+    for (size_t aI = 0; !dup && aI < bI; aI++) {
+      if (_deepequal(uvals[aI], uvals[bI])) {
+        char* fpath = _fieldpath(inj, 0);
+        char* valstr = voxgig_stringify(uvals[bI], -1);
+        char abuf[32];
+        char bbuf[32];
+        snprintf(abuf, sizeof(abuf), "%zu", uitems[aI]);
+        snprintf(bbuf, sizeof(bbuf), "%zu", uitems[bI]);
+        _pushmsg(inj, _concat(11, (const char*[]){"Expected unique ",
+                                                  ukey ? voxgig_as_string(ukey) : "items",
+                                                  " at field ", fpath, ", but ", abuf, " and ",
+                                                  bbuf, " are both: ", valstr, "."}));
+        free(valstr);
+        free(fpath);
+        dup = true;
+      }
+    }
+  }
+  free((void*)uvals);
+  free(uitems);
+
+done:
+  free(field);
+  free(path);
+  voxgig_release(cval);
+  return voxgig_new_skip();
+}
+
+/* The number of a list's items that a spec admits is within a count:
+   ['`$CONTAINS`', count, spec], where the count is as for $NOF. */
+static voxgig_value* va_CONTAINS(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                                 voxgig_value* store, void* ud) {
+  (void)val;
+  (void)ref;
+  (void)ud;
+  return _validateitems(inj, store, "$CONTAINS");
+}
+
+/* No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+   its map items hold equal values there: ['`$UNIQUE`', key]. */
+static voxgig_value* va_UNIQUE(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                               voxgig_value* store, void* ud) {
+  (void)val;
+  (void)ref;
+  (void)ud;
+  return _validateitems(inj, store, "$UNIQUE");
+}
+
+/* The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+   condition admits the value. The condition is read as a select query is. */
+static voxgig_value* va_IF(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                           voxgig_value* store, void* ud) {
+  (void)val;
+  (void)ref;
+  (void)ud;
+  if (inj->mode != VOXGIG_M_VAL)
+    return voxgig_new_undef();
+
+  if (!voxgig_is_list(inj->parent) || inj->keyI != 0) {
+    _notfirst(inj, "$IF");
+    return voxgig_new_undef();
+  }
+
+  voxgig_value* cval = _slotval(inj);
+  voxgig_injection* prior = inj->prior;
+  voxgig_list* pl = voxgig_as_list(inj->parent);
+  size_t nargs = 0 < pl->len ? pl->len - 1 : 0;
+
+  inj->keyI = inj->keys.len;
+
+  if (nargs < 2 || 3 < nargs) {
+    voxgig_inj_setval(inj, cval, 2);
+    char* field = _fieldpath(inj, 1);
+    _pushmsg(inj, _concat(3, (const char*[]){"The $IF validator at field ", field,
+                                             " must have a condition, a spec, and at most one "
+                                             "other spec."}));
+    free(field);
+    voxgig_release(cval);
+    return voxgig_new_skip();
+  }
+
+  bool admitted = _admitsquery(cval, pl->items[1], inj, store);
+
+  /* Without an else, a value the condition refuses stands as it is. */
+  if (!admitted && 2 == nargs) {
+    voxgig_inj_setval(inj, cval, 2);
+    voxgig_release(cval);
+    return voxgig_new_skip();
+  }
+
+  voxgig_value* branch = voxgig_clone(pl->items[admitted ? 2 : 3]);
+
+  /* The branch takes this list's place and is validated there. Neither this
+     pass nor this element leaves a value for modify to check. */
+  voxgig_release(prior->modify_val);
+  prior->modify_val = NULL;
+
+  if (!prior->prior) {
+    /* A root has no enclosing loop to inject the branch, so validate it here. */
+    voxgig_value* mlist = voxgig_new_list();
+    voxgig_list_push(voxgig_as_list(mlist), voxgig_new_map());
+    voxgig_list_push(voxgig_as_list(mlist), voxgig_retain(store));
+    voxgig_value* vstore = voxgig_merge(mlist, 1);
+    voxgig_release(mlist);
+    voxgig_map_set(voxgig_as_map(vstore), "$TOP", voxgig_retain(cval));
+
+    voxgig_injection* sub = voxgig_inj_new(NULL, NULL);
+    sub->extra = vstore;
+    voxgig_release(sub->errs);
+    sub->errs = voxgig_retain(inj->errs);
+    voxgig_release(sub->meta);
+    sub->meta = voxgig_retain(inj->meta);
+
+    voxgig_value* out = voxgig_validate(cval, branch, sub);
+    voxgig_inj_setval(inj, out, 2);
+
+    voxgig_release(out);
+    voxgig_inj_free(sub);
+    voxgig_release(vstore);
+  } else {
+    voxgig_inj_setval(inj, branch, 2);
+    /* keyI is a size_t, so keyI_neg stands for -1. */
+    if (prior->keyI > 0)
+      prior->keyI--;
+    else
+      prior->keyI_neg = true;
+  }
+
+  voxgig_release(branch);
+  voxgig_release(cval);
+  return voxgig_new_skip();
 }
 
 /* ===========================================================================
@@ -2023,7 +2496,7 @@ static void _validation(voxgig_value* pval, voxgig_value* key, voxgig_value* par
       voxgig_release(cval);
       return;
     }
-    voxgig_strvec ckeys = voxgig_keysof(cval);
+    voxgig_strvec ckeys = _ownkeys(inj, cval);
     voxgig_strvec pkeys = voxgig_keysof(pval);
     voxgig_value* bopen = voxgig_new_string("`$OPEN`");
     voxgig_value* openv = voxgig_getprop(pval, bopen, NULL);
@@ -2440,9 +2913,18 @@ static void _checknames(voxgig_value* spec, voxgig_value* store, voxgig_strvec* 
     return;
   }
 
-  if (voxgig_is_map(spec) && voxgig_map_get(voxgig_as_map(spec), "`$REST`") &&
-      voxgig_map_get(voxgig_as_map(spec), "`$CHILD`"))
-    _pushrest(errs, path, " cannot be used with $CHILD.");
+  if (voxgig_is_map(spec) && voxgig_map_get(voxgig_as_map(spec), "`$CHILD`")) {
+    if (voxgig_map_get(voxgig_as_map(spec), "`$REST`"))
+      _pushrest(errs, path, " cannot be used with $CHILD.");
+    if (voxgig_map_get(voxgig_as_map(spec), "`$MATCH`")) {
+      char* field = _pathof(path);
+      char* msg = _concat(3, (const char*[]){"The $MATCH validator at field ", field,
+                                             " cannot be used with $CHILD."});
+      voxgig_list_push(voxgig_as_list(errs), voxgig_new_string(msg));
+      free(msg);
+      free(field);
+    }
+  }
 
   voxgig_strvec keys = voxgig_keysof(spec);
   for (size_t i = 0; i < keys.len; i++) {
@@ -2514,6 +2996,12 @@ voxgig_value* voxgig_validate(voxgig_value* data, voxgig_value* spec, voxgig_inj
   voxgig_map_set(voxgig_as_map(m1), "$RANGE", voxgig_new_injector(va_RANGE, NULL));
   voxgig_map_set(voxgig_as_map(m1), "$LIKE", voxgig_new_injector(va_LIKE, NULL));
   voxgig_map_set(voxgig_as_map(m1), "$REST", voxgig_new_injector(va_REST, NULL));
+  voxgig_map_set(voxgig_as_map(m1), "$KEYS", voxgig_new_injector(va_KEYS, NULL));
+  voxgig_map_set(voxgig_as_map(m1), "$MATCH", voxgig_new_injector(va_MATCH, NULL));
+  voxgig_map_set(voxgig_as_map(m1), "$CONTAINS", voxgig_new_injector(va_CONTAINS, NULL));
+  voxgig_map_set(voxgig_as_map(m1), "$UNIQUE", voxgig_new_injector(va_UNIQUE, NULL));
+  voxgig_map_set(voxgig_as_map(m1), "$IF", voxgig_new_injector(va_IF, NULL));
+  voxgig_map_set(voxgig_as_map(m1), "$DEFS", voxgig_new_injector(va_DEFS, NULL));
 
   voxgig_value* ext = extra_in ? voxgig_retain(extra_in) : voxgig_new_map();
   voxgig_value* errwrap = voxgig_new_map();
@@ -2810,7 +3298,8 @@ static bool _isstr(voxgig_value* v, const char* s) {
 
 /* Open every map in a select query, so a child may hold keys the query does
    not name, but leave a directive's literals as written: what $EXACT
-   compares, and the count or bound of $NOF, $LEN and $RANGE. */
+   compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+   maps $MATCH and $DEFS hold are not specs, though their members are. */
 static void _openquery(voxgig_value* q) {
   if (voxgig_is_map(q)) {
     voxgig_value* bk = voxgig_new_string("`$OPEN`");
@@ -2820,13 +3309,24 @@ static void _openquery(voxgig_value* q) {
     voxgig_release(bk);
     voxgig_map* m = voxgig_as_map(q);
     for (size_t i = 0; i < m->len; i++) {
-      _openquery(m->entries[i].value);
+      const char* key = m->entries[i].key;
+      voxgig_value* member = m->entries[i].value;
+      bool holder =
+          (0 == strcmp(key, "`$MATCH`") || 0 == strcmp(key, "`$DEFS`")) && voxgig_is_map(member);
+      if (holder) {
+        voxgig_map* hm = voxgig_as_map(member);
+        for (size_t hI = 0; hI < hm->len; hI++)
+          _openquery(hm->entries[hI].value);
+      } else {
+        _openquery(member);
+      }
     }
   } else if (voxgig_is_list(q)) {
     voxgig_list* l = voxgig_as_list(q);
     voxgig_value* head = 0 < l->len ? l->items[0] : NULL;
     bool exact = _isstr(head, "`$EXACT`");
-    bool bounded = _isstr(head, "`$NOF`") || _isstr(head, "`$LEN`") || _isstr(head, "`$RANGE`");
+    bool bounded = _isstr(head, "`$NOF`") || _isstr(head, "`$LEN`") || _isstr(head, "`$RANGE`") ||
+                   _isstr(head, "`$CONTAINS`");
     for (size_t i = 0; i < l->len; i++) {
       if (0 == i || !(exact || (bounded && 1 == i))) {
         _openquery(l->items[i]);
@@ -2872,9 +3372,10 @@ voxgig_value* voxgig_select(voxgig_value* children, voxgig_value* query) {
   voxgig_map_set(voxgig_as_map(extra), "$LTE", voxgig_new_injector(sel_CMP, NULL));
   voxgig_map_set(voxgig_as_map(extra), "$LIKE", voxgig_new_injector(sel_CMP, NULL));
 
-  /* meta = {`$EXACT`: true} */
+  /* meta = {`$EXACT`: true, `$KEY`: true} */
   voxgig_value* meta = voxgig_new_map();
   voxgig_map_set(voxgig_as_map(meta), "`$EXACT`", voxgig_new_bool(true));
+  voxgig_map_set(voxgig_as_map(meta), "`$KEY`", voxgig_new_bool(true));
 
   voxgig_value* q = voxgig_clone(query);
   _openquery(q);

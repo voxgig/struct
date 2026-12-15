@@ -1310,6 +1310,12 @@ int main(void) {
   run("validate", "range", false, subj_validate, NULL);
   run("validate", "like", false, subj_validate, NULL);
   run("validate", "rest", false, subj_validate, NULL);
+  run("validate", "keys", false, subj_validate, NULL);
+  run("validate", "match", false, subj_validate, NULL);
+  run("validate", "contains", false, subj_validate, NULL);
+  run("validate", "unique", false, subj_validate, NULL);
+  run("validate", "if", false, subj_validate, NULL);
+  run("validate", "defs", false, subj_validate, NULL);
   run("validate", "unknown", false, subj_validate, NULL);
 
   /* select */
