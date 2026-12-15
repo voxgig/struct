@@ -2596,7 +2596,12 @@ object Struct {
 
         val inbound =
             if (islen) {
-                val len = if (cval is String) cval.codePointCount(0, cval.length) else size(cval)
+                val len =
+                    when {
+                        cval is String -> cval.codePointCount(0, cval.length)
+                        ismap(cval) -> _ownkeys(inj, cval).size
+                        else -> size(cval)
+                    }
                 lo <= len && (-1L == hi || len <= hi)
             } else if (islike) {
                 reTest(like!!, cval as String)
@@ -3077,10 +3082,12 @@ object Struct {
     }
 
     // Every member `value` has is in `out`, unchanged. A member only `out` has
-    // is a default the spec supplied, and is ignored.
+    // is a default the spec supplied, and is ignored. So is the tag of a tagged
+    // record, which a closed spec passes over and does not give back.
     private fun _keeps(
         value: Any?,
         out: Any?,
+        tagged: Boolean = false,
     ): Boolean {
         if (UNDEF === value) return true
 
@@ -3089,20 +3096,30 @@ object Struct {
         }
 
         for (k in keysof(value)) {
-            if (!_keeps(lookup(value, k), lookup(out, k))) return false
+            if (!(tagged && S_DKEY == k) && !_keeps(lookup(value, k), lookup(out, k))) return false
         }
 
         return true
     }
 
-    // The keys of a data map that are its own. The $KEY that select tags each
-    // child with is not one of them, though a query can still name it.
+    // The keys of a data map that are its own. The $KEY that select tags a
+    // record with is not one of the record's, though a query can still name it.
     private fun _ownkeys(
         inj: Injection,
         value: Any?,
     ): List<String> {
         val keys = keysof(value)
-        return if (true == getprop(inj.meta, S_BKEY)) keys.filter { S_DKEY != it } else keys
+        return if (_tagged(inj.meta, value)) keys.filter { S_DKEY != it } else keys
+    }
+
+    // A value is the record select tagged when it equals the one meta holds.
+    // No part of a record equals the whole, so a map inside it never is.
+    private fun _tagged(
+        meta: Any?,
+        value: Any?,
+    ): Boolean {
+        val record = getprop(meta, S_BKEY, UNDEF)
+        return UNDEF !== record && haskey(value, S_DKEY) && _deepequal(value, record)
     }
 
     // A spec admits a value when validating the value against it finds no error
@@ -3120,6 +3137,7 @@ object Struct {
         val vstore = merge(mutableListOf(linkedMapOf<String, Any?>(), store), 1) as MutableMap<String, Any?>
         vstore[S_DTOP] = value
 
+        val vmeta = meta ?: inj.meta
         val out =
             validate(
                 value,
@@ -3127,11 +3145,11 @@ object Struct {
                 linkedMapOf<String, Any?>(
                     "extra" to vstore,
                     "errs" to terrs,
-                    "meta" to (meta ?: inj.meta),
+                    "meta" to vmeta,
                 ),
             )
 
-        return terrs.isEmpty() && _keeps(value, out)
+        return terrs.isEmpty() && _keeps(value, out, _tagged(vmeta, value))
     }
 
     // A condition admits a value as a select query would: its maps are open and
@@ -3528,7 +3546,7 @@ object Struct {
             }
         }
 
-        val meta = linkedMapOf<String, Any?>("`\$EXACT`" to true, S_BKEY to true)
+        val meta = linkedMapOf<String, Any?>("`\$EXACT`" to true)
 
         val extra =
             linkedMapOf<String, Any?>(
@@ -3548,6 +3566,10 @@ object Struct {
         val results = mutableListOf<Any?>()
         for (child in childList) {
             val errs = mutableListOf<Any?>()
+
+            // The record whose $KEY is the tag, and no key of its own.
+            setprop(meta, S_BKEY, child)
+
             val opts = linkedMapOf<String, Any?>("errs" to errs, "meta" to meta, "extra" to extra)
             try {
                 validate(child, clone(q), opts)
