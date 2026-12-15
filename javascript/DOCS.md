@@ -165,7 +165,8 @@ stringify({ a: 1, b: [2, 3] })   // '{a:1,b:[2,3]}'
 <!-- => "{a:1,b:[2,3]}" -->
 
 For more task recipes (merge configs, rename fields, `$EACH`, `$MERGE`,
-`$FORMAT`, `$NOF`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$EXACT`, …) see the
+`$FORMAT`, `$NOF`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`,
+`$CONTAINS`, `$UNIQUE`, `$IF`, `$DEFS`, `$EXACT`, …) see the
 language-neutral [How-to guides](../DOCS.md#2-how-to-guides) — the spec
 syntax is identical; only the host literals differ.
 
