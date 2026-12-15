@@ -1050,7 +1050,7 @@ def select(children: Any, query: Any) -> list[Any]:
     results = []
     injdef = {
         'errs': [],
-        'meta': {S_BEXACT: True},
+        'meta': {S_BEXACT: True, S_BKEY: True},
         'extra': {
             '$AND': select_AND,
             '$OR': select_OR,
@@ -1079,16 +1079,22 @@ def select(children: Any, query: Any) -> list[Any]:
 
 # Open every map in a select query, so a child may hold keys the query does
 # not name, but leave a directive's literals as written: what $EXACT
-# compares, and the count or bound of $NOF, $LEN and $RANGE.
+# compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+# maps $MATCH and $DEFS hold are not specs, though their members are.
 def _openquery(q: Any) -> None:
     if ismap(q):
         setprop(q, '`$OPEN`', getprop(q, '`$OPEN`', True))
         for key in keysof(q):
-            _openquery(q[key])
+            holder = key in ('`$MATCH`', '`$DEFS`') and ismap(q[key])
+            if holder:
+                for hkey in keysof(q[key]):
+                    _openquery(q[key][hkey])
+            else:
+                _openquery(q[key])
     elif islist(q):
         head = q[0] if q else UNDEF
         exact = head == '`$EXACT`'
-        bounded = head in ('`$NOF`', '`$LEN`', '`$RANGE`')
+        bounded = head in ('`$NOF`', '`$LEN`', '`$RANGE`', '`$CONTAINS`')
         for i, item in enumerate(q):
             if i == 0 or not (exact or (bounded and i == 1)):
                 _openquery(item)
@@ -2500,7 +2506,7 @@ def validate_CHILD(inj, _val=UNDEF, _ref=UNDEF, _store=UNDEF):
             # _validation reports the mismatch, once.
             return UNDEF
 
-        ckeys = keysof(tval)
+        ckeys = _ownkeys(inj, tval)
         for ckey in ckeys:
             setprop(parent, ckey, clone(childtm))
             keys.append(ckey)
@@ -2559,7 +2565,7 @@ def validate_REST(inj, _val=UNDEF, _ref=UNDEF, _store=UNDEF):
         tval = getprop(inj.dparent, getelem(path, -2))
 
         if ismap(tval):
-            for ckey in keysof(tval):
+            for ckey in _ownkeys(inj, tval):
                 if ckey not in keys:
                     setprop(parent, ckey, clone(resttm))
                     keys.append(ckey)
@@ -2923,6 +2929,298 @@ def _inrange(bound, val):
     )
 
 
+# Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+def validate_KEYS(inj, _val=UNDEF, _ref=UNDEF, store=UNDEF):
+    key = inj.key
+    parent = inj.parent
+    path = inj.path
+
+    if inj.mode != S_MKEYPRE:
+        inj.errs.append(_keyonlymsg('$KEYS', path))
+        return UNDEF
+
+    keyspec = _lookup(parent, key)
+    tval = getprop(inj.dparent, getelem(path, -2))
+
+    if ismap(tval):
+        for ckey in _ownkeys(inj, tval):
+            if not _admits(ckey, True, keyspec, inj, store):
+                inj.errs.append(
+                    'Expected key '
+                    + ckey
+                    + ' at field '
+                    + pathify(path, 1, 1)
+                    + ' to match '
+                    + _specdesc(keyspec)
+                    + '.'
+                )
+
+    inj.setval(UNDEF)
+    return UNDEF
+
+
+# The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+# Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+def validate_MATCH(inj, _val=UNDEF, _ref=UNDEF, _store=UNDEF):
+    key = inj.key
+    parent = inj.parent
+    keys = inj.keys
+    path = inj.path
+
+    if inj.mode != S_MKEYPRE:
+        inj.errs.append(_keyonlymsg('$MATCH', path))
+        return UNDEF
+
+    matchtm = _lookup(parent, key)
+    tval = getprop(inj.dparent, getelem(path, -2))
+    field = 'The $MATCH validator at field ' + pathify(path, 1, 1)
+
+    inj.setval(UNDEF)
+
+    # Patterns name keys, so the map is closed even when they find none.
+    inj.prior.named = True
+
+    if not ismap(matchtm):
+        inj.errs.append(field + ' must be a map of patterns.')
+        return UNDEF
+
+    pats = keysof(matchtm)
+    likes = []
+    for pat in pats:
+        like = _likere(pat)
+        if like is UNDEF:
+            inj.errs.append(field + ' has an invalid pattern: ' + pat + '.')
+            return UNDEF
+        likes.append(like)
+
+    if ismap(tval):
+        for ckey in _ownkeys(inj, tval):
+            if ckey in keys:
+                continue
+
+            found = []
+            for pI in range(size(pats)):
+                if re_test(likes[pI], ckey):
+                    found.append(clone(_lookup(matchtm, pats[pI])))
+
+            if size(found) > 0:
+                setprop(parent, ckey, found[0] if size(found) == 1 else ['`$ALL`', *found])
+                keys.append(ckey)
+
+    return UNDEF
+
+
+# Definitions a $REF can name, which the data is never matched against:
+# { '`$DEFS`': { name: spec, ... } }.
+def validate_DEFS(inj, _val=UNDEF, _ref=UNDEF, _store=UNDEF):
+    if inj.mode != S_MKEYPRE:
+        inj.errs.append(_keyonlymsg('$DEFS', inj.path))
+        return UNDEF
+
+    inj.setval(UNDEF)
+    return UNDEF
+
+
+def _keyonlymsg(name, path):
+    return 'The ' + name + ' validator at field ' + pathify(path, 1) + ' must be a key of a map.'
+
+
+# A spec as an error message shows it.
+def _specdesc(spec):
+    return re.sub(r'`\$([A-Z]+)`', lambda m: m.group(1).lower(), stringify(spec))
+
+
+# The number of a list's items that a spec admits is within a count:
+# ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+def validate_CONTAINS(inj, _val=UNDEF, _ref=UNDEF, store=UNDEF):
+    return _validateitems(inj, store, '$CONTAINS')
+
+
+# No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+# its map items hold equal values there: ['`$UNIQUE`', key].
+def validate_UNIQUE(inj, _val=UNDEF, _ref=UNDEF, store=UNDEF):
+    return _validateitems(inj, store, '$UNIQUE')
+
+
+# The list directives that read a list's items.
+def _validateitems(inj, store, name):
+    parent = inj.parent
+
+    if inj.mode != S_MVAL:
+        return UNDEF
+
+    if not islist(parent) or inj.keyI != 0:
+        inj.errs.append(
+            'The '
+            + name
+            + ' validator at field '
+            + pathify(inj.path, 1, 1)
+            + ' must be the first element of an array.'
+        )
+        return UNDEF
+
+    cval, present = _slotval(inj)
+
+    inj.keyI = size(inj.keys)
+
+    # As for the counting directives: SKIP keeps inject off the detached list.
+    _setslot(inj, cval, present)
+
+    inj.path = inj.path[:-1]
+
+    field = 'The ' + name + ' validator at field ' + pathify(inj.path, 1)
+    nargs = size(parent) - 1
+    contains = name == '$CONTAINS'
+
+    if (nargs != 2) if contains else (nargs > 1):
+        inj.errs.append(
+            field
+            + (' must have a count and one spec.' if contains else ' must have at most one key.')
+        )
+        return SKIP
+
+    arg = _lookup(parent, 1)
+    numitems = size(cval) if islist(cval) else 0
+    lo, hi, countdesc = _nofcount(arg, numitems) if contains else (0, 0, S_MT)
+    if contains:
+        validarg = countdesc is not UNDEF
+    else:
+        validarg = nargs == 0 or (isinstance(arg, str) and arg != S_MT)
+
+    if not validarg:
+        inj.errs.append(
+            field
+            + ' has an invalid '
+            + ('count' if contains else 'key')
+            + ': '
+            + stringify(arg)
+            + '.'
+        )
+        return SKIP
+
+    if not islist(cval):
+        inj.errs.append(_invalidTypeMsg(inj.path, S_list, typify(cval), cval, 'V0510'))
+        return SKIP
+
+    if contains:
+        tval = _lookup(parent, 2)
+
+        admitted = 0
+        for iI in range(numitems):
+            left = numitems - iI
+
+            # Stop once the items left cannot change the verdict.
+            if hi < admitted or admitted + left < lo or (lo <= admitted and admitted + left <= hi):
+                break
+
+            if _admits(cval[iI], True, tval, inj, store):
+                admitted += 1
+
+        if admitted < lo or hi < admitted:
+            needtype = 'a list containing ' + countdesc + ' of ' + _specdesc(tval)
+            inj.errs.append(_invalidTypeMsg(inj.path, needtype, typify(cval), cval, 'V0520'))
+
+        return SKIP
+
+    # The values to compare, and the item each came from. With a key, an item
+    # that lacks it is not compared.
+    ukey = UNDEF if nargs == 0 else arg
+    uvals = []
+    uitems = []
+    for iI in range(numitems):
+        item = cval[iI]
+        if ukey is UNDEF:
+            uvals.append(item)
+            uitems.append(iI)
+        elif not ismap(item):
+            ipath = [*inj.path, strkey(iI)]
+            inj.errs.append(_invalidTypeMsg(ipath, S_map, typify(item), item, 'V0610'))
+        elif _present(item, ukey):
+            uvals.append(_lookup(item, ukey))
+            uitems.append(iI)
+
+    for bI in range(1, size(uvals)):
+        for aI in range(bI):
+            if _deepequal(uvals[aI], uvals[bI]):
+                inj.errs.append(
+                    'Expected unique '
+                    + ('items' if ukey is UNDEF else ukey)
+                    + ' at field '
+                    + pathify(inj.path, 1)
+                    + ', but '
+                    + str(uitems[aI])
+                    + ' and '
+                    + str(uitems[bI])
+                    + ' are both: '
+                    + stringify(uvals[bI])
+                    + '.'
+                )
+                return SKIP
+
+    return SKIP
+
+
+# The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+# condition admits the value. The condition is read as a select query is.
+def validate_IF(inj, _val=UNDEF, _ref=UNDEF, store=UNDEF):
+    parent = inj.parent
+
+    if inj.mode != S_MVAL:
+        return UNDEF
+
+    if not islist(parent) or inj.keyI != 0:
+        inj.errs.append(
+            'The $IF validator at field '
+            + pathify(inj.path, 1, 1)
+            + ' must be the first element of an array.'
+        )
+        return UNDEF
+
+    cval, present = _slotval(inj)
+    prior = inj.prior
+    nargs = size(parent) - 1
+
+    inj.keyI = size(inj.keys)
+
+    if nargs < 2 or nargs > 3:
+        _setslot(inj, cval, present)
+        inj.errs.append(
+            'The $IF validator at field '
+            + pathify(inj.path, 1, 1)
+            + ' must have a condition, a spec, and at most one other spec.'
+        )
+        return SKIP
+
+    admitted = _admitsquery(cval, present, _lookup(parent, 1), inj, store)
+
+    # Without an else, a value the condition refuses stands as it is.
+    if not admitted and nargs == 2:
+        _setslot(inj, cval, present)
+        return SKIP
+
+    branch = clone(_lookup(parent, 2 if admitted else 3))
+
+    # The branch takes this list's place and is validated there. Neither this
+    # pass nor this element leaves a value for modify to check.
+    prior.modify = None
+
+    if prior.prior is None:
+        # A root has no enclosing loop to inject the branch, so validate it here.
+        vstore = merge([{}, store], 1)
+        vstore[S_DTOP] = cval if present else _ABSENT
+        out = validate(
+            cval,
+            branch,
+            {'extra': vstore, 'errs': inj.errs, 'meta': inj.meta, '_noval': _ABSENT},
+        )
+        _setslot(inj, UNDEF if out is _ABSENT else out, out is not _ABSENT)
+    else:
+        _setslot(inj, branch, True)
+        prior.keyI -= 1
+
+    return SKIP
+
+
 def _validation(pval, key, parent, inj):
     if inj == UNDEF:
         return
@@ -2955,7 +3253,7 @@ def _validation(pval, key, parent, inj):
             inj.errs.append(_invalidTypeMsg(inj.path, typename(ptype), ctype, cval, 'V0020'))
             return
 
-        ckeys = keysof(cval)
+        ckeys = _ownkeys(inj, cval)
         pkeys = keysof(pval)
 
         # Only a spec written as {} is open, even if named keys resolved away.
@@ -3053,6 +3351,12 @@ def validate(data, spec, injdef=UNDEF):
                 '$RANGE': validate_RANGE,
                 '$LIKE': validate_LIKE,
                 '$REST': validate_REST,
+                '$KEYS': validate_KEYS,
+                '$MATCH': validate_MATCH,
+                '$CONTAINS': validate_CONTAINS,
+                '$UNIQUE': validate_UNIQUE,
+                '$IF': validate_IF,
+                '$DEFS': validate_DEFS,
             },
             ({} if extra is UNDEF or extra is None else extra),
             {
@@ -3258,8 +3562,13 @@ def _checknames(spec, store, path, errs, last=False):
         return
 
     restkey = '`$REST`'
-    if ismap(spec) and _present(spec, restkey) and _present(spec, '`$CHILD`'):
-        errs.append(_restmsg(path, ' cannot be used with $CHILD.'))
+    if ismap(spec) and _present(spec, '`$CHILD`'):
+        if _present(spec, restkey):
+            errs.append(_restmsg(path, ' cannot be used with $CHILD.'))
+        if _present(spec, '`$MATCH`'):
+            errs.append(
+                'The $MATCH validator at field ' + pathify(path) + ' cannot be used with $CHILD.'
+            )
 
     lastkey = strkey(size(spec) - 1) if islist(spec) else UNDEF
     for key in keysof(spec):
@@ -3352,9 +3661,16 @@ def _keeps(val, out):
     return True
 
 
+# The keys of a data map that are its own. The $KEY that select tags each
+# child with is not one of them, though a query can still name it.
+def _ownkeys(inj, val):
+    keys = keysof(val)
+    return [k for k in keys if k != S_DKEY] if getprop(inj.meta, S_BKEY) is True else keys
+
+
 # A spec admits a value when validating the value against it finds no error
 # and gives back the value as it is. An absent value has nothing to give back.
-def _admits(val, present, spec, inj, store):
+def _admits(val, present, spec, inj, store, meta=UNDEF):
     terrs = []
 
     vstore = merge([{}, store], 1)
@@ -3366,12 +3682,24 @@ def _admits(val, present, spec, inj, store):
         {
             'extra': vstore,
             'errs': terrs,
-            'meta': inj.meta,
+            'meta': getdef(meta, inj.meta),
             '_noval': _ABSENT,
         },
     )
 
     return size(terrs) == 0 and (not present or _keeps(val, out))
+
+
+# A condition admits a value as a select query would: its maps are open and
+# its literals are what the value has to equal.
+def _admitsquery(val, present, cond, inj, store):
+    query = clone(cond)
+    _openquery(query)
+
+    meta = merge([{}, inj.meta], 1)
+    setprop(meta, S_BEXACT, True)
+
+    return _admits(val, present, query, inj, store, meta)
 
 
 # The bounds of a $NOF count, and the words for it, which are absent when
