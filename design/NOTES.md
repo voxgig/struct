@@ -29,6 +29,12 @@
   `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$CONTAINS`, `$UNIQUE` and `$IF` reports
   this one. A `select` query reads the key form of `$LIKE` as its operator.
 
+- **A closed map keeps its `$OPEN` key in what `validate` returns.**
+  `` validate({ b: 2 }, { b: 2, '`$OPEN`': false }) `` gives
+  `` { b: 2, '`$OPEN`': false } ``, where the `` '`$OPEN`': true `` of an open
+  map is removed. Every port does the same, so the answer is the same
+  everywhere, and no corpus entry holds `$OPEN` in an expected value.
+
 - **Edge cases no corpus entry reaches, where ports still differ.** List
   keys, a numeric `getpath` part, a null written back into a list, a `2.0`
   count and one `$CHILD` error per failure are pinned and agree in every
@@ -87,6 +93,20 @@
     every other port but PHP, which reads the null literally and keeps it.
     No corpus entry pins this, because `transform.ref` runs with the null
     flag on, which turns a null in a spec into text.
+  - Zig's open map takes each of the data's members as it is, where
+    TypeScript merges the data into the validated spec. So what validation
+    adds inside a member of an open map is missing in Zig:
+    `` validate({ p: { n: 3 } }, { p: { c: 3, n: 3 }, '`$OPEN`': true }) ``
+    gives `{ p: { c: 3, n: 3 } }` in TypeScript and `{ p: { n: 3 } }` in Zig.
+    Which data passes is the same.
+  - A `select` comparison over a value that is not a number. `$GT`, `$LT`,
+    `$GTE` and `$LTE` use JavaScript's own operators in TypeScript, which
+    convert: a string that holds a number compares as that number, and other
+    text, a list or a missing key is neither above nor below a number.
+    JavaScript, Rust and C# agree. Python and Lua raise the host's error for
+    any of those values. PHP and Perl admit a child whose value is other
+    text, a list or missing, and C one whose value is other text or a list.
+    The other ports refuse a string that holds a number.
 
 
 ## Documented JS-fidelity gaps
