@@ -3366,7 +3366,8 @@ local function _validatebound(inj, store, name)
   local inbound
   if islen then
     -- utf8.len fails on invalid UTF-8, which then counts its bytes.
-    local len = S_string == type(cval) and utf8.len(cval) or size(cval)
+    local len = S_string == type(cval) and utf8.len(cval)
+      or size(ismap(cval) and _ownkeys(inj, cval) or cval)
     inbound = lo <= len and (-1 == hi or len <= hi)
   elseif islike then
     inbound = re_test(like, cval)
@@ -4123,9 +4124,10 @@ local function select_fn(children, query)
   end
 
   local results = setmetatable({}, { __jsontype = "array" })
+  local meta = { [S_BEXACT] = true }
   local injdef = {
     errs = {},
-    meta = { [S_BEXACT] = true, [S_BKEY] = true },
+    meta = meta,
     extra = {
       ["$AND"] = select_AND,
       ["$OR"] = select_OR,
@@ -4144,6 +4146,9 @@ local function select_fn(children, query)
 
   for _, child in ipairs(children) do
     injdef.errs = {}
+
+    -- The record whose $KEY is the tag, and no key of its own.
+    setprop(meta, S_BKEY, child)
 
     validate(child, clone(q), injdef)
 
@@ -4338,8 +4343,9 @@ _deepequal = function(a, b)
 end
 
 -- Every member val has is in out, unchanged. A member only out has is a
--- default the spec supplied, and is ignored.
-_keeps = function(val, out)
+-- default the spec supplied, and is ignored. So is the tag of a tagged
+-- record, which a closed spec passes over and does not give back.
+_keeps = function(val, out, tagged)
   if NONE == val then
     return true
   end
@@ -4349,7 +4355,7 @@ _keeps = function(val, out)
   end
 
   for _, k in ipairs(keysof(val)) do
-    if not _keeps(getprop(val, k), getprop(out, k)) then
+    if not (tagged and S_DKEY == k) and not _keeps(getprop(val, k), getprop(out, k)) then
       return false
     end
   end
@@ -4357,39 +4363,50 @@ _keeps = function(val, out)
   return true
 end
 
--- The keys of a data map that are its own. The $KEY that select tags each
--- child with is not one of them, though a query can still name it.
-_ownkeys = function(inj, val)
-  local keys = keysof(val)
-  if true ~= getprop(inj.meta, S_BKEY) then
-    return keys
-  end
-  return filter(keys, function(entry)
-    return S_DKEY ~= entry[2]
-  end)
-end
-
--- A spec admits a value when validating the value against it finds no error
--- and gives back the value as it is.
-_admits = function(val, spec, inj, store, meta)
-  -- A Lua node holds no null, so a nil slot below the root is a missing value,
-  -- which the nested validation must see as no value: NOVAL.
-  if nil == val and NONE ~= inj.prior and NONE ~= inj.prior.prior then
-    val = NOVAL
+-- A block, so that its locals stay within the main chunk's limit of 200.
+do
+  -- A value is the record select tagged when it equals the one meta holds.
+  -- No part of a record equals the whole, so a map inside it never is.
+  local function _tagged(meta, val)
+    local record = getprop(meta, S_BKEY)
+    return NONE ~= record and haskey(val, S_DKEY) and _deepequal(val, record)
   end
 
-  local terrs = setmetatable({}, { __jsontype = "array" })
+  -- The keys of a data map that are its own. The $KEY that select tags a
+  -- record with is not one of the record's, though a query can still name it.
+  _ownkeys = function(inj, val)
+    local keys = keysof(val)
+    if not _tagged(inj.meta, val) then
+      return keys
+    end
+    return filter(keys, function(entry)
+      return S_DKEY ~= entry[2]
+    end)
+  end
 
-  local vstore = merge({ {}, store }, 1)
-  vstore["$TOP"] = val
+  -- A spec admits a value when validating the value against it finds no error
+  -- and gives back the value as it is.
+  _admits = function(val, spec, inj, store, meta)
+    -- A Lua node holds no null, so a nil slot below the root is a missing value,
+    -- which the nested validation must see as no value: NOVAL.
+    if nil == val and NONE ~= inj.prior and NONE ~= inj.prior.prior then
+      val = NOVAL
+    end
 
-  local out = validate(val, spec, {
-    extra = vstore,
-    errs = terrs,
-    meta = getdef(meta, inj.meta),
-  })
+    local terrs = setmetatable({}, { __jsontype = "array" })
 
-  return 0 == size(terrs) and _keeps(denoval(val), out)
+    local vstore = merge({ {}, store }, 1)
+    vstore["$TOP"] = val
+
+    local vmeta = getdef(meta, inj.meta)
+    local out = validate(val, spec, {
+      extra = vstore,
+      errs = terrs,
+      meta = vmeta,
+    })
+
+    return 0 == size(terrs) and _keeps(denoval(val), out, _tagged(vmeta, denoval(val)))
+  end
 end
 
 -- The bounds of a $NOF count, and the words for it, which are absent when
