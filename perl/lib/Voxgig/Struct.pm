@@ -2509,8 +2509,11 @@ sub _slotval {
 }
 
 # JSON equality: numbers by value, lists in order, maps by key in any order.
+# A pair already being compared further up is equal there: a copy of a cyclic
+# record (validate compares one with the record select tagged) closes the
+# same cycle.
 sub _deepequal {
-    my ($x, $y) = @_;
+    my ($x, $y, $seen) = @_;
     return 1 if ref($x) && ref($y) && refaddr($x) == refaddr($y);
 
     my $xtype = typify($x);
@@ -2522,38 +2525,52 @@ sub _deepequal {
     return ($$x == $$y ? 1 : 0) if $xtype & T_boolean;
     return 0 unless $xtype & (T_list | T_map);
 
+    my $pair = refaddr($x) . ':' . refaddr($y);
+    $seen //= {};
+    return 1 if $seen->{$pair};
+    $seen->{$pair} = 1;
+
     my $xkeys = keysof($x);
     my $ykeys = keysof($y);
     return 0 if scalar(@$xkeys) != scalar(@$ykeys);
 
     for my $kI (0 .. $#$xkeys) {
         my $k = $xkeys->[$kI];
-        return 0 if $k ne $ykeys->[$kI] || !_deepequal(_lookup($x, $k), _lookup($y, $k));
+        return 0 if $k ne $ykeys->[$kI] || !_deepequal(_lookup($x, $k), _lookup($y, $k), $seen);
     }
     return 1;
 }
 
 # Every member val has is in out, unchanged. A member only out has is a
-# default the spec supplied, and is ignored.
+# default the spec supplied, and is ignored. So is the tag of a tagged
+# record, which a closed spec passes over and does not give back.
 sub _keeps {
-    my ($val, $out) = @_;
+    my ($val, $out, $tagged) = @_;
     return 1 if !defined $val || is_none($val);
     if (!isnode($val) || islist($val) != islist($out) || !isnode($out)) {
         return _deepequal($val, $out);
     }
     for my $k (@{ keysof($val) }) {
+        next if $tagged && S_DKEY eq $k;
         return 0 unless _keeps(_lookup($val, $k), _lookup($out, $k));
     }
     return 1;
 }
 
-# The keys of a data map that are its own. The $KEY that select tags each
-# child with is not one of them, though a query can still name it.
+# The keys of a data map that are its own. The $KEY that select tags a
+# record with is not one of the record's, though a query can still name it.
 sub _ownkeys {
     my ($inj, $val) = @_;
     my $keys = keysof($val);
-    my $tagged = getprop($inj->{meta}, S_BKEY);
-    return (is_jbool($tagged) && $$tagged) ? [ grep { S_DKEY ne $_ } @$keys ] : $keys;
+    return _tagged($inj->{meta}, $val) ? [ grep { S_DKEY ne $_ } @$keys ] : $keys;
+}
+
+# A value is the record select tagged when it equals the one meta holds.
+# No part of a record equals the whole, so a map inside it never is.
+sub _tagged {
+    my ($meta, $val) = @_;
+    my $record = getprop($meta, S_BKEY);
+    return (defined $record && haskey($val, S_DKEY) && _deepequal($val, $record)) ? 1 : 0;
 }
 
 # A spec admits a value when validating the value against it finds no error
@@ -2563,12 +2580,13 @@ sub _admits {
     my $terrs = [];
     my $vstore = merge([_mkmap(), $store], 1);
     $vstore->{ S_DTOP() } = $val;
+    my $vmeta = getdef($meta, $inj->{meta});
     my $out = validate($val, $spec, {
         extra => $vstore,
         errs  => $terrs,
-        meta  => getdef($meta, $inj->{meta}),
+        meta  => $vmeta,
     });
-    return (size($terrs) == 0 && _keeps($val, $out)) ? 1 : 0;
+    return (size($terrs) == 0 && _keeps($val, $out, _tagged($vmeta, $val))) ? 1 : 0;
 }
 
 # A condition admits a value as a select query would: its maps are open and
@@ -3011,7 +3029,10 @@ sub _validatebound {
         return SKIP();
     }
 
-    my $len = !$islen ? 0 : (T_string & $ctype) ? length($cval) : size($cval);
+    my $len = !$islen ? 0
+        : (T_string & $ctype) ? length($cval)
+        : ismap($cval) ? scalar(@{ _ownkeys($inj, $cval) })
+        : size($cval);
     my $inbound = $islen
         ? ($lo <= $len && (-1 == $hi || $len <= $hi))
         : $islike
@@ -3744,7 +3765,6 @@ sub select {
     my $results = [];
     my $meta = _mkmap();
     $meta->{ S_BEXACT() } = $JTRUE;
-    $meta->{ S_BKEY() } = $JTRUE;
     my $extra = jm(
         '$AND',  \&select_AND,
         '$OR',   \&select_OR,
@@ -3759,6 +3779,10 @@ sub select {
     _openquery($q);
     for my $child (@$children) {
         my $errs = [];
+
+        # The record whose $KEY is the tag, and no key of its own.
+        $meta->{ S_BKEY() } = $child;
+
         my $injdef = {
             errs  => $errs,
             meta  => $meta,
