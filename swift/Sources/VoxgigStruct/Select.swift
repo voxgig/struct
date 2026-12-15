@@ -178,6 +178,7 @@ public func select(_ children: Value, _ query: Value) -> Value {
   var results: [Value] = []
   let meta = VMap()
   meta.entries[S_BEXACT] = .bool(true)
+  meta.entries[S_BKEY] = .bool(true)
   let extra = VMap()
   extra.entries["$AND"] = .function(select_AND)
   extra.entries["$OR"] = .function(select_OR)
@@ -203,17 +204,26 @@ public func select(_ children: Value, _ query: Value) -> Value {
 
 // Open every map in a select query, so a child may hold keys the query does
 // not name, but leave a directive's literals as written: what $EXACT
-// compares, and the count or bound of $NOF, $LEN and $RANGE.
-private func _openquery(_ q: Value) {
+// compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+// maps $MATCH and $DEFS hold are not specs, though their members are.
+func _openquery(_ q: Value) {
   if ismap(q) {
     _setprop(q, .string(S_BOPEN), getprop(q, .string(S_BOPEN), .bool(true)))
     for key in keysof(q) {
-      _openquery(lookup(q, .string(key)))
+      let qval = lookup(q, .string(key))
+      let holder = ("`$MATCH`" == key || "`$DEFS`" == key) && ismap(qval)
+      if holder {
+        for hkey in keysof(qval) {
+          _openquery(lookup(qval, .string(hkey)))
+        }
+      } else {
+        _openquery(qval)
+      }
     }
   } else if case .list(let l) = q {
     let head = l.items.first?.asString ?? ""
     let exact = S_BEXACT == head
-    let bounded = ["`$NOF`", "`$LEN`", "`$RANGE`"].contains(head)
+    let bounded = ["`$NOF`", "`$LEN`", "`$RANGE`", "`$CONTAINS`"].contains(head)
     for (i, item) in l.items.enumerated() where 0 == i || !(exact || (bounded && 1 == i)) {
       _openquery(item)
     }

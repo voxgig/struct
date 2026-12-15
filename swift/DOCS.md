@@ -234,7 +234,8 @@ transform(.map([]), try JSON.parse(#"{"x":"`$APPLY`"}"#), inj)
 <!-- throws: invalid placement in parent map -->
 
 For more task recipes (`$EACH`, `$MERGE`, `$FORMAT`, `$NOF`, `$ALL`,
-`$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$EXACT`, `select` operators, …) see the
+`$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`, `$MATCH`, `$CONTAINS`, `$UNIQUE`,
+`$IF`, `$DEFS`, `$EXACT`, `select` operators, …) see the
 language-neutral [How-to guides](../DOCS.md#2-how-to-guides) — the spec
 syntax is identical; only the host literals differ.
 
@@ -357,10 +358,10 @@ pathological inputs (catastrophic backtracking; zero-width replace) are in
 [`../REGEX_PATHOLOGICAL.md`](../design/REGEX_PATHOLOGICAL.md).
 
 `$LIKE`, as a validate checker and as a select operator, matches with this
-engine and no options. A pattern therefore means what it means to ICU: one
-outside the subset, such as a lookahead, works here and not in every port, and
-the checker reports one that `re_compile` answers with `nil` as an invalid
-pattern.
+engine and no options, and so does each pattern of `$MATCH`. A pattern
+therefore means what it means to ICU: one outside the subset, such as a
+lookahead, works here and not in every port, and each checker reports one
+that `re_compile` answers with `nil` as an invalid pattern.
 
 ---
 
