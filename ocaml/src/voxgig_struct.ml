@@ -1653,7 +1653,7 @@ and validate_child inj _v _ref _store =
       (* validation reports the mismatch, once. *)
       Noval
     else begin
-      List.iter (fun ckey -> ignore (setprop parent (Str ckey) (clone childtm)); ignore (setprop keys (Num (float_of_int (size keys))) (Str ckey))) (keysof tval);
+      List.iter (fun ckey -> ignore (setprop parent (Str ckey) (clone childtm)); ignore (setprop keys (Num (float_of_int (size keys))) (Str ckey))) (ownkeys inj tval);
       ignore (delprop parent key); Noval
     end
   end else if inj.mode = m_val then begin
@@ -1692,7 +1692,7 @@ and validate_rest inj _v _ref _store =
            if not (List.mem (Str ckey) (match keys with List r -> !r | _ -> [])) then begin
              ignore (setprop parent (Str ckey) (clone resttm));
              ignore (setprop keys (Num (float_of_int (size keys))) (Str ckey))
-           end) (keysof tval));
+           end) (ownkeys inj tval));
     ignore (inj_setval inj Noval);
     Noval
   end else
@@ -1922,6 +1922,208 @@ and inrange bound v =
   (is_noval mn || num mn <= x) && (is_noval mx || x <= num mx)
   && (is_noval gt || num gt < x) && (is_noval lt || x < num lt)
 
+(* Every key of the data map is admitted by a spec: { `$KEYS`: spec }. *)
+and validate_keys inj _v _ref store =
+  let path = inj.path in
+  if inj.mode <> m_keypre then (push_err inj (keyonlymsg "$KEYS" path); Noval)
+  else begin
+    let keyspec = lookup_ inj.parent inj.key in
+    let tval = getprop inj.dparent (getelem path (Num (-2.0))) in
+    (if ismap tval then
+       List.iter (fun ckey ->
+           if not (admits (Str ckey) keyspec inj store) then
+             push_err inj ("Expected key " ^ ckey ^ " at field "
+                           ^ pathify ~startin:(Num 1.0) ~endin:(Num 1.0) path
+                           ^ " to match " ^ specdesc keyspec ^ "."))
+         (ownkeys inj tval));
+    ignore (inj_setval inj Noval);
+    Noval
+  end
+
+(* The unnamed keys a pattern finds: { `$MATCH`: { pattern: spec, ... } }.
+   Each gets a clone of its pattern's spec, or of every one that finds it under $ALL. *)
+and validate_match inj _v _ref _store =
+  let parent = inj.parent in let key = inj.key in let path = inj.path in let keys = inj.keys in
+  if inj.mode <> m_keypre then (push_err inj (keyonlymsg "$MATCH" path); Noval)
+  else begin
+    let matchtm = lookup_ parent key in
+    let tval = getprop inj.dparent (getelem path (Num (-2.0))) in
+    let field = "The $MATCH validator at field " ^ pathify ~startin:(Num 1.0) ~endin:(Num 1.0) path in
+    ignore (inj_setval inj Noval);
+    (* Patterns name keys, so the map is closed even when they find none. *)
+    (match inj.prior with Some prior -> prior.named <- true | None -> ());
+    (if not (ismap matchtm) then push_err inj (field ^ " must be a map of patterns.")
+     else begin
+       let rec compile likes = function
+         | [] -> Some (List.rev likes)
+         | pat :: pats ->
+           (match likere (Str pat) with
+            | None -> push_err inj (field ^ " has an invalid pattern: " ^ pat ^ "."); None
+            | Some like -> compile ((pat, like) :: likes) pats) in
+       match compile [] (keysof matchtm) with
+       | None -> ()
+       | Some likes ->
+         if ismap tval then
+           List.iter (fun ckey ->
+               if not (List.mem (Str ckey) (match keys with List r -> !r | _ -> [])) then begin
+                 let found = List.filter_map (fun (pat, like) ->
+                     if Vregex.test like ckey then Some (clone (lookup_ matchtm (Str pat))) else None) likes in
+                 if found <> [] then begin
+                   ignore (setprop parent (Str ckey)
+                             (match found with [one] -> one | _ -> lst (Str "`$ALL`" :: found)));
+                   ignore (setprop keys (Num (float_of_int (size keys))) (Str ckey))
+                 end
+               end) (ownkeys inj tval)
+     end);
+    Noval
+  end
+
+(* Definitions a $REF can name, which the data is never matched against:
+   { `$DEFS`: { name: spec, ... } }. *)
+and validate_defs inj _v _ref _store =
+  if inj.mode <> m_keypre then (push_err inj (keyonlymsg "$DEFS" inj.path); Noval)
+  else (ignore (inj_setval inj Noval); Noval)
+
+and keyonlymsg name path =
+  "The " ^ name ^ " validator at field " ^ pathify ~startin:(Num 1.0) path ^ " must be a key of a map."
+
+(* A spec as an error message shows it. *)
+and specdesc spec = replace_transform_names (stringify spec)
+
+(* The number of a list's items that a spec admits is within a count:
+   [`$CONTAINS`, count, spec], where the count is as for $NOF. *)
+and validate_contains inj _v _ref store = validateitems inj store "$CONTAINS"
+
+(* No two of a list's items are equal: [`$UNIQUE`]. With a key, no two of
+   its map items hold equal values there: [`$UNIQUE`, key]. *)
+and validate_unique inj _v _ref store = validateitems inj store "$UNIQUE"
+
+(* The list directives that read a list's items. *)
+and validateitems inj store name =
+  if inj.mode <> m_val then Noval
+  else if not (islist inj.parent) || inj.keyi <> 0 then begin
+    push_err inj ("The " ^ name ^ " validator at field " ^ pathify ~startin:(Num 1.0) ~endin:(Num 1.0) inj.path ^ " must be the first element of an array.");
+    Noval
+  end else begin
+    let parent = inj.parent in
+    let cval = slotval inj in
+    inj.keyi <- size inj.keys;
+    (* As for the counting directives: skip keeps inject off the detached list. *)
+    ignore (inj_setval ~ancestor:2 inj cval);
+    inj.path <- slice ~start:(Num (-1.0)) inj.path;
+    let field = "The " ^ name ^ " validator at field " ^ pathify ~startin:(Num 1.0) inj.path in
+    let nargs = size parent - 1 in
+    let contains = (name = "$CONTAINS") in
+    let arg = lookup_ parent (Num 1.0) in
+    let items = (match cval with List r -> Array.of_list !r | _ -> [||]) in
+    let numitems = Array.length items in
+    let lo, hi, countdesc =
+      if contains then nofcount arg (float_of_int numitems) else (0.0, 0.0, Some s_mt) in
+    let validarg =
+      if contains then countdesc <> None
+      else nargs = 0 || (match arg with Str s -> s <> s_mt | _ -> false) in
+    (if (if contains then nargs <> 2 else 1 < nargs) then
+       push_err inj (field ^ (if contains then " must have a count and one spec." else " must have at most one key."))
+     else if not validarg then
+       push_err inj (field ^ " has an invalid " ^ (if contains then "count" else "key") ^ ": " ^ stringify arg ^ ".")
+     else if not (islist cval) then
+       push_err inj (invalid_type_msg inj.path s_list (typify cval) cval "V0510")
+     else if contains then begin
+       let tval = lookup_ parent (Num 2.0) in
+       let admitted = ref 0.0 in
+       let ii = ref 0 in
+       (* Stop once the items left cannot change the verdict. *)
+       let decided () =
+         let left = float_of_int (numitems - !ii) in
+         hi < !admitted || !admitted +. left < lo || (lo <= !admitted && !admitted +. left <= hi) in
+       while !ii < numitems && not (decided ()) do
+         if admits items.(!ii) tval inj store then admitted := !admitted +. 1.0;
+         incr ii
+       done;
+       if !admitted < lo || hi < !admitted then begin
+         let needtype = "a list containing " ^ Option.value ~default:s_mt countdesc ^ " of " ^ specdesc tval in
+         push_err inj (invalid_type_msg inj.path needtype (typify cval) cval "V0520")
+       end
+     end else begin
+       (* The values to compare, and the item each came from. With a key, an item
+          that lacks it is not compared. *)
+       let ukey = if nargs = 0 then None else Some (js_string arg) in
+       let uvals = ref [] in
+       Array.iteri (fun i item ->
+           match ukey with
+           | None -> uvals := (i, item) :: !uvals
+           | Some k ->
+             if not (ismap item) then begin
+               let ipath = (match inj.path with List r -> lst (!r @ [Str (string_of_int i)]) | p -> p) in
+               push_err inj (invalid_type_msg ipath s_map (typify item) item "V0610")
+             end else begin
+               let uval = lookup_ item (Str k) in
+               if not (is_noval uval) then uvals := (i, uval) :: !uvals
+             end) items;
+       let uvals = Array.of_list (List.rev !uvals) in
+       try
+         for bi = 1 to Array.length uvals - 1 do
+           for ai = 0 to bi - 1 do
+             let (aitem, aval) = uvals.(ai) and (bitem, bval) = uvals.(bi) in
+             if deepequal aval bval then begin
+               push_err inj ("Expected unique " ^ Option.value ~default:"items" ukey
+                             ^ " at field " ^ pathify ~startin:(Num 1.0) inj.path
+                             ^ ", but " ^ string_of_int aitem ^ " and " ^ string_of_int bitem
+                             ^ " are both: " ^ stringify bval ^ ".");
+               raise Exit
+             end
+           done
+         done
+       with Exit -> ()
+     end);
+    skip
+  end
+
+(* The spec a condition picks: [`$IF`, cond, then, else?], then when the
+   condition admits the value. The condition is read as a select query is. *)
+and validate_if inj _v _ref store =
+  if inj.mode <> m_val then Noval
+  else if not (islist inj.parent) || inj.keyi <> 0 then begin
+    push_err inj ("The $IF validator at field " ^ pathify ~startin:(Num 1.0) ~endin:(Num 1.0) inj.path ^ " must be the first element of an array.");
+    Noval
+  end else begin
+    let parent = inj.parent in
+    let cval = slotval inj in
+    let nargs = size parent - 1 in
+    inj.keyi <- size inj.keys;
+    if nargs < 2 || 3 < nargs then begin
+      ignore (inj_setval ~ancestor:2 inj cval);
+      push_err inj ("The $IF validator at field " ^ pathify ~startin:(Num 1.0) ~endin:(Num 1.0) inj.path
+                    ^ " must have a condition, a spec, and at most one other spec.");
+      skip
+    end else begin
+      let admitted = admitsquery cval (lookup_ parent (Num 1.0)) inj store in
+      (* Without an else, a value the condition refuses stands as it is. *)
+      if not admitted && nargs = 2 then (ignore (inj_setval ~ancestor:2 inj cval); skip)
+      else begin
+        let branch = clone (lookup_ parent (Num (if admitted then 2.0 else 3.0))) in
+        (match inj.prior with
+         | Some prior ->
+           (* The branch takes this list's place and is validated there. Neither this
+              pass nor this element leaves a value for modify to check. *)
+           prior.modify <- None;
+           (match prior.prior with
+            | None ->
+              (* A root has no enclosing loop to inject the branch, so validate it here. *)
+              let vstore = merge ~maxdepth:(Num 1.0) (lst [empty_map (); store]) in
+              ignore (setprop vstore (Str s_dtop) cval);
+              let idef = { (default_injdef ()) with d_extra = vstore; d_errs = inj.errs; d_meta = inj.meta } in
+              let out = validate ~inj:(IDef idef) cval branch in
+              ignore (inj_setval ~ancestor:2 inj out)
+            | Some _ ->
+              ignore (inj_setval ~ancestor:2 inj branch);
+              prior.keyi <- prior.keyi - 1)
+         | None -> ());
+        skip
+      end
+    end
+  end
+
 (* The bounds of a $NOF count, and the words for it, which are absent when
    the count is invalid. Without a max, the bound is the number of specs. *)
 and nofcount count numtvals =
@@ -1953,15 +2155,31 @@ and nofcount count numtvals =
     end
   end
 
+(* The keys of a data map that are its own. The $KEY that select tags each
+   child with is not one of them, though a query can still name it. *)
+and ownkeys inj v =
+  let keys = keysof v in
+  if getprop inj.meta (Str s_bkey) = Bool true then List.filter (fun k -> k <> s_dkey) keys else keys
+
 (* A spec admits a value when validating the value against it finds no error
    and gives back the value as it is. *)
-and admits v spec inj store =
+and admits ?meta v spec inj store =
   let terrs = empty_list () in
   let vstore = merge ~maxdepth:(Num 1.0) (lst [empty_map (); store]) in
   ignore (setprop vstore (Str s_dtop) v);
-  let idef = { (default_injdef ()) with d_extra = vstore; d_errs = terrs; d_meta = inj.meta } in
+  let idef = { (default_injdef ()) with d_extra = vstore; d_errs = terrs;
+                                        d_meta = Option.value ~default:inj.meta meta } in
   let out = validate ~inj:(IDef idef) v spec in
   size terrs = 0 && keeps v out
+
+(* A condition admits a value as a select query would: its maps are open and
+   its literals are what the value has to equal. *)
+and admitsquery v cond inj store =
+  let query = clone cond in
+  openquery query;
+  let meta = merge ~maxdepth:(Num 1.0) (lst [empty_map (); inj.meta]) in
+  ignore (setprop meta (Str s_bexact) (Bool true));
+  admits ~meta v query inj store
 
 (* Every member v has is in out, unchanged. A member only out has is a
    default the spec supplied, and is ignored. *)
@@ -2013,9 +2231,12 @@ and checknames ?(last = false) spec store path errs =
       checknames (lookup_ spec (Num 1.0)) store (path @ [Num 1.0]) errs
     end else begin
       let restkey = "`$REST`" in
-      if ismap spec && not (is_noval (lookup_ spec (Str restkey)))
-         && not (is_noval (lookup_ spec (Str "`$CHILD`"))) then
-        push (restmsg (lst path) " cannot be used with $CHILD.");
+      if ismap spec && not (is_noval (lookup_ spec (Str "`$CHILD`"))) then begin
+        if not (is_noval (lookup_ spec (Str restkey))) then
+          push (restmsg (lst path) " cannot be used with $CHILD.");
+        if not (is_noval (lookup_ spec (Str "`$MATCH`"))) then
+          push ("The $MATCH validator at field " ^ pathify (lst path) ^ " cannot be used with $CHILD.")
+      end;
       let lastkey = if islist spec then Some (strkey ~key:(Num (float_of_int (size spec - 1))) ()) else None in
       List.iter (fun k ->
           if ismap spec && k <> restkey then checknames (Str k) store path errs;
@@ -2052,7 +2273,7 @@ and validation pval key parent inj =
         else if ismap cval then begin
           if not (ismap pval) then push_err inj (invalid_type_msg inj.path (typename ptype) ctype cval "V0020")
           else begin
-            let ckeys = keysof cval in
+            let ckeys = ownkeys inj cval in
             let pkeys = keysof pval in
             (* Only a spec written as {} is open, even if named keys resolved away. *)
             if (List.length pkeys > 0 || inj.named) && not (getprop pval (Str s_bopen) = Bool true) then begin
@@ -2111,6 +2332,12 @@ and validate ?(inj = INone) data spec =
   put "$RANGE" (Func validate_range);
   put "$LIKE" (Func validate_like);
   put "$REST" (Func validate_rest);
+  put "$KEYS" (Func validate_keys);
+  put "$MATCH" (Func validate_match);
+  put "$CONTAINS" (Func validate_contains);
+  put "$UNIQUE" (Func validate_unique);
+  put "$IF" (Func validate_if);
+  put "$DEFS" (Func validate_defs);
   let store = merge ~maxdepth:(Num 1.0) (lst [base; (if is_noval extra then empty_map () else extra); Map { entries = [(s_derrs, errs)] }]) in
   let meta = (match inj with IDef d when not (is_noval d.d_meta) -> d.d_meta | _ -> empty_map ()) in
   ignore (setprop meta (Str s_bexact) (getprop ~alt:(Bool false) meta (Str s_bexact)));
@@ -2223,7 +2450,10 @@ and select children query =
     openquery q;
     List.iter (fun child ->
         let errs = empty_list () in
-        let idef = { (default_injdef ()) with d_errs = errs; d_meta = (let m = empty_map () in ignore (setprop m (Str s_bexact) (Bool true)); m); d_extra = extra } in
+        let meta = empty_map () in
+        ignore (setprop meta (Str s_bexact) (Bool true));
+        ignore (setprop meta (Str s_bkey) (Bool true));
+        let idef = { (default_injdef ()) with d_errs = errs; d_meta = meta; d_extra = extra } in
         ignore (validate ~inj:(IDef idef) child (clone q));
         if size errs = 0 then ignore (setprop results (Num (float_of_int (size results))) child))
       (match children with List r -> !r | _ -> []);
@@ -2232,16 +2462,20 @@ and select children query =
 
 (* Open every map in a select query, so a child may hold keys the query does
    not name, but leave a directive's literals as written: what $EXACT
-   compares, and the count or bound of $NOF, $LEN and $RANGE. *)
+   compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+   maps $MATCH and $DEFS hold are not specs, though their members are. *)
 and openquery q =
   match q with
   | Map _ ->
     ignore (setprop q (Str s_bopen) (getprop ~alt:(Bool true) q (Str s_bopen)));
-    List.iter (fun (_, v) -> openquery v) (items_pairs q)
+    List.iter (fun (k, v) ->
+        if (k = "`$MATCH`" || k = "`$DEFS`") && ismap v then
+          List.iter (fun (_, hv) -> openquery hv) (items_pairs v)
+        else openquery v) (items_pairs q)
   | List r ->
     let head = lookup_ q (Num 0.0) in
     let exact = (head = Str s_bexact) in
-    let bounded = List.mem head [Str "`$NOF`"; Str "`$LEN`"; Str "`$RANGE`"] in
+    let bounded = List.mem head [Str "`$NOF`"; Str "`$LEN`"; Str "`$RANGE`"; Str "`$CONTAINS`"] in
     List.iteri (fun i v -> if i = 0 || not (exact || (bounded && i = 1)) then openquery v) !r
   | _ -> ()
 

@@ -107,6 +107,26 @@ validate (Num 42.0)
 validate (Str "ABC-12")
   (jt [Str "`$LIKE`"; Str "^[A-Z]{3}-[0-9]+$"; Str "`$STRING`"])  (* ABC-12 *)
 
+(* validate: `$KEYS` checks every key name, `$MATCH` the keys a pattern finds *)
+validate (jm [Str "name"; Str "Ada"; Str "last_seen"; Num 3.0])
+  (jm [Str "`$KEYS`"; jt [Str "`$LIKE`"; Str "^[a-z_]+$"]])  (* {last_seen:3,name:Ada} *)
+validate (jm [Str "id"; Num 1.0; Str "x-trace"; Str "abc"])
+  (jm [Str "id"; Str "`$INTEGER`"; Str "`$MATCH`"; jm [Str "^x-"; Str "`$STRING`"]])
+  (* {id:1,x-trace:abc} *)
+
+(* validate: `$CONTAINS` counts the items a spec admits, `$UNIQUE` refuses repeats *)
+validate (jt [Num 1.0; Str "a"])
+  (jt [Str "`$CONTAINS`"; jm [Str "min"; Num 1.0]; Str "`$STRING`"])  (* [1,a] *)
+validate (jt [jm [Str "id"; Num 1.0]; jm [Str "id"; Num 2.0]])
+  (jt [Str "`$UNIQUE`"; Str "id"])  (* [{id:1},{id:2}] *)
+
+(* validate: `$IF` picks a spec by a condition read as a select query *)
+validate (jm [Str "kind"; Str "card"; Str "number"; Str "4242"])
+  (jt [Str "`$IF`"; jm [Str "kind"; Str "card"];
+       jm [Str "kind"; Str "`$STRING`"; Str "number"; Str "`$STRING`"];
+       jm [Str "kind"; Str "`$STRING`"; Str "iban"; Str "`$STRING`"]])
+  (* {kind:card,number:4242} *)
+
 (* select: MongoDB-style query over children *)
 select (jt [jm [Str "a"; Num 1.0]; jm [Str "a"; Num 2.0]])
        (jm [Str "a"; jm [Str "`$GT`"; Num 1.0]])             (* [{$KEY:1,a:2}] *)
@@ -133,6 +153,38 @@ That engine reads a malformed pattern leniently rather than rejecting it: an
 unclosed `(` or `[` runs to the end of the pattern, and a stray `)` ends it.
 So a `$LIKE` pattern is invalid only when it is not a `Str`, or when a
 repetition count is too large for an `int`.
+
+`` Str "`$KEYS`" `` is a key of a map spec, and every key name of the data map
+must be a `Str` its spec admits: with the preceding spec, a key `X-Id` fails
+with `Expected key X-Id at field <root> to match [like,^[a-z_]+$].` It
+neither opens nor closes the map. `` Str "`$MATCH`" `` maps a pattern to a
+spec, and the value of each key the spec does not name must satisfy the spec
+of every pattern that finds the key. Its patterns compile in the same engine
+as `$LIKE`, which reads a malformed pattern the same lenient way. A map spec with
+`$MATCH` stays closed to any other key unless `$OPEN` or `$REST` opens it, so
+`{id:1,note:hi}` fails with `Unexpected keys at field <root>: note`.
+
+`` Str "`$CONTAINS`" `` leads a list with a count written as for `$NOF` and one
+spec, and holds when the value is a `List` and the number of its items that
+spec admits is within the count; it fills no defaults in the items.
+`` Str "`$UNIQUE`" `` holds when no two items are equal by the JSON equality
+`$EXACT` uses, or, with a key, when no two `Map` items hold equal values at
+that key: `["a","b","a"]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` An item that
+lacks the key is not compared, while a stored `Null` is.
+
+`` Str "`$IF`" `` takes a condition, a spec, and an optional third spec. The
+condition is read as a `select` query (its maps are open and a literal means
+equals), and the value is validated against the second item when the
+condition admits it, else against the third. The chosen spec stands in place
+of the directive, so the preceding example fails for `{kind:card}` with
+`Expected field number to be string, but found no value.` Without a third
+spec, a value the condition refuses stands as it is.
+
+`` Str "`$DEFS`" `` is a key of a map spec holding specs for `$REF` to name,
+and the data is never matched against it. A reference names a definition by
+its path, backticks included, as in `` jt [Str "`$REF`"; Str "`$DEFS`.node"] ``,
+and a definition may refer to itself.
 
 ## Testing
 
