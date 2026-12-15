@@ -48,45 +48,45 @@ allocates:
 out = Voxgig.Struct.scope(fn -> Voxgig.Struct.transform(data, spec) end)
 ```
 
-A scope owns the rows allocated in this process while it is the innermost
-one. When the function returns, the scope deletes the rows its result does
-not reach and passes the rest, under the same handles, to the scope around
-it; with none around it they stay for the life of the VM. The walk from the
-result follows nodes, lists, tuples, maps, structs, and the values a
-function captured. A write into a node the scope does not own keeps what
-the write reaches at once, so a node stored into an older node survives the
-scope under its own handle, and another process never reads a handle the
-scope still means to free. Scopes nest, and nothing changes for code that
-opens none.
+A scope owns the rows allocated while it is the innermost one, and every row
+records its owner, so any process can read it. When the function returns,
+the scope deletes the rows its result does not reach and passes the rest,
+under the same handles, to the scope around it; with none around it they
+stay for the life of the VM. The walk from the result follows nodes, lists,
+tuples, maps, structs, and the values a function captured. A row refers only
+to rows of its own scope, of a scope around it, or kept for good: a write
+that would break that, from any process, first moves what it reaches to the
+written row's owner, or keeps it for good where the two owners are unrelated.
+So a node stored into an older node survives the scope under its own handle.
+Scopes nest. A program that opens no scope pays nothing for them, and while
+any scope is open a process outside every scope still pays the check on
+each write.
 
-If the function raises, throws, or exits, its rows pass to the scope around
-it, which frees them unless its own result reaches them; with no scope
-around it they stay.
+If the function raises, throws, or exits, the scope frees exactly as it does
+on a return, walking the reason and the stack trace in place of the result:
+a node the exception holds survives, and the rest is freed.
 
-Three calls cover a handle that leaves the heap's view:
+Two calls let a helper process share a scope, and one keeps a handle:
 
-- `keep(value)` keeps every row `value` reaches for the life of the VM. Call
-  it before putting a node in the process dictionary, an Agent, another
-  table, or a message to another process.
-- `scope_handoff(fun)` runs `fun` in a scope and returns `{result, handoff}`:
-  the rows the result reaches belong to no scope in this process.
-- `adopt(handoff)` makes those rows part of this process's innermost scope.
-  A helper process returns `{result, handoff}` as its last act, and the
-  process that started it adopts the handoff. Rows that are handed off and
-  never adopted stay for the life of the VM.
+- `scope_token()` names the scopes open in this process.
+- `scope_join(token, fun)` runs `fun` in another process as part of those
+  scopes: what it allocates belongs to the innermost one, which frees it,
+  even if the helper is killed half way.
+- `keep(value)` keeps every row `value` reaches for the life of the VM.
 
 ```elixir
-{res, handoff} = Task.await(Task.async(fn -> S.scope_handoff(fn -> S.transform(data, spec) end) end))
-S.adopt(handoff)
+S.scope(fn ->
+  token = S.scope_token()
+  Task.await(Task.async(fn -> S.scope_join(token, fn -> S.transform(data, spec) end) end))
+end)
 ```
 
-Three limits remain. A scope keeps only what its result and the writes made
-in this process reach, so a node passed to another process by any route but
-the heap needs `keep/1` first. A helper process must stop using its result
-once it hands it off, because the adopting scope frees what its own result
-no longer reaches. A helper's write into a node it did not allocate keeps
-what the write reaches for the life of the VM, since the helper cannot know
-which scope, if any, owns that node.
+Two limits remain. A joined helper must have finished, or been killed,
+before the scope it joined ends; one still running after that reads freed
+rows. A scope keeps only what reaches it through the heap or its result, so
+a node put anywhere else, in the process dictionary, an Agent, another
+table, or a message that outlives the scope, needs `keep/1` before the scope
+ends.
 
 ### `nil`: undefined vs JSON null
 
@@ -130,7 +130,8 @@ to the canonical export list:
 - **Condensed structures:** `condense`, `condenseview`, `expand`,
   `iscondensed`.
 - **Heap:** `scope`, which frees the heap rows a block allocates, with
-  `keep`, `scope_handoff` and `adopt` for a handle that leaves the heap.
+  `scope_token` and `scope_join` for a helper process, and `keep` for a
+  handle held outside the heap.
 - **Builders / markers:** `jm`, `jt`, `skip/0`, `delete/0`, `noarg/0`, the
   `t_*` type constants and `m_keypre` / `m_keypost` / `m_val`.
 

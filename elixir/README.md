@@ -67,8 +67,8 @@ out = S.scope(fn -> S.transform(data, spec) end)
 ```
 
 A node held outside the heap, in a process dictionary, an Agent, or a message
-to another process, needs `keep/1` before the scope ends, and a helper
-process hands its result over with `scope_handoff/1` and `adopt/1`; see
+that outlives the scope, needs `keep/1` before the scope ends, and a helper
+process joins the scope with `scope_token/0` and `scope_join/2`; see
 [`DOCS.md`](./DOCS.md).
 
 ## API
@@ -82,8 +82,8 @@ keysof merge pad pathify select setpath setprop size slice strkey stringify
 transform typify typename validate walk re_compile re_find re_find_all
 re_replace re_test re_escape jm jt check_placement injector_args inject_child
 condense condenseview expand iscondensed`, plus `scope`, which frees the heap
-rows a block allocates, and `keep`, `scope_handoff` and `adopt`, for a handle
-held outside the heap or allocated by another process.
+rows a block allocates, `scope_token` and `scope_join`, for a helper process,
+and `keep`, for a handle held outside the heap.
 
 See [`DOCS.md`](./DOCS.md) for the full guide and
 [the language-neutral docs](../DOCS.md) for concepts and examples.

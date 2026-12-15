@@ -740,34 +740,109 @@ defmodule Runner do
       ]
     end)
 
-    checks("scope-handoff-adopt", fn ->
-      helper = fn ->
-        # A raise in the task would take the runner down with it.
-        Task.await(Task.async(fn ->
-          try do
-            S.scope_handoff(fn -> m.(["x", m.(["y", 1])]) end)
-          rescue
-            e -> {:raised, e}
-          end
-        end))
-      end
+    rows = fn -> :ets.info(:vox_struct_heap, :size) end
+    owned = fn -> :ets.info(:vox_struct_scope_index, :size) end
 
-      adopted = fn ->
-        {res, handed} = helper.()
-        S.adopt(handed)
-        S.getpath(res, "x.y") == 1
-      end
+    # A raise in a helper would take the runner down with it.
+    helper = fn fun ->
+      Task.await(Task.async(fn ->
+        try do
+          fun.()
+        rescue
+          e -> {:raised, e}
+        end
+      end))
+    end
 
-      S.scope(adopted)
-      warm = heap.()
-      resolved = Enum.all?(1..n, fn _ -> S.scope(adopted) end)
-      after_adopted = heap.()
-      Enum.each(1..n, fn _ -> S.scope(fn -> helper.() && :ok end) end)
+    checks("scope-helper-write", fn ->
+      older = m.([])
+
+      S.scope(fn ->
+        node = m.(["a", 1])
+        helper.(fn -> S.scope(fn -> S.setprop(older, "k", node) && :ok end) end)
+        Process.put(:scope_unwritten, m.(["a", 2]))
+        :ok
+      end)
 
       [
-        {"a handed-off result resolves", resolved},
-        {"adopted rows are freed with the adopting scope", after_adopted == warm},
-        {"rows handed off and never adopted are kept", heap.() > after_adopted}
+        {"a node a helper's own scope wrote into an older node resolves",
+         S.getpath(older, "k.a") == 1},
+        {"the scope frees the node no write reached", gone?.(Process.get(:scope_unwritten))}
+      ]
+    end)
+
+    killed = fn join? ->
+      parent = self()
+
+      S.scope(fn ->
+        token = S.scope_token()
+
+        pid =
+          spawn(fn ->
+            run = fn ->
+              Enum.each(1..50, fn i -> m.(["i", i]) end)
+              send(parent, :allocated)
+              receive do: (:never -> :ok)
+            end
+
+            if join?, do: S.scope_join(token, run), else: S.scope(run)
+          end)
+
+        receive do
+          :allocated -> :ok
+        after
+          2_000 -> :ok
+        end
+
+        Process.exit(pid, :kill)
+        :ok
+      end)
+    end
+
+    checks("scope-join-killed", fn ->
+      killed.(true)
+      before = rows.()
+      Enum.each(1..20, fn _ -> killed.(true) end)
+      joined_rows = rows.()
+      joined_owned = owned.()
+      Enum.each(1..20, fn _ -> killed.(false) end)
+
+      [
+        {"a joined helper killed mid-allocation leaves no row", joined_rows == before},
+        {"and no index entry", joined_owned == 0},
+        {"a killed helper that did not join leaves its rows", rows.() > joined_rows}
+      ]
+    end)
+
+    checks("scope-join-own-node", fn ->
+      older = m.([])
+      parent = self()
+
+      out =
+        S.scope(fn ->
+          token = S.scope_token()
+          mine = m.(["c", 1])
+
+          helper.(fn ->
+            S.scope_join(token, fn ->
+              S.setprop(older, "k", m.(["b", 1]))
+              S.setprop(older, "p", mine)
+              send(parent, {:lost, m.(["b", 2])})
+              m.(["b", 3])
+            end)
+          end)
+        end)
+
+      [
+        {"a joined helper's node stored into an older node resolves", S.getpath(older, "k.b") == 1},
+        {"the parent's node a joined helper stored resolves", S.getpath(older, "p.c") == 1},
+        {"a joined helper's result resolves", S.getprop(out, "b") == 3},
+        {"the joined scope frees the helper's unreached node",
+         (receive do
+            {:lost, node} -> gone?.(node)
+          after
+            2_000 -> false
+          end)}
       ]
     end)
 
@@ -784,22 +859,31 @@ defmodule Runner do
       ]
     end)
 
-    checks("scope-raise-passes-out", fn ->
-      raising = fn ->
+    checks("scope-raise-frees", fn ->
+      raising = fn scoped? ->
         try do
-          S.scope(fn -> calls.() && raise(%RuntimeError{message: m.(["why", "x"])}) end)
+          body = fn -> calls.() && raise(%RuntimeError{message: m.(["why", "x"])}) end
+          if scoped?, do: S.scope(body), else: body.()
         rescue
           e -> S.getprop(e.message, "why")
         end
       end
 
-      S.scope(raising)
+      raising.(true)
+      before = rows.()
+      caught = Enum.all?(1..n, fn _ -> raising.(true) == "x" end)
+      scoped = rows.() - before
+      Enum.each(1..n, fn _ -> raising.(false) end)
+
+      S.scope(fn -> raising.(true) end)
       warm = heap.()
-      caught = Enum.all?(1..n, fn _ -> S.scope(raising) == "x" end)
+      Enum.each(1..n, fn _ -> S.scope(fn -> raising.(true) end) end)
 
       [
         {"an error's node resolves where it is caught", caught},
-        {"the enclosing scope frees what a raising scope allocated", heap.() == warm}
+        {"a raising scope keeps only the error's node, one row a call", scoped == n},
+        {"the same calls unscoped keep far more", rows.() - before - scoped > 10 * n},
+        {"an enclosing scope frees the error's node too", heap.() == warm}
       ]
     end)
   end
