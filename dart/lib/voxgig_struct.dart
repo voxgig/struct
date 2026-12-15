@@ -2360,7 +2360,11 @@ dynamic _validatebound(Inj inj, dynamic store, String name) {
     return SKIP;
   }
 
-  var len = islen ? (cval is String ? cval.runes.length : size(cval)) : 0;
+  var len = islen
+      ? (cval is String
+          ? cval.runes.length
+          : size(ismap(cval) ? _ownkeys(inj, cval) : cval))
+      : 0;
   var inbound = islen
       ? lo <= len && (hi == -1 || len <= hi)
       : islike
@@ -3118,22 +3122,33 @@ void _setslot(Inj inj, dynamic val, bool has) {
   }
 }
 
-// The keys of a data map that are its own. The $KEY that select tags each
-// child with is not one of them, though a query can still name it.
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
 List<String> _ownkeys(Inj inj, dynamic val) {
   var keys = keysof(val);
-  return true == getprop(inj.meta, S_BKEY)
+  return _tagged(inj.meta, val)
       ? keys.where((k) => S_DKEY != k).toList()
       : keys;
 }
 
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+bool _tagged(dynamic meta, dynamic val) {
+  var record = getprop(meta, S_BKEY);
+  return record != null &&
+      haskey(val, S_DKEY) &&
+      (identical(val, record) || veq(val, record));
+}
+
 // Every member val has is in out, unchanged, compared as JSON by veq. A member
-// only out has is a default the spec supplied, and is ignored.
-bool _keeps(dynamic val, dynamic out) {
+// only out has is a default the spec supplied, and is ignored. So is the tag
+// of a tagged record, which a closed spec passes over and does not give back.
+bool _keeps(dynamic val, dynamic out, [bool tagged = false]) {
   if (!isnode(val) || islist(val) != islist(out) || !isnode(out)) {
     return veq(val, out);
   }
   for (var k in keysof(val)) {
+    if (tagged && S_DKEY == k) continue;
     if (!_has(out, k) || !_keeps(_lookup(val, k), _lookup(out, k))) {
       return false;
     }
@@ -3151,9 +3166,10 @@ bool _admits(dynamic val, bool has, dynamic spec, Inj inj, dynamic store,
   var terrs = <dynamic>[];
   var vstore = merge([<String, dynamic>{}, store], 1);
   setprop(vstore, S_DTOP, tval);
-  var out = validate(
-      tval, spec, {'extra': vstore, 'errs': terrs, 'meta': meta ?? inj.meta});
-  return size(terrs) == 0 && (!has || _keeps(val, out));
+  var vmeta = meta ?? inj.meta;
+  var out =
+      validate(tval, spec, {'extra': vstore, 'errs': terrs, 'meta': vmeta});
+  return size(terrs) == 0 && (!has || _keeps(val, out, _tagged(vmeta, val)));
 }
 
 // A condition admits a value as a select query would: its maps are open and
@@ -3402,11 +3418,16 @@ dynamic select(dynamic children0, dynamic query) {
   };
   var q = clone(query);
   _openquery(q);
+  var meta = <String, dynamic>{S_BEXACT: true};
   for (var child in (children as List)) {
     var errs = <dynamic>[];
+
+    // The record whose $KEY is the tag, and no key of its own.
+    meta[S_BKEY] = child;
+
     var injdef = {
       'errs': errs,
-      'meta': <String, dynamic>{S_BEXACT: true, S_BKEY: true},
+      'meta': meta,
       'extra': extra,
     };
     validate(child, clone(q), injdef);
