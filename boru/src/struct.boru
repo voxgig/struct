@@ -3401,12 +3401,25 @@ def vgl-deepequal fn [[i:Integer aks:Any bks:Any a:Any b:Any] [Boolean] [
   ]
 ]]
 
+# A value is the record select tagged when it equals the one meta holds.
+# No part of a record equals the whole, so a map inside it never is.
+def vgi-tagged fn [[meta:Any val:Any] [Boolean] [
+  def record (vg-getprop meta "`$KEY`" vg-noarg)
+  if (record is None) [false] [
+    if (vg-haskey val "$KEY") [
+      def r (vgi-deepequal val record)
+      r
+    ] [false]
+  ]
+]]
+
 # Every member val has is in out, unchanged. A member only out has is a
-# default the spec supplied, and is ignored.
-def vgi-keeps fn [[val:Any vout:Any] [Boolean] [
+# default the spec supplied, and is ignored. So is the tag of a tagged
+# record, which a closed spec passes over and does not give back.
+def vgi-keeps fn [[val:Any vout:Any tagged:Boolean] [Boolean] [
   if (vg-bit (BinUtil.bor vg-t-list vg-t-map) (vg-typify val)) [
     if (((vg-islist val) eq (vg-islist vout)) and (vg-isnode vout)) [
-      def r (vgl-keeps 0 (vg-keysof val) val vout)
+      def r (vgl-keeps 0 (vg-keysof val) val vout tagged)
       r
     ] [
       def r (vgi-deepequal val vout)
@@ -3417,14 +3430,21 @@ def vgi-keeps fn [[val:Any vout:Any] [Boolean] [
     r
   ]
 ]]
-def vgl-keeps fn [[i:Integer ks:Any val:Any vout:Any] [Boolean] [
+def vgl-keeps fn [[i:Integer ks:Any val:Any vout:Any tagged:Boolean] [Boolean] [
   if (i gte (size ks)) [true] [
     def k (ks get i)
-    if (vgi-haslit vout k) [
-      if (vgi-keeps (vgi-raw val k) (vgi-raw vout k)) [
-        def r (vgl-keeps (i add 1) ks val vout)
-        r
-      ] [false]
+    def skip (if tagged [k eq "$KEY"] [false])
+    def kept (
+      if skip [true] [
+        if (vgi-haslit vout k) [
+          def r (vgi-keeps (vgi-raw val k) (vgi-raw vout k) false)
+          r
+        ] [false]
+      ]
+    )
+    if kept [
+      def r (vgl-keeps (i add 1) ks val vout tagged)
+      r
     ] [false]
   ]
 ]]
@@ -3444,11 +3464,12 @@ def vgi-admits fn [[val:Any held:Boolean spec:Any inj:Any store:Any meta:Any] [B
   def idf (flex {})
   (idf set "extra" vstore) drop
   (idf set "errs" terrs) drop
-  (idf set "meta" (if (vg-is-noarg meta) [inj get "meta"] [meta])) drop
+  def vmeta (if (vg-is-noarg meta) [inj get "meta"] [meta])
+  (idf set "meta" vmeta) drop
   def vout (vg-validate val spec idf)
   if ((vgz terrs) gt 0) [false] [
     if held [
-      def r (vgi-keeps val vout)
+      def r (vgi-keeps val vout (vgi-tagged vmeta val))
       r
     ] [true]
   ]
@@ -3468,11 +3489,11 @@ def vgi-admitsquery fn [[val:Any held:Boolean cond:Any inj:Any store:Any] [Boole
   r
 ]]
 
-# The keys of a data map that are its own. The $KEY that select tags each
-# child with is not one of them, though a query can still name it.
+# The keys of a data map that are its own. The $KEY that select tags a
+# record with is not one of the record's, though a query can still name it.
 def vgi-ownkeys fn [[inj:Any val:Any] [Any] [
   def ks (vg-keysof val)
-  if ((vg-getprop (inj get "meta") "`$KEY`" vg-noarg) eq true) [
+  if (vgi-tagged (inj get "meta") val) [
     def r (vgl-ownkeys 0 ks (flex []))
     r
   ] [ks]
@@ -3764,10 +3785,12 @@ def vgi-inrange fn [[bnd:Any v:Any] [Boolean] [
 ]]
 
 # A value of a bounded type within its valid bound, or found by its pattern.
-def vgi-inbound fn [[cval:Any islen:Boolean islike:Boolean bnd:Any likere:Any bounds:Any] [Boolean] [
+def vgi-inbound fn [[inj:Any cval:Any islen:Boolean islike:Boolean bnd:Any likere:Any bounds:Any] [Boolean] [
   def r (
     if islen [
-      def blen (if (cval is String) [vgi-codepoints cval] [vgz cval])
+      def blen (if (cval is String) [vgi-codepoints cval] [
+        if (vg-ismap cval) [vgz (vgi-ownkeys inj cval)] [vgz cval]
+      ])
       def lo (bounds get 0)
       def hi (bounds get 1)
       def ok ((lo lte blen) and ((hi eq -1) or (blen lte hi)))
@@ -3796,7 +3819,7 @@ def vgi-checkbound fn [[inj:Any store:Any cval:Any held:Boolean spec:Any nargs:I
         def m2 (vgi-invalid-type-msg (inj get "path") needtype ctype cval)
         m2
       ] [
-        if (vgi-inbound cval islen islike bnd likere bounds) [none] [
+        if (vgi-inbound inj cval islen islike bnd likere bounds) [none] [
           def p1 (if ((vgz (inj get "path")) gt 1) [""] ["value "])
           def need (StringUtil.concat [p1 (bounds get 2)])
           def m3 (vgi-invalid-type-msg (inj get "path") need ctype cval)
@@ -4747,13 +4770,12 @@ def vgl-openquery-map fn [[i:Integer ks:Any q:Any] [Any] [
   ]
 ]]
 
-def vgl-select-match fn [[i:Integer kids:Any q:Any results:Any] [Any] [
+def vgl-select-match fn [[i:Integer kids:Any q:Any meta:Any results:Any] [Any] [
   if (i gte (size kids)) [results] [
     def child (kids get i)
     def errs (flex [])
-    def meta (flex {})
-    (vg-setprop meta "`$EXACT`" true) drop
-    (vg-setprop meta "`$KEY`" true) drop
+    # The record whose $KEY is the tag, and no key of its own.
+    (vg-setprop meta "`$KEY`" child) drop
     def extra (do {
       "$AND": (vg-s-and-box)
       "$OR": (vg-s-or-box)
@@ -4770,7 +4792,7 @@ def vgl-select-match fn [[i:Integer kids:Any q:Any results:Any] [Any] [
     (idf set "extra" extra) drop
     (vg-validate child (vg-clone q) idf) drop
     if ((vgz errs) eq 0) [(append [child] results) drop none] [none] drop
-    def r (vgl-select-match (i add 1) kids q results)
+    def r (vgl-select-match (i add 1) kids q meta results)
     r
   ]
 ]]
@@ -4781,7 +4803,9 @@ def vg-select fn [[children:Any query:Any] [Any] [
     def kids (vgl-select-kids 0 prs (vg-islist children) (flex []))
     def q (vg-clone query)
     (vgi-openquery q) drop
-    def results (vgl-select-match 0 kids q (flex []))
+    def meta (flex {})
+    (vg-setprop meta "`$EXACT`" true) drop
+    def results (vgl-select-match 0 kids q meta (flex []))
     results
   ]
 ]]
