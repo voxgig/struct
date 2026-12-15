@@ -4310,6 +4310,9 @@ func _validatebound(inj *Injection, store any, name string) any {
 	inbound := false
 	if islen {
 		length := Size(cval)
+		if IsMap(cval) {
+			length = len(_ownkeys(inj, cval))
+		}
 		if s, ok := cval.(string); ok {
 			length = utf8.RuneCountInString(s)
 		}
@@ -4935,7 +4938,7 @@ var select_AND Injector = func(
 		for _, term := range termList {
 			terrs := ListRefCreate[any]()
 			vstoreMap, _ := vstore.(map[string]any)
-			validateCollectExact(point, term, vstoreMap, terrs)
+			validateCollectExact(point, term, vstoreMap, terrs, inj.Meta[S_BKEY])
 			if 0 != len(terrs.List) {
 				inj.Errs.Append("AND:" + Pathify(ppath) + S_VIZ +
 					Stringify(point) + " fail:" + Stringify(terms))
@@ -4971,7 +4974,7 @@ var select_OR Injector = func(
 		for _, term := range termList {
 			terrs := ListRefCreate[any]()
 			vstoreMap, _ := vstore.(map[string]any)
-			validateCollectExact(point, term, vstoreMap, terrs)
+			validateCollectExact(point, term, vstoreMap, terrs, inj.Meta[S_BKEY])
 			if 0 == len(terrs.List) {
 				if len(pathList) >= 2 {
 					gkey := pathList[len(pathList)-2]
@@ -5006,7 +5009,7 @@ var select_NOT Injector = func(
 
 		terrs := ListRefCreate[any]()
 		vstoreMap, _ := vstore.(map[string]any)
-		validateCollectExact(point, term, vstoreMap, terrs)
+		validateCollectExact(point, term, vstoreMap, terrs, inj.Meta[S_BKEY])
 
 		if 0 == len(terrs.List) {
 			inj.Errs.Append("NOT:" + Pathify(ppath) + S_VIZ +
@@ -5096,6 +5099,7 @@ func validateCollectExact(
 	spec any,
 	extra map[string]any,
 	collecterrs *ListRef[any],
+	record any,
 ) {
 	errs := collecterrs
 	if nil == errs {
@@ -5159,7 +5163,7 @@ func validateCollectExact(
 		return
 	}
 
-	meta := map[string]any{S_BEXACT: true, S_BKEY: true}
+	meta := map[string]any{S_BEXACT: true, S_BKEY: record}
 	TransformModifyHandler(data, spec, store, makeValidation(true), _validatehandler, errs, meta)
 }
 
@@ -5216,7 +5220,8 @@ func Select(children any, query any) []any {
 
 	for _, child := range childList {
 		errs := ListRefCreate[any]()
-		validateCollectExact(child, Clone(q), extra, errs)
+		// The record whose $KEY is the tag, and no key of its own.
+		validateCollectExact(child, Clone(q), extra, errs, child)
 		if 0 == len(errs.List) {
 			results = append(results, child)
 		}
@@ -5943,8 +5948,9 @@ func _deepequal(a any, b any) bool {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-func _keeps(val any, out any) bool {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+func _keeps(val any, out any, tagged ...bool) bool {
 	if NOVAL == val {
 		return true
 	}
@@ -5953,8 +5959,9 @@ func _keeps(val any, out any) bool {
 		return _deepequal(val, out)
 	}
 
+	skiptag := 0 < len(tagged) && tagged[0]
 	for _, k := range KeysOf(val) {
-		if !_keeps(_lookup(val, k), _lookup(out, k)) {
+		if (!skiptag || S_DKEY != k) && !_keeps(_lookup(val, k), _lookup(out, k)) {
 			return false
 		}
 	}
@@ -5962,14 +5969,21 @@ func _keeps(val any, out any) bool {
 	return true
 }
 
-// The keys of a data map that are its own. The $KEY that select tags each
-// child with is not one of them, though a query can still name it.
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
 func _ownkeys(inj *Injection, val any) []string {
 	keys := KeysOf(val)
-	if tagged, _ := inj.Meta[S_BKEY].(bool); tagged {
+	if _tagged(inj.Meta, val) {
 		return slices.DeleteFunc(keys, func(k string) bool { return S_DKEY == k })
 	}
 	return keys
+}
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+func _tagged(meta map[string]any, val any) bool {
+	record := meta[S_BKEY]
+	return nil != record && HasKey(val, S_DKEY) && _deepequal(val, record)
 }
 
 // A spec admits a value when validating the value against it finds no error
@@ -5994,7 +6008,7 @@ func _admits(val any, spec any, inj *Injection, store any, meta ...map[string]an
 
 	out, _ := Validate(val, spec, &Injection{Extra: vstore, Errs: terrs})
 
-	return 0 == len(terrs.List) && _keeps(val, out)
+	return 0 == len(terrs.List) && _keeps(val, out, _tagged(vmeta, val))
 }
 
 // A condition admits a value as a select query would: its maps are open and
