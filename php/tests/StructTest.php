@@ -1334,6 +1334,60 @@ class StructTest extends TestCase
         );
     }
 
+    public function testValidateKeys(): void
+    {
+        $this->testSet(
+            $this->testSpec->validate->keys,
+            fn($vin) => Struct::validate(self::vin($vin, 'data'), self::vin($vin, 'spec')),
+            ['null' => false]
+        );
+    }
+
+    public function testValidateMatch(): void
+    {
+        $this->testSet(
+            $this->testSpec->validate->match,
+            fn($vin) => Struct::validate(self::vin($vin, 'data'), self::vin($vin, 'spec')),
+            ['null' => false]
+        );
+    }
+
+    public function testValidateContains(): void
+    {
+        $this->testSet(
+            $this->testSpec->validate->contains,
+            fn($vin) => Struct::validate(self::vin($vin, 'data'), self::vin($vin, 'spec')),
+            ['null' => false]
+        );
+    }
+
+    public function testValidateUnique(): void
+    {
+        $this->testSet(
+            $this->testSpec->validate->unique,
+            fn($vin) => Struct::validate(self::vin($vin, 'data'), self::vin($vin, 'spec')),
+            ['null' => false]
+        );
+    }
+
+    public function testValidateIf(): void
+    {
+        $this->testSet(
+            $this->testSpec->validate->if,
+            fn($vin) => Struct::validate(self::vin($vin, 'data'), self::vin($vin, 'spec')),
+            ['null' => false]
+        );
+    }
+
+    public function testValidateDefs(): void
+    {
+        $this->testSet(
+            $this->testSpec->validate->defs,
+            fn($vin) => Struct::validate(self::vin($vin, 'data'), self::vin($vin, 'spec')),
+            ['null' => false]
+        );
+    }
+
     public function testValidateUnknown(): void
     {
         $this->testSet(
