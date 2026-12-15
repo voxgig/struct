@@ -435,6 +435,12 @@ void runAll(o.RunPack pack, dynamic spec) {
     'range',
     'like',
     'rest',
+    'keys',
+    'match',
+    'contains',
+    'unique',
+    'if',
+    'defs',
     'unknown'
   ]) {
     rs('validate.$gn', s.getprop(validates, gn),
