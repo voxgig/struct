@@ -27,6 +27,9 @@ defmodule Voxgig.Struct do
 
   @heap :vox_struct_heap
   @heap_owner :vox_struct_heap_owner
+  @index :vox_struct_scope_index
+  @scope_key :vox_struct_scope
+  @open_key {__MODULE__, :open_scopes}
 
   # A named ETS table is owned by the process that created it and dies with
   # that process. The values here are HANDLES into it - {:vmap, id} - and they
@@ -45,7 +48,7 @@ defmodule Voxgig.Struct do
   # The table is therefore owned by a dedicated process that never exits, and
   # every id stays valid for the life of the VM.
   defp ensure_heap do
-    case :ets.whereis(@heap) do
+    case :ets.whereis(@index) do
       :undefined -> start_heap()
       _ -> :ok
     end
@@ -64,15 +67,19 @@ defmodule Voxgig.Struct do
         end
 
       if owner do
-        case :ets.whereis(@heap) do
-          :undefined -> :ets.new(@heap, [:set, :public, :named_table])
-          _ -> :ok
-        end
+        if :ets.whereis(@heap) == :undefined,
+          do: :ets.new(@heap, [:set, :public, :named_table])
+
+        if :persistent_term.get(@open_key, nil) == nil,
+          do: :persistent_term.put(@open_key, :counters.new(1, [:atomics]))
+
+        if :ets.whereis(@index) == :undefined,
+          do: :ets.new(@index, [:ordered_set, :public, :named_table])
       end
 
       send(caller, :vox_heap_ready)
 
-      # Hold the table for the life of the VM. This process does nothing else.
+      # Hold the tables for the life of the VM. This process does nothing else.
       if owner, do: Process.sleep(:infinity)
     end)
 
@@ -86,11 +93,11 @@ defmodule Voxgig.Struct do
   end
 
   # The loser of a registration race reports ready before the winner has
-  # necessarily reached :ets.new, so wait on the table, not on the message.
+  # necessarily created the tables, so wait on the last one it creates.
   defp await_heap(0), do: :ok
 
   defp await_heap(n) do
-    case :ets.whereis(@heap) do
+    case :ets.whereis(@index) do
       :undefined ->
         Process.sleep(1)
         await_heap(n - 1)
@@ -100,11 +107,27 @@ defmodule Voxgig.Struct do
     end
   end
 
+  # A row is {id, contents, owner}: owner is the ref of the scope that frees it,
+  # or nil for a row kept for good. The index lists each scope's rows as
+  # {{ref, id}}, written before the row, so a process killed between the two
+  # leaves an entry with no row rather than a row no scope will free.
   defp alloc(contents) do
     ensure_heap()
     id = :erlang.unique_integer([:positive, :monotonic])
-    :ets.insert(@heap, {id, contents})
-    scope_note(:new, id)
+
+    case Process.get(@scope_key) do
+      [ref | _] = stack ->
+        :ets.insert(@index, {{ref, id}})
+        :ets.insert(@heap, {id, contents, ref})
+        reown(contents, ref, stack)
+
+      _ ->
+        :ets.insert(@heap, {id, contents, nil})
+
+        if :counters.get(:persistent_term.get(@open_key), 1) > 0,
+          do: reown(contents, nil, [])
+    end
+
     id
   end
 
@@ -116,120 +139,200 @@ defmodule Voxgig.Struct do
     ensure_heap()
 
     case :ets.lookup(@heap, id) do
-      [{_, c}] -> c
+      [{_, c, _}] -> c
       _ -> nil
     end
   end
 
-  defp hset(id, contents) do
+  # A process with no scope open skips the ownership check, here and in
+  # alloc, while no process anywhere has one open: the whole cost to a program
+  # that uses none.
+  # `added` is what the write puts in that the row did not hold before: the
+  # rest already obeys the row's owner, so only it is checked.
+  defp hset(id, contents, added) do
     ensure_heap()
-    :ets.insert(@heap, {id, contents})
-    scope_note(:set, id)
+
+    case Process.get(@scope_key) do
+      [_ | _] = stack ->
+        scope_written(id, added, stack)
+        hput(id, contents)
+
+      _ ->
+        if :counters.get(:persistent_term.get(@open_key), 1) > 0 do
+          scope_written(id, added, [])
+          hput(id, contents)
+        else
+          # With no scope open anywhere, every row is kept for good.
+          :ets.insert(@heap, {id, contents, nil})
+        end
+    end
+  end
+
+  # A write to a freed row keeps what it writes rather than losing it.
+  defp hput(id, contents) do
+    :ets.update_element(@heap, id, {2, contents}) or
+      :ets.insert(@heap, {id, contents, nil})
   end
 
   # ---------------------------------------------------------------------------
-  # Scope: frees the heap rows a block allocates
+  # Scope: frees the heap rows a block allocates and nothing reaches
   # ---------------------------------------------------------------------------
 
-  # The heap never frees a row on its own, because a handle may be held
-  # anywhere. scope/1 frees the rows fun allocates, in this process, once it
-  # returns. The result is copied out first, and so is anything fun wrote
-  # into an older node, so no handle that survives the scope names a freed
-  # row. Scopes nest; a copy made on leaving one belongs to the one outside.
-  # A function value that captured a node is not copied, and if fun raises
-  # nothing is freed.
-  @scope_key :vox_struct_scope
-
+  # A scope owns the rows allocated while it is innermost, and a row refers
+  # only to rows of its own owner, of a scope enclosing it, or kept for good.
+  # A write that would break that moves the rows it reaches to the written
+  # row's owner first. At the end, the rows the result reaches pass to the
+  # enclosing scope, ids unchanged, and the rest are deleted.
   def scope(fun) when is_function(fun, 0) do
     ensure_heap()
+    ref = make_ref()
     outer = Process.get(@scope_key, [])
-    Process.put(@scope_key, [{MapSet.new(), MapSet.new()} | outer])
+    open = :persistent_term.get(@open_key)
+    Process.put(@scope_key, [ref | outer])
+    :counters.add(open, 1, 1)
 
-    {created, touched, result} =
-      try do
-        result = fun.()
-        [{created, touched} | _] = Process.get(@scope_key)
-        {created, touched, result}
-      after
-        Process.put(@scope_key, outer)
-      end
-
-    {result, memo} = scope_copy(result, created, %{})
-
-    Enum.reduce(touched, memo, fn id, memo ->
-      if MapSet.member?(created, id) do
-        memo
-      else
-        {contents, memo} = scope_copy(hget(id), created, memo)
-        hset(id, contents)
-        memo
-      end
-    end)
-
-    Enum.each(created, fn id -> :ets.delete(@heap, id) end)
-    result
+    try do
+      fun.()
+    catch
+      kind, reason ->
+        stacktrace = __STACKTRACE__
+        scope_end(ref, outer, {reason, stacktrace})
+        :erlang.raise(kind, reason, stacktrace)
+    else
+      result ->
+        scope_end(ref, outer, result)
+        result
+    after
+      Process.put(@scope_key, outer)
+      :counters.sub(open, 1, 1)
+    end
   end
 
-  defp scope_note(kind, id) do
-    case Process.get(@scope_key) do
-      [{created, touched} | rest] ->
-        entry =
-          if :new == kind,
-            do: {MapSet.put(created, id), touched},
-            else: {created, MapSet.put(touched, id)}
+  # The scopes open in this process, for a helper process to join.
+  def scope_token, do: {:vox_scope, Process.get(@scope_key, [])}
 
-        Process.put(@scope_key, [entry | rest])
+  # Runs fun with the scopes of the process that made the token: what it
+  # allocates belongs to that process's innermost scope, which frees it. The
+  # helper must have finished, or been killed, before that scope ends.
+  def scope_join({:vox_scope, stack}, fun) when is_function(fun, 0) do
+    ensure_heap()
+    saved = Process.get(@scope_key)
+    Process.put(@scope_key, stack)
+
+    try do
+      fun.()
+    after
+      if saved == nil, do: Process.delete(@scope_key), else: Process.put(@scope_key, saved)
+    end
+  end
+
+  # Every row the value reaches is kept for the life of the VM. For a handle
+  # held outside the heap: a process dictionary, an Agent, another table.
+  def keep(value) do
+    ensure_heap()
+    reown(value, nil, [])
+    value
+  end
+
+  defp scope_end(ref, outer, value) do
+    reown_from(value, ref, List.first(outer))
+
+    for {{_, id}} <- :ets.match_object(@index, {{ref, :_}}) do
+      :ets.select_delete(@heap, [{{id, :_, ref}, [], [true]}])
+    end
+
+    :ets.match_delete(@index, {{ref, :_}})
+  end
+
+  defp scope_written(id, added, stack) do
+    case owner(id) do
+      {:ok, target} -> reown(added, target, stack)
+      # hput brings the row back kept for good.
+      :none -> reown(added, nil, stack)
+    end
+  end
+
+  defp owner(id) do
+    {:ok, :ets.lookup_element(@heap, id, 3)}
+  rescue
+    ArgumentError -> :none
+  end
+
+  # Moves every row the value reaches whose owner may end before `target` to
+  # `target`, or keeps it for good where the two owners cannot be ordered.
+  defp reown({tag, id}, target, stack) when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
+    with {:ok, owner} <- owner(id),
+         false <- outlives(owner, target, stack) do
+      new = if owner in stack and target in stack, do: target, else: nil
+      set_owner(id, owner, new)
+      reown(hget(id), new, stack)
+    else
+      _ -> :ok
+    end
+  end
+
+  defp reown([h | t], target, stack) do
+    reown(h, target, stack)
+    reown(t, target, stack)
+  end
+
+  defp reown(tuple, target, stack) when is_tuple(tuple),
+    do: reown(Tuple.to_list(tuple), target, stack)
+
+  defp reown(value, target, stack) when is_map(value) or is_function(value),
+    do: reown(terms(value), target, stack)
+
+  defp reown(_other, _target, _stack), do: :ok
+
+  defp outlives(nil, _target, _stack), do: true
+  defp outlives(owner, owner, _stack), do: true
+  defp outlives(_owner, nil, _stack), do: false
+
+  defp outlives(owner, target, stack) do
+    case Enum.find(stack, &(&1 == owner or &1 == target)) do
+      ^target -> owner in stack
+      _ -> false
+    end
+  end
+
+  # Passes the rows `from` owns that the value reaches to `to`.
+  defp reown_from({tag, id}, from, to) when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
+    case owner(id) do
+      {:ok, ^from} ->
+        set_owner(id, from, to)
+        reown_from(hget(id), from, to)
 
       _ ->
         :ok
     end
   end
 
-  # A node created in the scope gets a new row, made before its contents are
-  # copied so that a cycle finds it in memo.
-  defp scope_copy({tag, id} = node, created, memo)
-       when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
-    cond do
-      not MapSet.member?(created, id) ->
-        {node, memo}
-
-      Map.has_key?(memo, id) ->
-        {Map.fetch!(memo, id), memo}
-
-      true ->
-        copy = {tag, alloc(nil)}
-        {contents, memo} = scope_copy(hget(id), created, Map.put(memo, id, copy))
-        hset(elem(copy, 1), contents)
-        {copy, memo}
-    end
+  defp reown_from([h | t], from, to) do
+    reown_from(h, from, to)
+    reown_from(t, from, to)
   end
 
-  defp scope_copy(list, created, memo) when is_list(list) do
-    scope_copy_list(list, created, memo, [])
+  defp reown_from(tuple, from, to) when is_tuple(tuple),
+    do: reown_from(Tuple.to_list(tuple), from, to)
+
+  defp reown_from(value, from, to) when is_map(value) or is_function(value),
+    do: reown_from(terms(value), from, to)
+
+  defp reown_from(_other, _from, _to), do: :ok
+
+  defp set_owner(id, old, new) do
+    if new != nil, do: :ets.insert(@index, {{new, id}})
+    :ets.update_element(@heap, id, {3, new})
+    if old != nil, do: :ets.delete(@index, {old, id})
   end
 
-  defp scope_copy(tuple, created, memo) when is_tuple(tuple) do
-    {items, memo} = scope_copy(Tuple.to_list(tuple), created, memo)
-    {List.to_tuple(items), memo}
-  end
+  # The values inside a map, a struct included, or a function's captured
+  # environment.
+  defp terms(map) when is_map(map), do: Map.to_list(map)
 
-  defp scope_copy(map, created, memo) when is_map(map) and not is_struct(map) do
-    {pairs, memo} = scope_copy(Map.to_list(map), created, memo)
-    {Map.new(pairs), memo}
-  end
-
-  defp scope_copy(other, _created, memo), do: {other, memo}
-
-  defp scope_copy_list([h | t], created, memo, acc) do
-    {h, memo} = scope_copy(h, created, memo)
-    scope_copy_list(t, created, memo, [h | acc])
-  end
-
-  defp scope_copy_list([], _created, memo, acc), do: {:lists.reverse(acc), memo}
-
-  defp scope_copy_list(tail, created, memo, acc) do
-    {tail, memo} = scope_copy(tail, created, memo)
-    {:lists.reverse(acc, tail), memo}
+  defp terms(fun) do
+    {:env, env} = :erlang.fun_info(fun, :env)
+    env
   end
 
   defp vmap_new(pairs), do: {:vmap, alloc(pairs)}
@@ -238,16 +341,16 @@ defmodule Voxgig.Struct do
   defp empty_list, do: vlist_new([])
 
   defp map_pairs({:vmap, id}), do: hget(id)
-  defp map_set_pairs({:vmap, id}, pairs), do: hset(id, pairs)
+  defp map_set_pairs({:vmap, id}, pairs, added), do: hset(id, pairs, added)
   defp list_items({:vlist, id}), do: hget(id)
-  defp list_set_items({:vlist, id}, items), do: hset(id, items)
+  defp list_set_items({:vlist, id}, items, added), do: hset(id, items, added)
 
   # Injection cell
   defp vinj_new(fields), do: {:vinj, alloc(fields)}
   defp ig({:vinj, id}, k), do: Map.get(hget(id), k)
 
   defp is_({:vinj, id}, k, v) do
-    hset(id, Map.put(hget(id), k, v))
+    hset(id, Map.put(hget(id), k, v), v)
     v
   end
 
@@ -659,7 +762,7 @@ defmodule Voxgig.Struct do
       ismap(parent) ->
         pairs = map_pairs(parent)
         if condensedpairs_(pairs), do: raise(Voxgig.Struct.Error, message: @condense_immutable)
-        map_set_pairs(parent, omap_put(pairs, mapkey(key), val))
+        map_set_pairs(parent, omap_put(pairs, mapkey(key), val), val)
         parent
 
       islist(parent) ->
@@ -681,7 +784,7 @@ defmodule Voxgig.Struct do
                   [val | items]
               end
 
-            list_set_items(parent, new)
+            list_set_items(parent, new, val)
             parent
         end
 
@@ -698,7 +801,7 @@ defmodule Voxgig.Struct do
       ismap(parent) ->
         pairs = map_pairs(parent)
         if condensedpairs_(pairs), do: raise(Voxgig.Struct.Error, message: @condense_immutable)
-        map_set_pairs(parent, omap_del(pairs, mapkey(key)))
+        map_set_pairs(parent, omap_del(pairs, mapkey(key)), [])
         parent
 
       islist(parent) ->
@@ -708,7 +811,7 @@ defmodule Voxgig.Struct do
 
           ki ->
             items = list_items(parent)
-            if ki >= 0 and ki < length(items), do: list_set_items(parent, List.delete_at(items, ki))
+            if ki >= 0 and ki < length(items), do: list_set_items(parent, List.delete_at(items, ki), [])
             parent
         end
 
@@ -779,14 +882,14 @@ defmodule Voxgig.Struct do
         cond do
           islist(val) ->
             sub = Enum.slice(list_items(val), s, e - s)
-            if mutate, do: (list_set_items(val, sub); val), else: vlist_new(sub)
+            if mutate, do: (list_set_items(val, sub, []); val), else: vlist_new(sub)
 
           true ->
             binary_part(val, s, e - s)
         end
       else
         cond do
-          islist(val) -> if mutate, do: (list_set_items(val, []); val), else: empty_list()
+          islist(val) -> if mutate, do: (list_set_items(val, [], []); val), else: empty_list()
           true -> @s_mt
         end
       end
@@ -1722,7 +1825,7 @@ defmodule Voxgig.Struct do
             end
 
           inject_loop(inj, val, store, nodekeys, 0)
-          if islist(val), do: list_set_items(val, Enum.reject(list_items(val), &is_skip/1))
+          if islist(val), do: list_set_items(val, Enum.reject(list_items(val), &is_skip/1), [])
           val
 
         is_binary(val) ->
@@ -2470,7 +2573,7 @@ defmodule Voxgig.Struct do
             nil
 
           ig(inj, :dparent) == nil ->
-            list_set_items(parent, [])
+            list_set_items(parent, [], [])
             nil
 
           not islist(ig(inj, :dparent)) ->
@@ -2480,7 +2583,7 @@ defmodule Voxgig.Struct do
           true ->
             Enum.each(items_pairs(ig(inj, :dparent)), fn {k, _} -> setprop(parent, k, clone(childtm)) end)
             n = size(ig(inj, :dparent))
-            list_set_items(parent, Enum.take(list_items(parent), n))
+            list_set_items(parent, Enum.take(list_items(parent), n), [])
 
             # NOTE: modifying inj! This extends the child value loop in inject
             # to cover every cloned child.
@@ -3926,7 +4029,8 @@ defmodule Voxgig.Struct do
       k0 = Enum.at(kv, i)
       k = cond do; k0 == nil -> "null"; is_binary(k0) -> k0; true -> stringify(k0) end
       # Written directly, as canonical's jm assigns: a builder never refuses a condensed shape.
-      map_set_pairs(m, omap_put(map_pairs(m), k, if(i + 1 < n, do: Enum.at(kv, i + 1), else: nil)))
+      v = if i + 1 < n, do: Enum.at(kv, i + 1), else: nil
+      map_set_pairs(m, omap_put(map_pairs(m), k, v), v)
       jm_loop(m, kv, n, i + 2)
     end
   end

@@ -48,15 +48,54 @@ allocates:
 out = Voxgig.Struct.scope(fn -> Voxgig.Struct.transform(data, spec) end)
 ```
 
-When the function returns, the rows it allocated in this process are
-deleted, apart from what the result still needs: a node result is copied
-into new rows first, and so is any node the function wrote into a node made
-before the scope. Every handle that outlives the scope therefore still
-resolves. Scopes nest, and nothing changes for code that opens none.
+A scope owns the rows allocated while it is the innermost one, and every row
+records its owner, so any process can read it. When the function returns,
+the scope deletes the rows its result does not reach and passes the rest,
+under the same handles, to the scope around it; with none around it they
+stay for the life of the VM. The walk from the result follows nodes, lists,
+tuples, maps, structs, and the values a function captured. A row refers only
+to rows of its own scope, of a scope around it, or kept for good: a write
+that would break that, from any process, first moves what it reaches to the
+written row's owner, or keeps it for good where the two owners are unrelated.
+So a node stored into an older node survives the scope under its own handle.
+Scopes nest. A program that opens no scope pays nothing for them, and while
+any scope is open a process outside every scope still pays the check on
+each write.
 
-Two limits apply. A function value that captured a node made inside the
-scope keeps the old handle, which no longer resolves. If the function
-raises, nothing is freed.
+If the function raises, throws, or exits, the scope frees exactly as it does
+on a return, walking the reason and the stack trace in place of the result:
+a node the exception holds survives, and the rest is freed.
+
+Two calls let a helper process share a scope, and one keeps a handle:
+
+- `scope_token()` names the scopes open in this process.
+- `scope_join(token, fun)` runs `fun` in another process as part of those
+  scopes: what it allocates belongs to the innermost one, which frees it,
+  even if the helper is killed half way.
+- `keep(value)` keeps every row `value` reaches for the life of the VM.
+
+```elixir
+S.scope(fn ->
+  token = S.scope_token()
+  Task.await(Task.async(fn -> S.scope_join(token, fn -> S.transform(data, spec) end) end))
+end)
+```
+
+Four limits remain:
+
+- A joined helper must have finished, or been killed, before the scope it
+  joined ends; one still running after that reads freed rows.
+- A scope keeps only what reaches it through the heap or its result, so a
+  node put anywhere else, in the process dictionary, an Agent, another
+  table, or a message that outlives the scope, needs `keep/1` before the
+  scope ends.
+- A process killed while inside `scope` leaves that scope's rows in place,
+  and the count of open scopes stays raised, so from then on every process
+  outside a scope pays the ownership check on each write: a `setprop`
+  measured on OTP 25 took about 820 nanoseconds rather than 440. Nothing is
+  freed early.
+- A helper that joins with a token whose scopes have ended allocates rows
+  that are never freed.
 
 ### `nil`: undefined vs JSON null
 
@@ -99,7 +138,9 @@ to the canonical export list:
   injector helpers `check_placement`, `injector_args`, `inject_child`.
 - **Condensed structures:** `condense`, `condenseview`, `expand`,
   `iscondensed`.
-- **Heap:** `scope`, which frees the heap rows a block allocates.
+- **Heap:** `scope`, which frees the heap rows a block allocates, with
+  `scope_token` and `scope_join` for a helper process, and `keep` for a
+  handle held outside the heap.
 - **Builders / markers:** `jm`, `jt`, `skip/0`, `delete/0`, `noarg/0`, the
   `t_*` type constants and `m_keypre` / `m_keypost` / `m_val`.
 
