@@ -1617,7 +1617,8 @@ function transform(
           (a, n) => (n[0].startsWith(S_DS) ? (extraTransforms[n[0]] = n[1]) : (a[n[0]] = n[1]), a),
           {},
         )
-  const dataClone = merge([isempty(extraData) ? NONE : clone(extraData), clone(data)])
+  // Without extra data the clone is already a private copy, so no merge.
+  const dataClone = isempty(extraData) ? clone(data) : merge([clone(extraData), clone(data)])
   // Define a top level store that provides transform operations.
   const store = merge(
     [

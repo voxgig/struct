@@ -3374,9 +3374,12 @@ func TransformModifyHandler(
 		}
 	}
 
+	// Without extra data the clone is already a private copy, so no merge.
 	var dataClone any
 	if data == nil {
 		dataClone = nil
+	} else if 0 == len(extraData) {
+		dataClone = CloneFlags(data, wrapFlags)
 	} else {
 		dataClone = Merge([]any{
 			CloneFlags(extraData, wrapFlags),
@@ -3468,11 +3471,16 @@ func transformModifyCore(
 		data = map[string]any{}
 	}
 
-	// Merge extraData + data, clone+wrap in one pass
-	dataClone := Merge([]any{
-		CloneFlags(extraData, wrapFlags),
-		CloneFlags(data, wrapFlags),
-	})
+	// Without extra data the clone is already a private copy, so no merge.
+	var dataClone any
+	if 0 == len(extraData) {
+		dataClone = CloneFlags(data, wrapFlags)
+	} else {
+		dataClone = Merge([]any{
+			CloneFlags(extraData, wrapFlags),
+			CloneFlags(data, wrapFlags),
+		})
+	}
 
 	// Collect errors from transform operations
 	errs := ListRefCreate[any]()

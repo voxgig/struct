@@ -2718,8 +2718,9 @@ partial def transform (data spec : Value) (inj : InjArg := .inone) : SIO Value :
         let _ ← setprop extraTransforms (.str k) v
       else
         let _ ← setprop extraData (.str k) v
-  let edPart ← if (← isempty extraData) then pure Value.noval else clone extraData
-  let dataClone ← merge (← newList #[edPart, ← clone data])
+  -- Without extra data the clone is already a private copy, so no merge.
+  let dataClone ← if (← isempty extraData) then clone data
+    else merge (← newList #[← clone extraData, ← clone data])
   let store ← emptyMap
   let put (k : String) (v : Value) : SIO Unit := do
     let _ ← setprop store (.str k) v

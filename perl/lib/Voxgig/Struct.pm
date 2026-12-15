@@ -2376,10 +2376,10 @@ sub transform {
             }
         }
     }
-    my $dataClone = merge([
-        (defined $extraData && !isempty($extraData)) ? clone($extraData) : NONE(),
-        clone($data),
-    ]);
+    # Without extra data the clone is already a private copy, so no merge.
+    my $dataClone = (defined $extraData && !isempty($extraData))
+        ? merge([ clone($extraData), clone($data) ])
+        : clone($data);
     my $base_store = jm(
         S_DTOP, $dataClone,
         '$SPEC', sub { $origspec },

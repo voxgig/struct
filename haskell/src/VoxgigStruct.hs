@@ -1984,10 +1984,11 @@ transform injarg dat spec0 = do
     ps <- itemsPairs extra
     forM_ ps $ \(k, vv) -> if s_ds `isPrefixOf` k then setprop extraTransforms (VStr k) vv >> return () else setprop extraData (VStr k) vv >> return ()
   edEmpty <- isempty extraData
-  ec <- if edEmpty then return VNoval else clone extraData
   dc <- clone dat
-  ls <- mkList [ec, dc]
-  dataClone <- merge ls
+  -- Without extra data the clone is already a private copy, so no merge.
+  dataClone <- if edEmpty then return dc else do
+    ec <- clone extraData
+    merge =<< mkList [ec, dc]
   store <- emptyMap
   let put k vv = setprop store (VStr k) vv >> return ()
   put s_dtop dataClone

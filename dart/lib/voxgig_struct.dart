@@ -1901,8 +1901,10 @@ dynamic transform(dynamic data, dynamic spec0, [dynamic injdef]) {
       }
     }
   }
-  var dataClone =
-      merge([isempty(extraData) ? null : clone(extraData), clone(data)]);
+  // Without extra data the clone is already a private copy, so no merge.
+  var dataClone = isempty(extraData)
+      ? clone(data)
+      : merge([clone(extraData), clone(data)]);
   var store = <String, dynamic>{};
   store[S_DTOP] = dataClone;
   store[S_DSPEC] = ([a, b, c, d]) => origspec;

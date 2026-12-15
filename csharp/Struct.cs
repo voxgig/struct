@@ -2794,12 +2794,10 @@ namespace Voxgig.Struct
                 }
             }
 
-            // Merge extra data + source data (match TS: clone(data), no default map when data is null).
-            object? dataClone = Merge(new List<object?>
-            {
-                IsEmpty(extraData) ? null : Clone(extraData),
-                Clone(data),
-            });
+            // Without extra data the clone is already a private copy, so no merge.
+            object? dataClone = IsEmpty(extraData)
+                ? Clone(data)
+                : Merge(new List<object?> { Clone(extraData), Clone(data) });
 
             // Build the transform store.
             var store = new Dictionary<string, object?>

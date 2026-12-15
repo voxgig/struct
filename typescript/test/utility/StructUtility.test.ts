@@ -815,6 +815,27 @@ describe('StructUtility', async () => {
     deepEqual(transform(test.in.data, test.in.spec), test.out)
   })
 
+  test('transform-copies-data-once', async () => {
+    const { transform } = struct
+    const data = { once$: { a: 1, b: [2, 3] } }
+    const keys = Object.keys
+    let walked = 0
+    Object.keys = (o: any) => (null != o && 'once$' in o && walked++, keys(o))
+    try {
+      // Without extra data, nothing walks a copy of the data to merge it.
+      deepEqual(transform(data, { x: '`once$.b`' }), { x: [2, 3] })
+      equal(walked, 0)
+
+      deepEqual(transform(data, { x: '`once$.a`', y: '`z`' }, { extra: { z: 4 } }), {
+        x: 1,
+        y: 4,
+      })
+      equal(0 < walked, true)
+    } finally {
+      Object.keys = keys
+    }
+  })
+
   test('transform-paths', async () => {
     await runset(spec.transform.paths, (vin: any) => struct.transform(vin.data, vin.spec))
   })

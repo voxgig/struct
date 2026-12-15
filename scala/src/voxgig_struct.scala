@@ -1513,7 +1513,10 @@ object struct {
     if (!isNoval(extra)) itemsPairs(extra).foreach { case (k, v) =>
       if (startsWith(k, S_DS)) setprop(extraTransforms, VStr(k), v) else setprop(extraData, VStr(k), v)
     }
-    val dataClone = merge(mkList(Seq(if (isempty(extraData)) Noval else clone(extraData), clone(data))))
+    // Without extra data the clone is already a private copy, so no merge.
+    val dataClone =
+      if (isempty(extraData)) clone(data)
+      else merge(mkList(Seq(clone(extraData), clone(data))))
     val store = emptyMap()
     def put(k: String, v: Value): Unit = setprop(store, VStr(k), v)
     put(S_DTOP, dataClone)

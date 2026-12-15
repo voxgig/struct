@@ -2594,11 +2594,14 @@ class Struct
             }
         }
 
-        // 3) build the combined store
-        $dataClone = self::merge([
-            self::cloneWrap($extraData),
-            self::cloneWrap($data),
-        ]);
+        // 3) build the combined store; without extra data the clone is
+        //    already a private copy, so no merge.
+        $dataClone = empty($extraData)
+            ? self::cloneWrap($data)
+            : self::merge([
+                self::cloneWrap($extraData),
+                self::cloneWrap($data),
+            ]);
 
         $store = (object) array_merge(
             [

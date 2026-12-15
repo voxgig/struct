@@ -2232,7 +2232,12 @@ defmodule Voxgig.Struct do
       end)
     end
 
-    data_clone = merge(vlist_new([if(isempty(extra_data), do: nil, else: clone(extra_data)), clone(data)]))
+    # Without extra data the clone is already a private copy, so no merge.
+    data_clone =
+      if isempty(extra_data),
+        do: clone(data),
+        else: merge(vlist_new([clone(extra_data), clone(data)]))
+
     store = empty_map()
     setprop(store, @s_dtop, data_clone)
     setprop(store, @s_dspec, fn _i, _v, _r, _s -> origspec end)

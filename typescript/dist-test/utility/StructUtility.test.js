@@ -635,6 +635,26 @@ const { equal, deepEqual, throws } = node_assert_1.default;
         const test = clone(spec.transform.basic);
         deepEqual(transform(test.in.data, test.in.spec), test.out);
     });
+    (0, node_test_1.test)('transform-copies-data-once', async () => {
+        const { transform } = struct;
+        const data = { once$: { a: 1, b: [2, 3] } };
+        const keys = Object.keys;
+        let walked = 0;
+        Object.keys = (o) => (null != o && 'once$' in o && walked++, keys(o));
+        try {
+            // Without extra data, nothing walks a copy of the data to merge it.
+            deepEqual(transform(data, { x: '`once$.b`' }), { x: [2, 3] });
+            equal(walked, 0);
+            deepEqual(transform(data, { x: '`once$.a`', y: '`z`' }, { extra: { z: 4 } }), {
+                x: 1,
+                y: 4,
+            });
+            equal(0 < walked, true);
+        }
+        finally {
+            Object.keys = keys;
+        }
+    });
     (0, node_test_1.test)('transform-paths', async () => {
         await runset(spec.transform.paths, (vin) => struct.transform(vin.data, vin.spec));
     });
