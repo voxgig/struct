@@ -31,8 +31,8 @@ make test        # the smoke and regex tests, the shared corpus, the client test
 make smoke       # just the smoke test
 make regex       # just the regex engine's own checks
 make corpus      # just the corpus driver
-make sanitize    # build + run with ASan + UBSan (memory-only; leaks reported)
-make check_leak  # build + run under valgrind
+make sanitize    # build + run with ASan + UBSan; fails on a leak on Linux
+make check_leak  # build + run under valgrind; fails on a leak
 ```
 
 Set `OMNI_HOME` if the checkout is somewhere else. Only the tests need it —
@@ -744,8 +744,7 @@ make clean      # remove built binaries and omni's objects
 
 ## Known issues
 
-- The corpus run reports leaks under AddressSanitizer. Tests all pass;
-  leaks are limited to top-level per-iteration `voxgig_select` /
-  `voxgig_validate` store maps. None of the leaks indicate use-after-free
-  or double-free — only forgotten `voxgig_release` calls in the
-  higher-level helpers.
+- The corpus run is leak-free under AddressSanitizer with leak detection
+  on, and valgrind reports nothing lost. Valgrind does list a few blocks as
+  still reachable at exit: the compiled regular expressions the library
+  caches in static variables and reuses for the life of the process.

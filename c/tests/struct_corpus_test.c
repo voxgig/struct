@@ -455,6 +455,7 @@ static voxgig_value* walk_depth_cb(voxgig_value* key, voxgig_value* val, voxgig_
       st->cur = child;
     } else {
       voxgig_setprop(st->cur, key, child);
+      voxgig_release(child);
       st->cur = child;
     }
   } else {
@@ -781,14 +782,18 @@ static void modify_nullmark(voxgig_value* val, voxgig_value* key, voxgig_value* 
 
   const char* text = voxgig_as_string(val);
   if (0 == strcmp(text, OMNI_NULLMARK)) {
-    voxgig_setprop(parent, key, voxgig_new_null());
+    voxgig_value* nv = voxgig_new_null();
+    voxgig_setprop(parent, key, nv);
+    voxgig_release(nv);
     return;
   }
   if (NULL == strstr(text, OMNI_NULLMARK))
     return;
 
   char* replaced = str_replace_all(text, OMNI_NULLMARK, "null");
-  voxgig_setprop(parent, key, voxgig_new_string(replaced));
+  voxgig_value* sv = voxgig_new_string(replaced);
+  voxgig_setprop(parent, key, sv);
+  voxgig_release(sv);
   free(replaced);
 }
 
@@ -1058,7 +1063,9 @@ static void modify_prefix(voxgig_value* val, voxgig_value* key, voxgig_value* pa
   prefixed[0] = '@';
   memcpy(prefixed + 1, text ? text : "", len);
   prefixed[len + 1] = '\0';
-  voxgig_setprop(parent, key, voxgig_new_string_take(prefixed, len + 1));
+  voxgig_value* sv = voxgig_new_string_take(prefixed, len + 1);
+  voxgig_setprop(parent, key, sv);
+  voxgig_release(sv);
 }
 
 static voxgig_value* subj_transform_modify(voxgig_value* in, char** err, void* ud) {
@@ -1139,8 +1146,10 @@ static voxgig_value* walk_copy_cb(voxgig_value* key, voxgig_value* val, voxgig_v
   size_t depth = (size_t)voxgig_size(path);
   voxgig_list* cur = voxgig_as_list(st->cur);
 
-  voxgig_value* child = voxgig_retain(val);
-  if (voxgig_isnode(val)) {
+  voxgig_value* child = NULL;
+  if (!voxgig_isnode(val)) {
+    child = voxgig_retain(val);
+  } else {
     child = voxgig_ismap(val) ? voxgig_new_map() : voxgig_new_list();
     while (voxgig_list_len(cur) <= depth)
       voxgig_list_push(cur, voxgig_new_undef());
