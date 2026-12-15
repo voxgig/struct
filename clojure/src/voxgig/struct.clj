@@ -1433,7 +1433,10 @@
          (if (and (string? k) (.startsWith ^String k S-DS))
            (.put extra-transforms k v)
            (.put extra-data k v))))
-     (let [data-clone (merge (alist-of [(if (isempty extra-data) nil (clone extra-data)) (clone data)]))
+     ;; Without extra data the clone is already a private copy, so no merge.
+     (let [data-clone (if (isempty extra-data)
+                        (clone data)
+                        (merge (alist-of [(clone extra-data) (clone data)])))
            store (lhm)]
        (.put store S-DTOP data-clone)
        (.put store S-DSPEC (fn [& _] origspec))

@@ -1,4 +1,4 @@
-// VERSION: @voxgig/struct 0.5.2
+// VERSION: @voxgig/struct 0.5.3
 // RUN: npm test
 // RUN-SOME: npm run test-some --pattern=getpath
 
@@ -813,6 +813,27 @@ describe('StructUtility', async () => {
     const { clone, transform } = struct
     const test = clone(spec.transform.basic)
     deepEqual(transform(test.in.data, test.in.spec), test.out)
+  })
+
+  test('transform-copies-data-once', async () => {
+    const { transform } = struct
+    const data = { once$: { a: 1, b: [2, 3] } }
+    const keys = Object.keys
+    let walked = 0
+    Object.keys = (o: any) => (null != o && 'once$' in o && walked++, keys(o))
+    try {
+      // Without extra data, nothing walks a copy of the data to merge it.
+      deepEqual(transform(data, { x: '`once$.b`' }), { x: [2, 3] })
+      equal(walked, 0)
+
+      deepEqual(transform(data, { x: '`once$.a`', y: '`z`' }, { extra: { z: 4 } }), {
+        x: 1,
+        y: 4,
+      })
+      equal(0 < walked, true)
+    } finally {
+      Object.keys = keys
+    }
   })
 
   test('transform-paths', async () => {

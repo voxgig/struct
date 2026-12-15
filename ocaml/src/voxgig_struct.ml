@@ -1575,7 +1575,10 @@ and transform ?(inj = INone) data spec =
      List.iter (fun (k, v) ->
          if starts_with k s_ds then ignore (setprop extra_transforms (Str k) v)
          else ignore (setprop extra_data (Str k) v)) (items_pairs extra));
-  let data_clone = merge (lst [(if isempty extra_data then Noval else clone extra_data); clone data]) in
+  (* Without extra data the clone is already a private copy, so no merge. *)
+  let data_clone =
+    if isempty extra_data then clone data
+    else merge (lst [clone extra_data; clone data]) in
   let store = empty_map () in
   let put k v = ignore (setprop store (Str k) v) in
   put s_dtop data_clone;

@@ -64,7 +64,7 @@ main = do
   treeA <- buildTree w d 1
   treeB <- buildTree w d 2
   mlist <- mkList [treeA, treeB]
-  let pathv = VStr (intercalate "." (replicate d "k0"))
+  let pathv = Str (intercalate "." (replicate d "k0"))
   sink <- newIORef (0 :: Int)
   let cb _key val _parent path = do
         n <- size path

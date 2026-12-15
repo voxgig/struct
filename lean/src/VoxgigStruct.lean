@@ -2718,8 +2718,9 @@ partial def transform (data spec : Value) (inj : InjArg := .inone) : SIO Value :
         let _ ← setprop extraTransforms (.str k) v
       else
         let _ ← setprop extraData (.str k) v
-  let edPart ← if (← isempty extraData) then pure Value.noval else clone extraData
-  let dataClone ← merge (← newList #[edPart, ← clone data])
+  -- Without extra data the clone is already a private copy, so no merge.
+  let dataClone ← if (← isempty extraData) then clone data
+    else merge (← newList #[← clone extraData, ← clone data])
   let store ← emptyMap
   let put (k : String) (v : Value) : SIO Unit := do
     let _ ← setprop store (.str k) v
@@ -3910,6 +3911,127 @@ partial def jm (kv : List Value) : SIO Value := do
 def jt (v : List Value) : SIO Value := newList v.toArray
 
 def tn (t : Int) : String := typename t
+
+-- ---------------------------------------------------------------------------
+-- scope: release what a block allocates
+-- ---------------------------------------------------------------------------
+
+/-- The state of the copy `scope` makes of the slots and functions above its
+    mark that something older still reaches. -/
+structure ScopeCopy where
+  heap : Array Slot
+  hm : Nat
+  slotMap : Array (Option Nat)
+  out : Array Slot
+  fm : Nat
+  funcMap : Array (Option Nat)
+  moved : Array Nat
+
+mutual
+partial def scopeValue (v : Value) : StateM ScopeCopy Value := do
+  match v with
+  | .list id => pure (.list (← scopeSlot id))
+  | .map id => pure (.map (← scopeSlot id))
+  | .func fid => pure (.func (← scopeFunc fid))
+  | _ => pure v
+
+/-- The new id of slot `id`. It is reserved before the contents are copied, so
+    a cycle finds it. -/
+partial def scopeSlot (id : Nat) : StateM ScopeCopy Nat := do
+  let s ← get
+  if id < s.hm || s.heap.size ≤ id then return id
+  match s.slotMap[id - s.hm]? with
+  | some (some nid) => return nid
+  | _ =>
+    let nid ← modifyGet fun s =>
+      let nid := s.hm + s.out.size
+      (nid, { s with out := s.out.push (.slist #[]),
+                     slotMap := s.slotMap.set! (id - s.hm) (some nid) })
+    let copied ← scopeSlotContents (s.heap[id]?.getD (.slist #[]))
+    modify fun s => { s with out := s.out.set! (nid - s.hm) copied }
+    return nid
+
+partial def scopeSlotContents (slot : Slot) : StateM ScopeCopy Slot := do
+  match slot with
+  | .slist xs => pure (.slist (← xs.mapM scopeValue))
+  | .smap es => pure (.smap (← es.mapM fun (k, v) => do pure (k, ← scopeValue v)))
+
+partial def scopeFunc (fid : Nat) : StateM ScopeCopy Nat := do
+  let s ← get
+  if fid < s.fm then return fid
+  match s.funcMap[fid - s.fm]? with
+  | some (some nfid) => return nfid
+  | some none =>
+    modifyGet fun s =>
+      let nfid := s.fm + s.moved.size
+      (nfid, { s with moved := s.moved.push fid,
+                      funcMap := s.funcMap.set! (fid - s.fm) (some nfid) })
+  | none => return fid
+end
+
+def scopeRefsNew (hm fm : Nat) (v : Value) : Bool :=
+  match v with
+  | .list id | .map id => hm ≤ id
+  | .func fid => fm ≤ fid
+  | _ => false
+
+def scopeSlotRefsNew (hm fm : Nat) : Slot → Bool
+  | .slist xs => xs.any (scopeRefsNew hm fm)
+  | .smap es => es.any (scopeRefsNew hm fm ·.2)
+
+def scopeInj (d : InjData) : StateM ScopeCopy InjData := do
+  pure { d with
+    keys := ← scopeValue d.keys, key := ← scopeValue d.key,
+    ival := ← scopeValue d.ival, parent := ← scopeValue d.parent,
+    path := ← scopeValue d.path, nodes := ← scopeValue d.nodes,
+    errs := ← scopeValue d.errs, imeta := ← scopeValue d.imeta,
+    dparent := ← scopeValue d.dparent, dpath := ← scopeValue d.dpath,
+    base := ← scopeValue d.base, extra := ← scopeValue d.extra,
+    handler := ← scopeFunc d.handler }
+
+/-- Run `act`, then truncate the node heap, the two registries and the
+    injection arena back to their sizes before it ran. The result, and every
+    node, function or injection something older still reaches, is first
+    copied to the slots just above the mark, so every handle that survives
+    the scope resolves. A closure that captured a node made inside the scope
+    keeps the old handle. If `act` throws, nothing is released. -/
+def scope (act : SIO Value) : SIO Value := do
+  let ctx ← read
+  let hm := (← ctx.valueHeap.get).size
+  let fm := (← ctx.funcReg.get).size
+  let mm := (← ctx.modifyReg.get).size
+  let im := (← ctx.injHeap.get).size
+  let res ← act
+  let heap ← ctx.valueHeap.get
+  let nfuncs := (← ctx.funcReg.get).size
+  let injs ← ctx.injHeap.get
+  -- An older injection that names a newer one keeps the whole arena.
+  let keepInj := (injs.extract 0 im).any fun d => d.prior.any (im ≤ ·)
+  let kept := injs.extract 0 (if keepInj then injs.size else im)
+  let keepMod := kept.any fun d => d.modify.any (mm ≤ ·)
+  let st0 : ScopeCopy := {
+    heap, hm, slotMap := Array.replicate (heap.size - hm) none, out := #[],
+    fm, funcMap := Array.replicate (nfuncs - fm) none, moved := #[] }
+  let copy : StateM ScopeCopy (Value × Array (Nat × Slot) × Array InjData) := do
+    let r ← scopeValue res
+    let mut updates := #[]
+    for i in [0:hm] do
+      let slot := heap[i]!
+      if scopeSlotRefsNew hm fm slot then
+        updates := updates.push (i, ← scopeSlotContents slot)
+    let newInjs ← kept.mapM scopeInj
+    pure (r, updates, newInjs)
+  let ((r, updates, newInjs), st) := copy.run st0
+  let mut base := heap.extract 0 hm
+  for (i, slot) in updates do
+    base := base.set! i slot
+  ctx.valueHeap.set (base ++ st.out)
+  let funcs ← ctx.funcReg.get
+  ctx.funcReg.set ((funcs.extract 0 fm) ++ st.moved.filterMap (funcs[·]?))
+  ctx.injHeap.set newInjs
+  unless keepMod do
+    ctx.modifyReg.modify (·.extract 0 mm)
+  pure r
 
 -- ---------------------------------------------------------------------------
 -- Finish: register the default handler and the dummy inj used by the

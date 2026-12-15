@@ -254,9 +254,21 @@ takes `val, key, alt`). The functions still do exactly what the canonical
 ones do — only the call shape differs. This is the only port where
 post-allocator order does not track the canonical `(store, path, …)`
 ordering; the [`README.md`](./README.md#argument-order-note) and
-[`../DOCS.md`](../DOCS.md) both call it out. Consequence: the arena/GPA you
-pass in owns every returned map, list, and string — most callers use one
-arena per request and free it in one shot.
+[`../DOCS.md`](../DOCS.md) both call it out.
+
+Consequence: the arena or GPA you pass in owns every map and list a
+function builds, and most callers use one arena per request and free it in
+one shot. What a result may still share with its input differs by function:
+
+- **`clone` shares nothing.** It copies every map, list, string and map key
+  into the allocator you pass, so its result outlives the arena its source
+  was built in. To keep a result after freeing a request's arena, clone it
+  into a longer-lived allocator first.
+- **A lookup returns a view.** `getprop`, `getelem`, `getpath` and the other
+  lookups return a value from inside their input, not a copy.
+- **Builders may share leaves.** `merge`, `transform`, `inject` and the
+  rest build new maps and lists but can place the input's own strings and
+  nodes in them, so their results live only as long as their inputs.
 
 ### A custom `JsonValue`, not `std.json.Value`
 
@@ -329,12 +341,14 @@ make inspect         # print Zig + project version
 make clean           # rm -rf .zig-cache zig-out
 ```
 
-The Zig test framework sometimes raises **signal 11 during cleanup** after
-all tests pass — `*MapRef`/`*ListRef` cross-references confuse arena
-teardown. The [`Makefile`](./Makefile) `test` target filters this: if the
-output reports `N/N tests passed` with `N == total`, the run is treated as
-successful. `zig build test` runs the suite as 60 `test` blocks, currently
-61/61 (see [`../REPORT.md`](../design/REPORT.md)).
+The [`Makefile`](./Makefile) `test` target treats a run whose output
+reports `N/N tests passed` with `N == total` as successful, even if the
+process then raises **signal 11 during cleanup**. Older notes put such a
+crash down to references between maps and lists confusing arena teardown.
+That cannot be the cause: an arena frees its buffers without reading the
+values in them. The crash does not reproduce: the suite passes on repeated
+runs, and under valgrind it reports no invalid read or write. A crash after
+the tests is a defect to report, not teardown noise.
 
 Tests live in [`test/`](./test/); the runner
 ([`test/runner.zig`](./test/runner.zig)) loads the shared corpus from

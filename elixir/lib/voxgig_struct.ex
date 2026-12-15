@@ -104,6 +104,7 @@ defmodule Voxgig.Struct do
     ensure_heap()
     id = :erlang.unique_integer([:positive, :monotonic])
     :ets.insert(@heap, {id, contents})
+    scope_note(:new, id)
     id
   end
 
@@ -123,6 +124,112 @@ defmodule Voxgig.Struct do
   defp hset(id, contents) do
     ensure_heap()
     :ets.insert(@heap, {id, contents})
+    scope_note(:set, id)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Scope: frees the heap rows a block allocates
+  # ---------------------------------------------------------------------------
+
+  # The heap never frees a row on its own, because a handle may be held
+  # anywhere. scope/1 frees the rows fun allocates, in this process, once it
+  # returns. The result is copied out first, and so is anything fun wrote
+  # into an older node, so no handle that survives the scope names a freed
+  # row. Scopes nest; a copy made on leaving one belongs to the one outside.
+  # A function value that captured a node is not copied, and if fun raises
+  # nothing is freed.
+  @scope_key :vox_struct_scope
+
+  def scope(fun) when is_function(fun, 0) do
+    ensure_heap()
+    outer = Process.get(@scope_key, [])
+    Process.put(@scope_key, [{MapSet.new(), MapSet.new()} | outer])
+
+    {created, touched, result} =
+      try do
+        result = fun.()
+        [{created, touched} | _] = Process.get(@scope_key)
+        {created, touched, result}
+      after
+        Process.put(@scope_key, outer)
+      end
+
+    {result, memo} = scope_copy(result, created, %{})
+
+    Enum.reduce(touched, memo, fn id, memo ->
+      if MapSet.member?(created, id) do
+        memo
+      else
+        {contents, memo} = scope_copy(hget(id), created, memo)
+        hset(id, contents)
+        memo
+      end
+    end)
+
+    Enum.each(created, fn id -> :ets.delete(@heap, id) end)
+    result
+  end
+
+  defp scope_note(kind, id) do
+    case Process.get(@scope_key) do
+      [{created, touched} | rest] ->
+        entry =
+          if :new == kind,
+            do: {MapSet.put(created, id), touched},
+            else: {created, MapSet.put(touched, id)}
+
+        Process.put(@scope_key, [entry | rest])
+
+      _ ->
+        :ok
+    end
+  end
+
+  # A node created in the scope gets a new row, made before its contents are
+  # copied so that a cycle finds it in memo.
+  defp scope_copy({tag, id} = node, created, memo)
+       when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
+    cond do
+      not MapSet.member?(created, id) ->
+        {node, memo}
+
+      Map.has_key?(memo, id) ->
+        {Map.fetch!(memo, id), memo}
+
+      true ->
+        copy = {tag, alloc(nil)}
+        {contents, memo} = scope_copy(hget(id), created, Map.put(memo, id, copy))
+        hset(elem(copy, 1), contents)
+        {copy, memo}
+    end
+  end
+
+  defp scope_copy(list, created, memo) when is_list(list) do
+    scope_copy_list(list, created, memo, [])
+  end
+
+  defp scope_copy(tuple, created, memo) when is_tuple(tuple) do
+    {items, memo} = scope_copy(Tuple.to_list(tuple), created, memo)
+    {List.to_tuple(items), memo}
+  end
+
+  defp scope_copy(map, created, memo) when is_map(map) and not is_struct(map) do
+    {pairs, memo} = scope_copy(Map.to_list(map), created, memo)
+    {Map.new(pairs), memo}
+  end
+
+  defp scope_copy(other, _created, memo), do: {other, memo}
+
+  defp scope_copy_list([h | t], created, memo, acc) do
+    {h, memo} = scope_copy(h, created, memo)
+    scope_copy_list(t, created, memo, [h | acc])
+  end
+
+  defp scope_copy_list([], _created, memo, acc), do: {:lists.reverse(acc), memo}
+
+  defp scope_copy_list(tail, created, memo, acc) do
+    {tail, memo} = scope_copy(tail, created, memo)
+    {:lists.reverse(acc, tail), memo}
   end
 
   defp vmap_new(pairs), do: {:vmap, alloc(pairs)}
@@ -2232,7 +2339,12 @@ defmodule Voxgig.Struct do
       end)
     end
 
-    data_clone = merge(vlist_new([if(isempty(extra_data), do: nil, else: clone(extra_data)), clone(data)]))
+    # Without extra data the clone is already a private copy, so no merge.
+    data_clone =
+      if isempty(extra_data),
+        do: clone(data),
+        else: merge(vlist_new([clone(extra_data), clone(data)]))
+
     store = empty_map()
     setprop(store, @s_dtop, data_clone)
     setprop(store, @s_dspec, fn _i, _v, _r, _s -> origspec end)

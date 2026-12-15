@@ -15,11 +15,14 @@
 
 module Main where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (forM_, when)
 import Data.IORef
 import Data.List (intercalate, isInfixOf)
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
+import GHC.Stats (getRTSStats, getRTSStatsEnabled, gc, gcdetails_live_bytes)
+import System.Mem (performGC)
+import qualified Data.Text as T
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hSetEncoding, stdout)
@@ -42,7 +45,7 @@ tostruct value = case value of
   O.Null -> return VNull
   O.Bool b -> return (VBool b)
   O.Num n -> return (VNum n)
-  O.Str s -> return (VStr s)
+  O.Str s -> return (Str s)
   O.JList items -> mapM tostruct items >>= mkList
   O.JMap entries -> mapM (\(key, item) -> (,) key <$> tostruct item) entries >>= mkMap
 
@@ -55,9 +58,9 @@ toomni value = case value of
   VNull -> return O.Null
   VBool b -> return (O.Bool b)
   VNum n -> return (O.Num n)
-  VStr s -> return (O.Str s)
+  Str s -> return (O.Str s)
   VList r -> do items <- readIORef r; O.JList <$> mapM toomni items
-  VMap m -> do entries <- readIORef m; O.JMap <$> mapM (\(key, item) -> (,) key <$> toomni item) entries
+  VMap _ -> do entries <- mapEntries value; O.JMap <$> mapM (\(key, item) -> (,) key <$> toomni item) entries
   VFunc _ -> return (O.Str "[Function]")
   VSentinel tag -> return (O.Str ("`$" ++ tag ++ "`"))
 
@@ -130,10 +133,10 @@ arg1 :: (Value -> IO Value) -> [Value] -> IO Value
 arg1 f = \args -> f (case args of (x:_) -> x; [] -> VNoval)
 
 vget :: Value -> String -> IO Value
-vget vin k = case vin of { VMap m -> do { es <- readIORef m; return (maybe VNoval id (lookup k es)) }; _ -> return VNoval }
+vget vin k = case vin of { VMap _ -> do { es <- mapEntries vin; return (maybe VNoval id (lookup k es)) }; _ -> return VNoval }
 
 vhas :: Value -> String -> IO Bool
-vhas vin k = case vin of { VMap m -> do { es <- readIORef m; return (any ((== k) . fst) es) }; _ -> return False }
+vhas vin k = case vin of { VMap _ -> do { es <- mapEntries vin; return (any ((== k) . fst) es) }; _ -> return False }
 
 -- ---------------- main ----------------
 
@@ -149,12 +152,35 @@ main = do
   c <- Counters <$> newIORef 0 <*> newIORef 0 <*> newIORef []
   runAll c pack spec
   runClient c testfile
+  runStringHeap c
   fs <- readIORef (failures c)
   forM_ fs putStrLn
   p <- readIORef (npass c)
   f <- readIORef (nfail c)
   putStrLn ("\n" ++ show (p + f) ++ " groups, " ++ show f ++ " failed")
   when (f > 0) exitFailure
+
+-- ---------------- the heap a string keeps ----------------
+
+-- A million ASCII characters as a list of Char keep about 24 MB; as packed
+-- text they keep about 1 MB. The length comes from an IORef so that the
+-- string is built here, at run time, and not shared as a constant.
+runStringHeap :: Counters -> IO ()
+runStringHeap c = runLocal c "value.string-heap" $ do
+  enabled <- getRTSStatsEnabled
+  expect enabled "the runner needs +RTS -T to read the heap"
+  nref <- newIORef (1000000 :: Int)
+  n <- readIORef nref
+  before <- liveBytes
+  v <- evaluate (Str (replicate n 'a'))
+  after <- liveBytes
+  let kept = after - before
+  expect (kept < 4 * 1024 * 1024) ("a forced string of " ++ show n ++ " characters keeps " ++ show kept ++ " bytes")
+  case v of
+    VStr t -> expect (T.length t == n) "the string lost characters"
+    _ -> expect False "not a string"
+  where
+    liveBytes = do performGC; fromIntegral . gcdetails_live_bytes . gc <$> getRTSStats :: IO Integer
 
 -- ---------------- the client path ----------------
 
@@ -205,7 +231,7 @@ nullModifier :: Value -> Value -> Value -> Inj -> IO ()
 nullModifier v key parent _inj =
   if vStrEq v nullmark then setprop parent key VNull >> return ()
   else case v of
-    VStr s -> do _ <- setprop parent key (VStr (replaceAll s nullmark "null")); return ()
+    Str s -> do _ <- setprop parent key (Str (replaceAll s nullmark "null")); return ()
     _ -> return ()
 
 runAll :: Counters -> O.RunPack -> Value -> IO ()
@@ -230,7 +256,7 @@ runAll c pack spec = do
   rsT "minor.ismap" (mg "ismap") (arg1 (\v -> return (VBool (ismap v))))
   rsT "minor.islist" (mg "islist") (arg1 (\v -> return (VBool (islist v))))
   rsF "minor.iskey" (mg "iskey") (arg1 (\v -> return (VBool (iskey v))))
-  rsF "minor.strkey" (mg "strkey") (arg1 (\v -> return (VStr (strkey v))))
+  rsF "minor.strkey" (mg "strkey") (arg1 (\v -> return (Str (strkey v))))
   rsF "minor.isempty" (mg "isempty") (arg1 (\v -> VBool <$> isempty v))
   rsT "minor.isfunc" (mg "isfunc") (arg1 (\v -> return (VBool (isfunc v))))
   rsF "minor.clone" (mg "clone") (arg1 clone)
@@ -238,20 +264,20 @@ runAll c pack spec = do
   rsT "minor.escurl" (mg "escurl") (arg1 escurl)
   rsF "minor.stringify" (mg "stringify") (arg1 (\vin -> do
     h <- vhas vin "val"
-    if h then do val <- vget vin "val"; mx <- vget vin "max"; VStr <$> stringifyMax val mx
-    else VStr <$> stringify VNoval))
-  rsF "minor.jsonify" (mg "jsonify") (arg1 (\vin -> do val <- vget vin "val"; fl <- vget vin "flags"; VStr <$> jsonify val fl))
+    if h then do val <- vget vin "val"; mx <- vget vin "max"; Str <$> stringifyMax val mx
+    else Str <$> stringify VNoval))
+  rsF "minor.jsonify" (mg "jsonify") (arg1 (\vin -> do val <- vget vin "val"; fl <- vget vin "flags"; Str <$> jsonify val fl))
   rsF "minor.getelem" (mg "getelem") (arg1 (\vin -> do
     alt <- vget vin "alt"; val <- vget vin "val"; key <- vget vin "key"
     if isNullish alt then getelem val key else getelemAlt alt val key))
   rsT "minor.delprop" (mg "delprop") (arg1 (\vin -> do p <- vget vin "parent"; k <- vget vin "key"; delprop p k))
   rsF "minor.size" (mg "size") (arg1 (\v -> vint <$> size v))
   rsF "minor.slice" (mg "slice") (arg1 (\vin -> do val <- vget vin "val"; st <- vget vin "start"; en <- vget vin "end"; slice val st en))
-  rsF "minor.pad" (mg "pad") (arg1 (\vin -> do val <- vget vin "val"; pd <- vget vin "pad"; ch <- vget vin "char"; VStr <$> pad val pd ch))
+  rsF "minor.pad" (mg "pad") (arg1 (\vin -> do val <- vget vin "val"; pd <- vget vin "pad"; ch <- vget vin "char"; Str <$> pad val pd ch))
   rsF "minor.pathify" (mg "pathify") (arg1 (\vin -> do
     h <- vhas vin "path"; frm <- vget vin "from"
-    if h then do pth <- vget vin "path"; VStr <$> pathifyFull pth frm VNoval False
-    else VStr <$> pathifyFull VNoval frm VNoval True))
+    if h then do pth <- vget vin "path"; Str <$> pathifyFull pth frm VNoval False
+    else Str <$> pathifyFull VNoval frm VNoval True))
   rsT "minor.items" (mg "items") (arg1 items)
   -- Canonical omits `alt` only when the KEY is missing (`undefined === vin.alt`),
   -- so a present `alt: null` still goes through. getelem's rule is the looser
@@ -261,18 +287,18 @@ runAll c pack spec = do
     if h then do alt <- vget vin "alt"; getpropAlt alt val key else getprop val key))
   rsT "minor.setprop" (mg "setprop") (arg1 (\vin -> do p <- vget vin "parent"; k <- vget vin "key"; val <- vget vin "val"; setprop p k val))
   rsF "minor.haskey" (mg "haskey") (arg1 (\vin -> do s <- vget vin "src"; k <- vget vin "key"; VBool <$> haskey s k))
-  rsT "minor.keysof" (mg "keysof") (arg1 (\v -> do ks <- keysof v; mkList (map VStr ks)))
-  rsF "minor.join" (mg "join") (arg1 (\vin -> do val <- vget vin "val"; sep <- vget vin "sep"; url <- vget vin "url"; VStr <$> join val sep (vIsTrue url)))
+  rsT "minor.keysof" (mg "keysof") (arg1 (\v -> do ks <- keysof v; mkList (map Str ks)))
+  rsF "minor.join" (mg "join") (arg1 (\vin -> do val <- vget vin "val"; sep <- vget vin "sep"; url <- vget vin "url"; Str <$> join val sep (vIsTrue url)))
   rsF "minor.typify" (mg "typify") (arg1 (\v -> return (vint (typify v))))
   rsF "minor.setpath" (mg "setpath") (arg1 (\vin -> do st <- vget vin "store"; pth <- vget vin "path"; val <- vget vin "val"; setpath st pth val))
   rsT "minor.filter" (mg "filter") (arg1 (\vin -> do
     val <- vget vin "val"; ch <- vget vin "check"
     let check2 = case ch of
-          VStr "gt3" -> \(_, x) -> case x of VNum n -> n > 3; _ -> False
-          VStr "lt3" -> \(_, x) -> case x of VNum n -> n < 3; _ -> False
+          Str "gt3" -> \(_, x) -> case x of VNum n -> n > 3; _ -> False
+          Str "lt3" -> \(_, x) -> case x of VNum n -> n < 3; _ -> False
           _ -> \_ -> False
     VoxgigStruct.filter val check2))
-  rsT "minor.typename" (mg "typename") (arg1 (\v -> return (VStr (typename (case v of VNum n -> truncate n; _ -> 0)))))
+  rsT "minor.typename" (mg "typename") (arg1 (\v -> return (Str (typename (case v of VNum n -> truncate n; _ -> 0)))))
   rsT "minor.flatten" (mg "flatten") (arg1 (\vin -> do
     val <- vget vin "val"; d <- vget vin "depth"
     flatten (case d of VNum n -> truncate n; _ -> 1) val))
@@ -280,7 +306,7 @@ runAll c pack spec = do
   runWalkLog c "walk.log" =<< getpropRaw walks "log"
   do nd <- getpropRaw walks "basic"
      rs "walk.basic" (return nd) (arg1 (\vin -> walk Nothing (Just (\_ v _ path ->
-       case v of { VStr s -> do { pelems <- listItems path; pstrs <- mapM jsString pelems; return (VStr (s ++ "~" ++ intercalate "." pstrs)) }; _ -> return v })) VNoval vin)) True
+       case v of { Str s -> do { pelems <- listItems path; pstrs <- mapM jsString pelems; return (Str (s ++ "~" ++ intercalate "." pstrs)) }; _ -> return v })) VNoval vin)) True
   do nd <- getpropRaw walks "copy"; rs "walk.copy" (return nd) (arg1 (walkCopySubject)) True
   do nd <- getpropRaw walks "depth"; rs "walk.depth" (return nd) (arg1 (walkDepthSubject)) False
 
@@ -293,17 +319,17 @@ runAll c pack spec = do
   rsT "getpath.basic" (getpropRaw getpaths "basic") (arg1 (\vin -> do st <- vget vin "store"; pth <- vget vin "path"; getpath INone st pth))
   rsT "getpath.relative" (getpropRaw getpaths "relative") (arg1 (\vin -> do
     st <- vget vin "store"; pth <- vget vin "path"; dpv <- vget vin "dpath"; dpar <- vget vin "dparent"
-    dpath <- case dpv of VStr s -> mkList (map VStr (splitOn '.' s)); _ -> return VNoval
+    dpath <- case dpv of Str s -> mkList (map Str (splitOn '.' s)); _ -> return VNoval
     let d = (defaultInjDef VNoval) { dDparent = dpar, dDpath = dpath }
     getpath (IDef d) st pth))
   rsT "getpath.special" (getpropRaw getpaths "special") (arg1 (\vin -> do
     st <- vget vin "store"; pth <- vget vin "path"; injm <- vget vin "inj"
-    bs <- getprop injm (VStr "base"); mt <- getprop injm (VStr "meta"); dpar <- getprop injm (VStr "dparent"); dpt <- getprop injm (VStr "dpath"); ky <- getprop injm (VStr "key")
+    bs <- getprop injm (Str "base"); mt <- getprop injm (Str "meta"); dpar <- getprop injm (Str "dparent"); dpt <- getprop injm (Str "dpath"); ky <- getprop injm (Str "key")
     let d = (defaultInjDef VNoval) { dBase = bs, dMeta = mt, dDparent = dpar, dDpath = dpt, dKey = ky }
     getpath (if isNullish injm then INone else IDef d) st pth))
   rsT "getpath.handler" (getpropRaw getpaths "handler") (arg1 (\vin -> do
     stv <- vget vin "store"; pth <- vget vin "path"
-    store <- mkMap [("$TOP", stv), ("$FOO", VFunc (\_ _ _ _ -> return (VStr "foo")))]
+    store <- mkMap [("$TOP", stv), ("$FOO", VFunc (\_ _ _ _ -> return (Str "foo")))]
     let d = (defaultInjDef VNoval) { dHandler = Just (\_inj v _ref _store -> case v of VFunc f -> f dummyInj VNoval "" VNoval; _ -> return v) }
     getpath (IDef d) store pth))
 
@@ -316,7 +342,7 @@ runAll c pack spec = do
     rsT ("transform." ++ gn) (getpropRaw transforms gn) (arg1 (\vin -> do dat <- vget vin "data"; sp <- vget vin "spec"; transform INone dat sp))
   rsT "transform.modify" (getpropRaw transforms "modify") (arg1 (\vin -> do
     dat <- vget vin "data"; sp <- vget vin "spec"; st <- vget vin "store"
-    let modf = \v key parent _inj -> case v of VStr s | not (isNullish key) && not (isNullish parent) -> setprop parent key (VStr ("@" ++ s)) >> return (); _ -> return ()
+    let modf = \v key parent _inj -> case v of Str s | not (isNullish key) && not (isNullish parent) -> setprop parent key (Str ("@" ++ s)) >> return (); _ -> return ()
         d = (defaultInjDef VNoval) { dModify = Just modf, dExtra = st }
     transform (IDef d) dat sp))
   rsF "transform.format" (getpropRaw transforms "format") (arg1 (\vin -> do dat <- vget vin "data"; sp <- vget vin "spec"; transform INone dat sp))
@@ -329,7 +355,7 @@ runAll c pack spec = do
     rsF ("validate." ++ gn) (getpropRaw validates gn) (arg1 (\vin -> do dat <- vget vin "data"; sp <- vget vin "spec"; validate INone dat sp))
   rsT "validate.special" (getpropRaw validates "special") (arg1 (\vin -> do
     dat <- vget vin "data"; sp <- vget vin "spec"; injm <- vget vin "inj"
-    mt <- getprop injm (VStr "meta")
+    mt <- getprop injm (Str "meta")
     let d = (defaultInjDef VNoval) { dMeta = mt }
     validate (if isNullish injm then INone else IDef d) dat sp))
   -- The corpus pins the message; this counts the errs, root forms included.
@@ -350,16 +376,16 @@ runAll c pack spec = do
   runLocal c "validate.names-function-valued-key" $ do
     let f = VFunc (\_ v _ _ -> return v)
     sink <- tostruct (O.JMap [("sink", O.JList [O.Str "`$NOF`", O.JMap [("min", O.Num 1)], O.Str "`$FUNCTION`", O.Str "`$NIL`"])])
-    _ <- jm [VStr "sink", f] >>= \d -> validate INone d sink
+    _ <- jm [Str "sink", f] >>= \d -> validate INone d sink
     sf <- stringify f
     expect (sf == "<function>") sf
-    sm <- jm [VStr "b", VNum 1, VStr "a", f] >>= stringify
+    sm <- jm [Str "b", VNum 1, Str "a", f] >>= stringify
     expect (sm == "{a:<function>,b:1}") sm
-    sl <- jm [VStr "c", f] >>= \cm -> jt [f, cm] >>= stringify
+    sl <- jm [Str "c", f] >>= \cm -> jt [f, cm] >>= stringify
     expect (sl == "[<function>,{c:<function>}]") sl
-    nof <- jm [VStr "min", VNum 1] >>= \mn -> jt [VStr "`$NOF`", mn, sink, VStr "`$NIL`"]
-    spec <- jm [VStr "a", nof]
-    dat <- jm [VStr "snk", f] >>= \inner -> jm [VStr "a", inner]
+    nof <- jm [Str "min", VNum 1] >>= \mn -> jt [Str "`$NOF`", mn, sink, Str "`$NIL`"]
+    spec <- jm [Str "a", nof]
+    dat <- jm [Str "snk", f] >>= \inner -> jm [Str "a", inner]
     outcome <- try (validate INone dat spec)
     case outcome of
       Left (StructError m) -> expect ("found map: {snk:<function>}" `isInfixOf` m) m
@@ -384,7 +410,7 @@ runAll c pack spec = do
   rsF "sentinels.haskey_unify" (getpropRaw sentinels "haskey_unify") (arg1 (\vin -> do val <- vget vin "val"; key <- vget vin "key"; VBool <$> haskey val key))
   rsF "sentinels.isempty_unify" (getpropRaw sentinels "isempty_unify") (arg1 (\v -> VBool <$> isempty v))
   rsF "sentinels.isnode_unify" (getpropRaw sentinels "isnode_unify") (arg1 (\v -> return (VBool (isnode v))))
-  rsF "sentinels.stringify_null" (getpropRaw sentinels "stringify_null") (arg1 (\vin -> VStr <$> stringify vin))
+  rsF "sentinels.stringify_null" (getpropRaw sentinels "stringify_null") (arg1 (\vin -> Str <$> stringify vin))
 
 -- ---------------- condense: what the corpus cannot express ----------------
 
@@ -416,7 +442,7 @@ sameNode a b = case (a, b) of
   _ -> False
 
 compact :: Value -> IO String
-compact v = jm [VStr "indent", VNum 0] >>= jsonify v
+compact v = jm [Str "indent", VNum 0] >>= jsonify v
 
 nodeCount :: Value -> IO Int
 nodeCount cd = getpropRaw cd "node" >>= size
@@ -474,13 +500,13 @@ runCondenseLocal c = do
     cd <- condensed (O.JMap [("entity", O.JMap [("a", O.JMap [("v", O.Num 1)]), ("b", O.JMap [("v", O.Num 2)])]),
                              ("other", O.Num 9)])
     v <- condenseview cd
-    ks <- cvKeys v (VStr "entity")
+    ks <- cvKeys v (Str "entity")
     expect (ks == ["a", "b"]) "keys"
-    got <- cvAt v (VStr "entity") >>= \e -> cvAt e (VStr "b") >>= \b -> cvGet b (VStr "v")
+    got <- cvAt v (Str "entity") >>= \e -> cvAt e (Str "b") >>= \b -> cvGet b (Str "v")
     expect (isNum 2 got) "at then get"
-    hasA <- cvHas v (VStr "entity.a")
+    hasA <- cvHas v (Str "entity.a")
     expect hasA "has entity.a"
-    hasZ <- cvHas v (VStr "entity.zz")
+    hasZ <- cvHas v (Str "entity.zz")
     expect (not hasZ) "has entity.zz"
     sz <- cvSize v
     expect (sz == 2) "size"
@@ -488,16 +514,16 @@ runCondenseLocal c = do
   runLocal c "condense.value-copies-and-ref-shares" $ do
     v <- condensed (O.JMap [("a", getm), ("b", getm)]) >>= condenseview
     -- a and b share one node; get must not let that be observed.
-    x <- cvGet v (VStr "a")
-    y <- cvGet v (VStr "b")
+    x <- cvGet v (Str "a")
+    y <- cvGet v (Str "b")
     same <- eqv x y
     expect same "a and b differ"
     expect (not (sameNode x y)) "get handed out one node twice"
-    _ <- setprop x (VStr "m") (VStr "MUTATED")
-    m <- cvGet v (VStr "b") >>= \b -> getprop b (VStr "m")
+    _ <- setprop x (Str "m") (Str "MUTATED")
+    m <- cvGet v (Str "b") >>= \b -> getprop b (Str "m")
     expect (vStrEq m "GET") "a mutation reached another read"
-    r1 <- cvAt v (VStr "a") >>= cvRef
-    r2 <- cvAt v (VStr "a") >>= cvRef
+    r1 <- cvAt v (Str "a") >>= cvRef
+    r2 <- cvAt v (Str "a") >>= cvRef
     expect (sameNode r1 r2) "ref did not share"
 
   runLocal c "condense.preserves-proto-named-keys-and-values" $ do
@@ -510,13 +536,13 @@ runCondenseLocal c = do
 
   runLocal c "condense.getpath-matches-plain-on-null-and-options" $ do
     plain <- tostruct (O.JMap [("a", O.Null)])
-    viaCondensed <- condense plain >>= \cd -> getpath INone cd (VStr "a")
-    viaPlain <- getpath INone plain (VStr "a")
+    viaCondensed <- condense plain >>= \cd -> getpath INone cd (Str "a")
+    viaPlain <- getpath INone plain (Str "a")
     expect (isNoval viaCondensed && isNoval viaPlain) "a stored null is not absent"
     store <- tostruct (O.JMap [("base", O.JMap [("x", O.Num 1)])])
-    let d = (defaultInjDef VNoval) { dBase = VStr "base" }
-    baseCondensed <- condense store >>= \cd -> getpath (IDef d) cd (VStr "x")
-    basePlain <- getpath (IDef d) store (VStr "x")
+    let d = (defaultInjDef VNoval) { dBase = Str "base" }
+    baseCondensed <- condense store >>= \cd -> getpath (IDef d) cd (Str "x")
+    basePlain <- getpath (IDef d) store (Str "x")
     expect (isNum 1 baseCondensed && isNum 1 basePlain) "base was ignored"
 
   -- Unary + would accept these; an ordinary list lookup does not, so
@@ -525,12 +551,12 @@ runCondenseLocal c = do
     plain <- tostruct (O.JMap [("l", O.JList [O.Num 10, O.Num 20])])
     cd <- condense plain
     forM_ ["01", "1e0", " 1", "+1", "1.0", "-0"] $ \k -> do
-      path <- mkList [VStr "l", VStr k]
+      path <- mkList [Str "l", Str k]
       viaCondensed <- getpath INone cd path
       viaPlain <- getpath INone plain path
       same <- eqv viaCondensed viaPlain
       expect same ("list key " ++ k)
-    one <- mkList [VStr "l", VStr "1"] >>= getpath INone cd
+    one <- mkList [Str "l", Str "1"] >>= getpath INone cd
     expect (isNum 20 one) "list key 1"
 
   runLocal c "condense.symbols-sort-by-code-point" $ do
@@ -544,11 +570,11 @@ runCondenseLocal c = do
 
   runLocal c "condense.astral-keys-resolve" $ do
     cd <- condensed (O.JMap [("\xFF21", O.Num 1), ("\x1F600", O.Num 2)])
-    astral <- mkList [VStr "\x1F600"] >>= getpath INone cd
+    astral <- mkList [Str "\x1F600"] >>= getpath INone cd
     expect (isNum 2 astral) "the astral key"
-    bmp <- mkList [VStr "\xFF21"] >>= getpath INone cd
+    bmp <- mkList [Str "\xFF21"] >>= getpath INone cd
     expect (isNum 1 bmp) "the BMP key"
-    viaView <- condenseview cd >>= \v -> cvGet v (VStr "\x1F600")
+    viaView <- condenseview cd >>= \v -> cvGet v (Str "\x1F600")
     expect (isNum 2 viaView) "the astral key through a view"
 
   runLocal c "condense.invalid-key-mutations-stay-no-ops" $ do
@@ -557,20 +583,20 @@ runCondenseLocal c = do
     expect (sameNode d cd) "delprop with an invalid key"
     s <- setprop cd VNoval (VNum 1)
     expect (sameNode s cd) "setprop with an invalid key"
-    raised <- raisesImmutable (delprop cd (VStr "sym"))
+    raised <- raisesImmutable (delprop cd (Str "sym"))
     expect raised "a valid delprop did not raise"
 
   runLocal c "condense.is-immutable" $ do
     cd <- condensed (O.JMap [("a", O.Num 1)])
-    viaSetpath <- raisesImmutable (setpath cd (VStr "a") (VNum 2))
+    viaSetpath <- raisesImmutable (setpath cd (Str "a") (VNum 2))
     expect viaSetpath "setpath"
-    viaSetprop <- raisesImmutable (setprop cd (VStr "a") (VNum 2))
+    viaSetprop <- raisesImmutable (setprop cd (Str "a") (VNum 2))
     expect viaSetprop "setprop"
-    viaDelprop <- raisesImmutable (delprop cd (VStr "sym"))
+    viaDelprop <- raisesImmutable (delprop cd (Str "sym"))
     expect viaDelprop "delprop"
     e <- expand cd
-    _ <- setpath e (VStr "a") (VNum 2)
-    a <- getprop e (VStr "a")
+    _ <- setpath e (Str "a") (VNum 2)
+    a <- getprop e (Str "a")
     expect (isNum 2 a) "the expanded copy is not mutable"
 
 runWalkLog :: Counters -> String -> Value -> IO ()
@@ -589,12 +615,12 @@ runWalkLog c group node = do
             ps <- if isNullish parent then stringify VNoval else stringify parent
             ts <- pathify path
             sz <- size logRef
-            _ <- setprop logRef (VNum (fromIntegral sz)) (VStr ("k=" ++ ks ++ ", v=" ++ vs ++ ", p=" ++ ps ++ ", t=" ++ ts))
+            _ <- setprop logRef (VNum (fromIntegral sz)) (Str ("k=" ++ ks ++ ", v=" ++ vs ++ ", p=" ++ ps ++ ", t=" ++ ts))
             return v
       din <- getpropRaw testData "in"
       _ <- walk Nothing (Just walklogA) VNoval din
       dout <- getpropRaw testData "out"
-      expected <- getprop dout (VStr "after")
+      expected <- getprop dout (Str "after")
       same <- eqv expected logRef
       if same then record c group True ""
       else do se <- stringify expected; sl <- stringify logRef; record c group False ("Expected: " ++ se ++ ", got: " ++ sl)

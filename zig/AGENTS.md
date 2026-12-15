@@ -64,11 +64,16 @@ lint` runs only the format check.
 
 ## Gotchas
 
-- **Teardown SIGSEGV is expected.** The test process can raise signal 11
-  during cleanup *after* all tests pass, due to `*MapRef`/`*ListRef`
-  cross-references in arena teardown. Use `make test`, which treats
-  `N/N tests passed` (N == total) as success. Don't "fix" a passing run by
-  chasing this crash. (`zig build test` shows the raw output.)
+- **A teardown SIGSEGV is a defect, not noise.** `make test` still treats
+  `N/N tests passed` (N == total) as success when the process then raises
+  signal 11 during cleanup, but the crash does not reproduce: repeated
+  runs pass and valgrind reports no invalid access over the suite. Arena
+  teardown frees buffers without reading values, so references between
+  nodes cannot cause it. If it comes back, find the use-after-free.
+  (`zig build test` shows the raw output.)
+- **`clone` copies strings and keys too.** Its result shares no memory with
+  its source and outlives the source's arena. Keep that: callers clone a
+  result out of a per-request arena before freeing it.
 - **Regex parity gap is intentional.** `re_find` / `re_find_all` /
   `re_replace` are listed in `KNOWN_GAPS["zig"]` in
   `../tools/check_parity.py` — accepted, documented divergence, not a bug

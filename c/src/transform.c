@@ -730,7 +730,6 @@ static voxgig_value* tx_REF(voxgig_injection* inj, voxgig_value* val, const char
   voxgig_release(seen);
 
   voxgig_inj_free(tmp_inj);
-  voxgig_release(dparent);
   voxgig_release(spec);
 
   /* Walk refv for sub-refs. */

@@ -57,6 +57,15 @@ mutation, so the reference stays stable. Build nodes with `jm` / `jt` (or the
   rules recover the distinction — see
   [`../design/UNDEF_SPEC.md`](../design/UNDEF_SPEC.md)).
 
+The heap frees no row on its own, so a process that calls `transform` or
+`validate` in a loop grows it without bound. Wrap each call in `scope/1`,
+which deletes the rows the call allocated once it returns and copies a node
+result out first:
+
+```elixir
+out = S.scope(fn -> S.transform(data, spec) end)
+```
+
 ## API
 
 The public surface matches the canonical export list, in lower-smushed /
@@ -67,7 +76,8 @@ haskey inject isempty isfunc iskey islist ismap isnode items join jsonify
 keysof merge pad pathify select setpath setprop size slice strkey stringify
 transform typify typename validate walk re_compile re_find re_find_all
 re_replace re_test re_escape jm jt check_placement injector_args inject_child
-condense condenseview expand iscondensed`
+condense condenseview expand iscondensed`, plus `scope`, which frees the heap
+rows a block allocates.
 
 See [`DOCS.md`](./DOCS.md) for the full guide and
 [the language-neutral docs](../DOCS.md) for concepts and examples.

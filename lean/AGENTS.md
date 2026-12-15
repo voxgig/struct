@@ -95,6 +95,12 @@ Registered injector/modify functions are stored as plain `IO` closures with
 the ctx captured at registration (`registerFunc`), which keeps `Ctx`
 non-recursive.
 
+Slots are released only by `scope`, which truncates the four arrays back to
+their sizes before its block ran. It rebuilds the result above the mark and
+rewrites any older slot or injection that names a newer slot or function, so
+a new `Value` constructor that carries a handle, or a new `InjData` field
+that holds one, must be added to `scopeValue` and `scopeInj` too.
+
 ## Injection state
 
 `InjData` is the mutable `Injection` record, held in the `Ctx.injHeap`

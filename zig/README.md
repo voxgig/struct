@@ -391,6 +391,10 @@ const copy = try struct_lib.clone(allocator, src);   // { a: { b: [1, 2] } } (a 
 
 <!-- => {"a": {"b": [1, 2]}} -->
 
+The copy shares no memory with `src`: its maps, lists, strings, and keys
+all come from `allocator`, so it stays valid after the arena `src` was
+built in is freed.
+
 `flatten` collapses nested lists one level by default:
 
 <!-- example: minor/flatten#nested -->
@@ -735,11 +739,13 @@ zig build test
 make test
 ```
 
-The test framework sometimes raises signal 11 during cleanup after
-all tests pass (due to `*MapRef`/`*ListRef` cross-references in
-arena teardown).  The Makefile filters this: if the output reports
-`N/N tests passed` with `N == total`, it treats the run as
-successful.
+The Makefile treats a run whose output reports `N/N tests passed`
+with `N == total` as successful, even if the process then raises
+signal 11 during cleanup. Such a crash does not reproduce: the suite
+passes on repeated runs and reports no invalid read or write under
+valgrind. An arena frees its buffers without reading the values in
+them, so references between maps and lists cannot crash its teardown.
+A crash after the tests is a defect to report.
 
 Tests in [`test/`](./test/) consume fixtures from
 [`../build/test/`](../build/test/).

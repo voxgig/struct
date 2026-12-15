@@ -93,9 +93,8 @@ tests/<driver>.c -lm`. `make test-c` from the repo root wraps `make test`.
   (`voxgig_jsonify`, `voxgig_stringify`, `voxgig_pathify`, the `voxgig_re_*` results) must be
   `free`d; `voxgig_strvec` / `voxgig_strvec_vec` / `voxgig_regex*` have their own
   `_free`. Run `make sanitize` and `make check_leak` after any change that
-  touches allocation. Known top-level leaks in `voxgig_select` / `voxgig_validate`
-  are documented in [`README.md`](./README.md#known-issues) — no
-  use-after-free / double-free.
+  touches allocation. Both are leak-free today, so a leak either reports is new.
+  An injection owns its `dparent`, and `voxgig_inj_free` releases it.
 - **`null` is not `undefined`.** `VOXGIG_VAL_NULL` and `VOXGIG_VAL_UNDEF` are
   distinct kinds. Group A readers treat stored `null` as absent; Group B
   processors preserve it (raw reads go through `voxgig_lookup`). Re-read

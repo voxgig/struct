@@ -424,6 +424,55 @@ def runCondenseLocal : SIO Unit := do
     let _ ← setpath e (.str "a") (.num 2.0)
     expectOk (isNum 2.0 (← getprop e (.str "a"))) "the expanded copy is not mutable"
 
+-- ---------------- scope: what a block allocates is released ----------------
+
+def ctxSizes : SIO (List Nat) := do
+  let ctx ← read
+  pure [(← ctx.valueHeap.get).size, (← ctx.funcReg.get).size,
+    (← ctx.modifyReg.get).size, (← ctx.injHeap.get).size]
+
+def runScopeLocal : SIO Unit := do
+  let data ← jm [.str "a", .num 1.0, .str "b",
+    ← jt [← jm [.str "x", .str "p"], ← jm [.str "x", .str "q"]]]
+  let spec ← jm [.str "c", .str "`a`", .str "d",
+    ← jt [.str "`$EACH`", .str "b", ← jm [.str "y", .str "`$COPY`"]]]
+  let vspec ← jm [.str "a", .str "`$NUMBER`", .str "b",
+    ← jt [.str "`$CHILD`", ← jm [.str "x", .str "`$STRING`"]]]
+  let expected ← compactJson (← transform data spec)
+  let calls : SIO Value := do
+    let out ← compactJson (← transform data spec)
+    let _ ← validate data vspec
+    pure (.bool (out == expected))
+  let n := 200
+
+  runLocal "scope.releases-the-heap" do
+    let _ ← scope calls
+    let warm ← ctxSizes
+    let mut kept := true
+    for _ in [0:n] do
+      kept := kept && (← scope calls) == .bool true
+    expectOk kept "a scoped call gave a wrong result"
+    let afterScope ← ctxSizes
+    expectOk (afterScope == warm)
+      s!"sizes after {n} scoped calls {afterScope}, after the warm-up {warm}"
+    for _ in [0:n] do
+      let _ ← calls
+    let unscoped ← ctxSizes
+    expectOk (unscoped != afterScope) "the same calls unscoped did not grow the heap"
+
+  runLocal "scope.copies-out" do
+    let out ← scope (transform data spec)
+    expectOk ((← compactJson out) == expected) "a node result did not survive"
+    let old ← jm [.str "k", .num 0.0]
+    let _ ← scope do
+      setprop old (.str "k") (← jm [.str "z", ← jt [.num 1.0, .num 2.0]])
+    let want ← jm [.str "k", ← jm [.str "z", ← jt [.num 1.0, .num 2.0]]]
+    expectOk ((← compactJson old) == (← compactJson want))
+      "a write into an older node did not survive"
+    let inner ← scope (scope (jm [.str "n", ← jm [.str "deep", .bool true]]))
+    expectOk ((← getpath inner (.str "n.deep")) == .bool true)
+      "a nested result did not survive both scopes"
+
 def runAll (spec : Value) : SIO Unit := do
   let g := getpropRawPub spec
   let condenses ← g "condense"
@@ -435,6 +484,7 @@ def runAll (spec : Value) : SIO Unit := do
     (arg1 (fun v => do pure (.bool (← iscondensed v))))
     (flagNull := false)
   runCondenseLocal
+  runScopeLocal
 
   let minor ← g "minor"
   let walks ← g "walk"

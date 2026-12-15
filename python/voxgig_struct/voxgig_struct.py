@@ -2380,8 +2380,8 @@ def transform(data, spec, injdef=UNDEF):
             else:
                 extraData[k] = v
 
-    # Combine extra data with user data
-    data_clone = merge([clone(extraData) if not isempty(extraData) else UNDEF, clone(data)])
+    # Without extra data the clone is already a private copy, so no merge.
+    data_clone = clone(data) if isempty(extraData) else merge([clone(extraData), clone(data)])
 
     # Top-level store used by inject
     store = {

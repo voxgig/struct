@@ -1783,17 +1783,12 @@ pub fn transform(
         }
     };
 
-    let data_clone = merge(
-        &Value::list(vec![
-            if is_empty(&extra_data) {
-                Value::Noval
-            } else {
-                clone(&extra_data)
-            },
-            clone(data),
-        ]),
-        None,
-    );
+    // Without extra data the clone is already a private copy, so no merge.
+    let data_clone = if is_empty(&extra_data) {
+        clone(data)
+    } else {
+        merge(&Value::list(vec![clone(&extra_data), clone(data)]), None)
+    };
 
     // build the transform store
     let origspec_for_thunk = origspec.clone();

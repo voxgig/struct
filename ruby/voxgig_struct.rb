@@ -1694,10 +1694,8 @@ module VoxgigStruct
       end
     end
 
-    data_clone = merge([
-                         isempty(extraData) ? nil : clone(extraData),
-                         clone(data)
-                       ])
+    # Without extra data the clone is already a private copy, so no merge.
+    data_clone = isempty(extraData) ? clone(data) : merge([clone(extraData), clone(data)])
 
     store = {
       S_DTOP => data_clone,

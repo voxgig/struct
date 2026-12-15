@@ -95,5 +95,9 @@ mode/marker accessors are 0-arity functions (`t_string/0`, `m_val/0`,
 - The heap is process-independent (a named public ETS table), so nodes are
   shared across the whole VM; this is intentional and matches the canonical
   shared-reference semantics.
+- Rows are freed only by `scope/1`. It tracks the rows a block allocates or
+  writes in this process; on return it copies the result and every written
+  older node out of those rows, then deletes them. Every allocation and write
+  must go through `alloc` and `hset`, or a scope cannot see it.
 - Keep `make test` and `python3 ../tools/check_parity.py` green, and add no
   runtime dependencies. Change canonical (TS + corpus) first, then propagate.

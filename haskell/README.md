@@ -13,7 +13,7 @@ Complete. Every canonical public function is implemented and the shared corpus
 passes in full (`make test`) on [voxgig/omni](https://github.com/voxgig/omni),
 the shared test runner — 2085 entries in 88 groups, plus the two `check`
 entries and three single entries that are not part of any set. **Zero
-third-party dependencies** — only GHC and its boot libraries (`base`, `array`)
+third-party dependencies** — only GHC and its boot libraries (`base`, `array`, `text`)
 are required, and omni is compiled in at test time, never by the library.
 
 ## Requirements
@@ -25,13 +25,15 @@ are required, and omni is compiled in at test time, never by the library.
 ## Use
 
 ```haskell
+{-# LANGUAGE OverloadedStrings #-}
 import VoxgigStruct
 
 main :: IO ()
 main = do
-  store <- jm ["a", undefined]      -- build nodes with jm / jt (see below)
+  inner <- jm [VStr "b", VNum 1]    -- build nodes with jm / jt (see below)
+  store <- jm [VStr "a", inner]
   v <- getpath INone store (VStr "a.b")
-  print =<< stringify v
+  putStrLn =<< stringify v          -- 1
 ```
 
 `jm` / `jt` are the JSON-object / JSON-array builders (`jm` takes a flat
@@ -39,16 +41,20 @@ main = do
 
 ```haskell
 do inner <- jt [VNum 2, VNum 3]
-   m <- jm [VStr "a", VNum 1, VStr "b", inner]
+   m <- jm [Str "a", VNum 1, Str "b", inner]
    putStrLn =<< jsonify m VNoval
 ```
+
+A string holds `Data.Text`: `VStr` takes a `Text`, so a literal needs
+`OverloadedStrings` or `T.pack`, while the `Str` pattern takes and gives a
+`String`.
 
 ### Data model
 
 The canonical algorithm mutates nodes in place and relies on **reference-stable**
 nodes (a node updated through one reference is seen through every other).
 Haskell has no mutable native collection, so a node carries an `IORef` to its
-contents — `VList (IORef [Value])` for arrays, `VMap (IORef [(String, Value)])`
+contents — `VList (IORef [Value])` for arrays, `VMap (IORef [(Text, Value)])`
 for objects (insertion-ordered) — the analog of OCaml's `ref` or Rust's
 `Rc<RefCell>`. Because the heap is mutable, **the whole API runs in `IO`**.
 

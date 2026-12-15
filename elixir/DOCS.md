@@ -36,6 +36,28 @@ Build nodes with the public `jm` (object) and `jt` (array) constructors, or by
 running the `transform` / `inject` engines — never assemble the `{:vmap, _}` /
 `{:vlist, _}` tuples by hand.
 
+### Freeing heap rows with `scope`
+
+The heap frees no row on its own, because a handle to a node may be held
+anywhere, so every node a call creates stays in the table for the life of
+the VM. A long-running process that calls `transform` or `validate` in a
+loop therefore grows the heap without bound. `scope/1` frees what a block
+allocates:
+
+```elixir
+out = Voxgig.Struct.scope(fn -> Voxgig.Struct.transform(data, spec) end)
+```
+
+When the function returns, the rows it allocated in this process are
+deleted, apart from what the result still needs: a node result is copied
+into new rows first, and so is any node the function wrote into a node made
+before the scope. Every handle that outlives the scope therefore still
+resolves. Scopes nest, and nothing changes for code that opens none.
+
+Two limits apply. A function value that captured a node made inside the
+scope keeps the old handle, which no longer resolves. If the function
+raises, nothing is freed.
+
 ### `nil`: undefined vs JSON null
 
 Elixir has a single `nil`, used for both the canonical `undefined` and JSON
@@ -77,6 +99,7 @@ to the canonical export list:
   injector helpers `check_placement`, `injector_args`, `inject_child`.
 - **Condensed structures:** `condense`, `condenseview`, `expand`,
   `iscondensed`.
+- **Heap:** `scope`, which frees the heap rows a block allocates.
 - **Builders / markers:** `jm`, `jt`, `skip/0`, `delete/0`, `noarg/0`, the
   `t_*` type constants and `m_keypre` / `m_keypost` / `m_val`.
 

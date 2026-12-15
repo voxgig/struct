@@ -1105,6 +1105,10 @@ class Struct
             }
         };
         $temp = $replacer($val);
+        // The first pass already copied everything; only callables need restoring.
+        if (0 === count($refs)) {
+            return $temp;
+        }
         $reviver = function (mixed $v) use (&$refs, &$reviver): mixed {
             if (is_string($v)) {
                 if (preg_match('/^`\$FUNCTION:([0-9]+)`$/', $v, $matches)) {
@@ -2594,11 +2598,14 @@ class Struct
             }
         }
 
-        // 3) build the combined store
-        $dataClone = self::merge([
-            self::cloneWrap($extraData),
-            self::cloneWrap($data),
-        ]);
+        // 3) build the combined store; without extra data the clone is
+        //    already a private copy, so no merge.
+        $dataClone = empty($extraData)
+            ? self::cloneWrap($data)
+            : self::merge([
+                self::cloneWrap($extraData),
+                self::cloneWrap($data),
+            ]);
 
         $store = (object) array_merge(
             [

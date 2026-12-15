@@ -106,7 +106,7 @@ struct voxgig_injection {
   voxgig_value* errs;
   /* meta is a voxgig_value map (owned) */
   voxgig_value* meta;
-  voxgig_value* dparent; /* borrowed */
+  voxgig_value* dparent; /* owned, may be NULL */
   voxgig_strvec dpath;
   char* base;               /* owned, may be NULL */
   voxgig_value* modify_val; /* owned */

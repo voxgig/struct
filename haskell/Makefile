@@ -38,7 +38,7 @@ omni-check:
 # Run the shared JSON corpus through the Haskell implementation, on voxgig/omni.
 test: omni-check
 	@mkdir -p $(BUILDDIR)
-	ghc -O0 -isrc -itest "-i$(OMNI_DIR)/haskell/src" -outputdir $(BUILDDIR) -o $(BUILDDIR)/runner test/Runner.hs
+	ghc -O0 "-with-rtsopts=-T" -isrc -itest "-i$(OMNI_DIR)/haskell/src" -outputdir $(BUILDDIR) -o $(BUILDDIR)/runner test/Runner.hs
 	$(BUILDDIR)/runner ../build/test/test.json
 
 # Cross-port performance harness (JSON contract; see build/bench/README.md).

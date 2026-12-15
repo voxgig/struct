@@ -81,6 +81,7 @@ void voxgig_inj_free(voxgig_injection* inj) {
     return;
   voxgig_release(inj->val);
   voxgig_release(inj->parent);
+  voxgig_release(inj->dparent);
   voxgig_strvec_free(&inj->keys);
   free(inj->key);
   voxgig_strvec_free(&inj->path);
@@ -330,7 +331,7 @@ voxgig_injection* voxgig_inject_child(voxgig_value* child, voxgig_value* store,
     }
   }
 
-  voxgig_inject(child, store, cinj);
+  voxgig_release(voxgig_inject(child, store, cinj));
   return cinj;
 }
 
@@ -656,7 +657,7 @@ voxgig_value* voxgig_inject(voxgig_value* val, voxgig_value* store, voxgig_injec
         free(pks);
         childinj->mode = VOXGIG_M_VAL;
 
-        voxgig_inject(childinj->val, store, childinj);
+        voxgig_release(voxgig_inject(childinj->val, store, childinj));
 
         nkI = childinj->keyI_neg ? (size_t)-1 : childinj->keyI;
         voxgig_strvec_clear(&nodekeys);
