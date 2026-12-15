@@ -11,7 +11,7 @@ targets, which refuse to run with untracked or stale files present.
 
 ## Pending patches
 
-### `0001-c-leak-check.patch`
+### `c-leak-check.patch`
 
 Adds a `Check for leaks` step to the `test-c` job of
 `.github/workflows/build.yml`. On Linux it runs the C corpus under
@@ -29,13 +29,14 @@ the run is leak-free, so the step fails the job on any new leak rather
 than letting one accumulate unseen again.
 
 To check it before pushing, run the command above from the repository
-root: it exits 0 on this branch, and non-zero on the commit before the
-library fixes. Apply the patch with:
+root: it exits 0 with the library fixes, and non-zero on the commit before
+them. `bin/apply-patches struct` in voxgig/admin applies it and removes
+this folder. By hand, the same steps are:
 
 ```sh
 git switch main && git pull --ff-only
-git apply --check patch/0001-c-leak-check.patch
-git am < patch/0001-c-leak-check.patch
+git apply --check patch/c-leak-check.patch
+git am < patch/c-leak-check.patch
 git rm -rq patch
 git commit --amend --no-edit
 git push origin main
