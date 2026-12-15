@@ -2609,7 +2609,7 @@ defmodule Voxgig.Struct do
               needtype = if islen, do: "string, list or map", else: if(islike, do: "string", else: "number")
               push_err(inj, invalid_type_msg(ig(inj, :path), needtype, ctype, cval, "V0420"))
 
-            not (if islen, do: inlen_(cval, lo, hi), else: if(islike, do: re_test(like, cval), else: inrange_(bound, cval))) ->
+            not (if islen, do: inlen_(inj, cval, lo, hi), else: if(islike, do: re_test(like, cval), else: inrange_(bound, cval))) ->
               needtype = (if size(ig(inj, :path)) > 1, do: "", else: "value ") <> desc
               push_err(inj, invalid_type_msg(ig(inj, :path), needtype, ctype, cval, "V0430"))
 
@@ -2643,8 +2643,14 @@ defmodule Voxgig.Struct do
   end
 
   # String.length counts graphemes; a string's length here is in code points.
-  defp inlen_(val, lo, hi) do
-    len = if is_binary(val), do: length(String.codepoints(val)), else: size(val)
+  defp inlen_(inj, val, lo, hi) do
+    len =
+      cond do
+        is_binary(val) -> length(String.codepoints(val))
+        ismap(val) -> length(ownkeys_(inj, val))
+        true -> size(val)
+      end
+
     lo <= len and (hi == -1 or len <= hi)
   end
 
@@ -3218,12 +3224,15 @@ defmodule Voxgig.Struct do
   end
 
   # Every member val has is in out, unchanged. A member only out has is a
-  # default the spec supplied, and is ignored.
-  defp keeps_(val, out) do
+  # default the spec supplied, and is ignored. So is the tag of a tagged
+  # record, which a closed spec passes over and does not give back.
+  defp keeps_(val, out, tagged \\ false) do
     if Bitwise.band(Bitwise.bor(@t_list, @t_map), typify(val)) == 0 or islist(val) != islist(out) or not isnode(out) do
       deepequal_(val, out)
     else
-      Enum.all?(keysof(val), fn k -> holds_(out, k) and keeps_(lookup_(val, k), lookup_(out, k)) end)
+      Enum.all?(keysof(val), fn k ->
+        (tagged and k == @s_dkey) or (holds_(out, k) and keeps_(lookup_(val, k), lookup_(out, k)))
+      end)
     end
   end
 
@@ -3237,7 +3246,7 @@ defmodule Voxgig.Struct do
     setprop(vstore, @s_dtop, tval)
     vmeta = if meta == nil, do: ig(inj, :meta), else: meta
     out = validate(tval, spec, vmap_new([{"extra", vstore}, {"errs", terrs}, {"meta", vmeta}]))
-    size(terrs) == 0 and (not held or keeps_(val, out))
+    size(terrs) == 0 and (not held or keeps_(val, out, tagged_(vmeta, val)))
   end
 
   # A condition admits a value as a select query would: its maps are open and
@@ -3250,11 +3259,18 @@ defmodule Voxgig.Struct do
     admits_(val, held, query, inj, store, meta)
   end
 
-  # The keys of a data map that are its own. The $KEY that select tags each
-  # child with is not one of them, though a query can still name it.
+  # The keys of a data map that are its own. The $KEY that select tags a
+  # record with is not one of the record's, though a query can still name it.
   defp ownkeys_(inj, val) do
     keys = keysof(val)
-    if getprop(ig(inj, :meta), @s_bkey) == true, do: Enum.reject(keys, &(&1 == @s_dkey)), else: keys
+    if tagged_(ig(inj, :meta), val), do: Enum.reject(keys, &(&1 == @s_dkey)), else: keys
+  end
+
+  # A value is the record select tagged when it equals the one meta holds.
+  # No part of a record equals the whole, so a map inside it never is.
+  defp tagged_(meta, val) do
+    record = getprop(meta, @s_bkey)
+    record != nil and haskey(val, @s_dkey) and deepequal_(val, record)
   end
 
   # The bounds of a $NOF count, and the words for it, which are absent when
@@ -3446,11 +3462,13 @@ defmodule Voxgig.Struct do
       q = clone(query)
       openquery_(q)
 
+      meta = empty_map()
+      setprop(meta, @s_bexact, true)
+
       Enum.each(list_items(children), fn child ->
         errs = empty_list()
-        meta = empty_map()
-        setprop(meta, @s_bexact, true)
-        setprop(meta, @s_bkey, true)
+        # The record whose $KEY is the tag, and no key of its own.
+        setprop(meta, @s_bkey, child)
         idef = vmap_new([{"errs", errs}, {"meta", meta}, {"extra", extra}])
         validate(child, clone(q), idef)
         if size(errs) == 0, do: setprop(results, size(results), child)
