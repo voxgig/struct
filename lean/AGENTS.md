@@ -101,6 +101,16 @@ rewrites any older slot or injection that names a newer slot or function, so
 a new `Value` constructor that carries a handle, or a new `InjData` field
 that holds one, must be added to `scopeValue` and `scopeInj` too.
 
+A handle is an index with a generation above bit 32 (`handleOf`,
+`handleIdx`, `handleGen`). Only the accessors next to `newList` and the
+scope code read an array by index, and every accessor checks the handle
+with `checkHandle`, so a handle kept past its scope raises rather than
+reading another node. A slot allocated with no scope open keeps generation
+0, and its bare index is accepted without a lookup, since no scope can move
+it. Anything new that indexes the four arrays must decode a handle the
+same way. Not covered: a handle into another `Ctx`, and a node that
+survived a scope and later became unreachable, which is never released.
+
 ## Injection state
 
 `InjData` is the mutable `Injection` record, held in the `Ctx.injHeap`

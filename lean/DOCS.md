@@ -80,9 +80,28 @@ handle that survives the scope still resolves. Scopes nest, and nothing
 changes for code that opens none. Finding the older writes means reading
 every slot below the mark once per scope.
 
-Two limits apply. A closure that captured a node made inside the scope
-keeps the old handle, which no longer resolves. If the block throws,
-nothing is released.
+A handle that does not leave through the result or an older node is
+stale once the scope ends: one kept in an `IO.Ref`, captured by a closure,
+or held in a field of a Lean structure. Every slot a scope releases moves
+to its next generation, and a handle carries the generation it was made
+with, so using a stale handle raises an `IO.userError` that names its kind
+(node, function, modify function or injection) and says it was used after
+the scope that made it ended. It never reads whatever node now holds that
+index. A slot allocated while no scope is open keeps generation 0 and its
+handle is its bare index, so code that opens no scope gets the same ids
+and pays no check.
+
+Four limits apply:
+
+- If the block throws, nothing is released.
+- A handle into another `Ctx` is not detected: the check knows only its
+  own context.
+- A node that survived a scope sits below every later mark, so it is never
+  released, even after it becomes unreachable. A program that keeps
+  replacing such a node grows by the nodes it replaced.
+- A scope reads every slot below its mark once, when it ends, so its cost
+  grows with the heap: 14 ms with 141,767 slots below the mark, and 71 ms
+  with 411,767, against 0.15 ms for the same call made without a scope.
 
 ### `noval` vs `null`
 
