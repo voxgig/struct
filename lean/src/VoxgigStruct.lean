@@ -2798,12 +2798,47 @@ partial def validateAny : InjectorFn := fun inj _v _ref _store => do
   let d ← getInj inj
   lookupRaw d.dparent d.key
 
-/-- The keys of a data map that are its own. The `$KEY` that select tags each
-    child with is not one of them, though a query can still name it. -/
+/-- JSON equality: numbers by value, lists in order, maps by key in any order.
+    A node or a function equals itself whatever it holds. -/
+partial def deepEqual (a b : Value) : SIO Bool := do
+  match a, b with
+  | .noval, .noval => pure true
+  | .null, .null => pure true
+  | .bool x, .bool y => pure (x == y)
+  | .num x, .num y => pure (x == y)
+  | .str x, .str y => pure (x == y)
+  | .func x, .func y => pure (x == y)
+  | .sentinel x, .sentinel y => pure (x == y)
+  | .list x, .list y => do
+    if x == y then return true
+    let xs ← listItems x
+    let ys ← listItems y
+    if xs.size != ys.size then return false
+    for i in [0:xs.size] do
+      if !(← deepEqual xs[i]! ys[i]!) then return false
+    pure true
+  | .map x, .map y => do
+    if x == y then return true
+    let ks ← keysof a
+    if ks != (← keysof b) then return false
+    for k in ks do
+      if !(← deepEqual (← lookupRaw a (.str k)) (← lookupRaw b (.str k))) then return false
+    pure true
+  | _, _ => pure false
+
+/-- A value is the record select tagged when it equals the one meta holds.
+    No part of a record equals the whole, so a map inside it never is. -/
+def tagged (imeta v : Value) : SIO Bool := do
+  let record ← getprop imeta (.str S_BKEY)
+  if isNoval record || !(← haskey v (.str S_DKEY)) then return false
+  deepEqual v record
+
+/-- The keys of a data map that are its own. The `$KEY` that select tags a
+    record with is not one of the record's, though a query can still name it. -/
 def ownKeys (inj : InjId) (v : Value) : SIO (Array String) := do
   let ks ← keysof v
   let d ← getInj inj
-  if (← getprop d.imeta (.str S_BKEY)) == .bool true then
+  if (← tagged d.imeta v) then
     pure (ks.filter (· != S_DKEY))
   else pure ks
 
@@ -2937,42 +2972,15 @@ partial def validateRest : InjectorFn := fun inj _v _ref _store => do
           modInj p (fun dd => { dd with keyi := dd.keyi - 1 })
           pure SKIP
 
-/-- JSON equality: numbers by value, lists in order, maps by key in any order.
-    A node or a function equals itself whatever it holds. -/
-partial def deepEqual (a b : Value) : SIO Bool := do
-  match a, b with
-  | .noval, .noval => pure true
-  | .null, .null => pure true
-  | .bool x, .bool y => pure (x == y)
-  | .num x, .num y => pure (x == y)
-  | .str x, .str y => pure (x == y)
-  | .func x, .func y => pure (x == y)
-  | .sentinel x, .sentinel y => pure (x == y)
-  | .list x, .list y => do
-    if x == y then return true
-    let xs ← listItems x
-    let ys ← listItems y
-    if xs.size != ys.size then return false
-    for i in [0:xs.size] do
-      if !(← deepEqual xs[i]! ys[i]!) then return false
-    pure true
-  | .map x, .map y => do
-    if x == y then return true
-    let ks ← keysof a
-    if ks != (← keysof b) then return false
-    for k in ks do
-      if !(← deepEqual (← lookupRaw a (.str k)) (← lookupRaw b (.str k))) then return false
-    pure true
-  | _, _ => pure false
-
 /-- Every member `val` has is in `out`, unchanged. A member only `out` has is a
-    default the spec supplied, and is ignored. -/
-partial def keeps (val out : Value) : SIO Bool := do
+    default the spec supplied, and is ignored. So is the tag of a tagged
+    record, which a closed spec passes over and does not give back. -/
+partial def keeps (val out : Value) (tagged : Bool := false) : SIO Bool := do
   if isNoval val then return true
   if ((T_LIST ||| T_MAP) &&& typify val) == 0 || islist val != islist out || !(isnode out) then
     return (← deepEqual val out)
   for k in (← keysof val) do
-    if !(← keeps (← lookupRaw val (.str k)) (← lookupRaw out (.str k))) then return false
+    if !(tagged && S_DKEY == k) && !(← keeps (← lookupRaw val (.str k)) (← lookupRaw out (.str k))) then return false
   pure true
 
 /-- The data value at a list directive's slot. The directive's own dparent was
@@ -3419,6 +3427,7 @@ partial def validateBound (inj : InjId) (store : Value) (name : String) : SIO Va
       return SKIP
     let len : Int ← match islen, cval with
       | true, .str s => pure (s.length : Int)
+      | true, .map _ => pure ((← ownKeys inj cval).size : Int)
       | true, _ => size cval
       | false, _ => pure 0
     let lenf := intToFloat len
@@ -3651,10 +3660,11 @@ partial def admits (val spec : Value) (inj : InjId) (store : Value) (ameta : Val
   let em ← emptyMap
   let vstore ← merge (← newList #[em, store]) (maxdepth := .num 1.0)
   let _ ← setprop vstore (.str S_DTOP) val
-  let idef : InjDef := { dExtra := vstore, dErrs := terrs, dMeta := getdef ameta d.imeta }
+  let vmeta := getdef ameta d.imeta
+  let idef : InjDef := { dExtra := vstore, dErrs := terrs, dMeta := vmeta }
   let out ← validate val spec (.idef idef)
   if (← size terrs) != 0 then return false
-  keeps val out
+  keeps val out (← tagged vmeta val)
 
 /-- A condition admits a value as a select query would: its maps are open and
     its literals are what the value has to equal. -/
@@ -3862,11 +3872,12 @@ partial def select (children query : Value) : SIO Value := do
       let _ ← setprop extra (.str k) (← vFunc selectCmp)
     let q ← clone query
     openQuery q
+    let m ← emptyMap
+    let _ ← setprop m (.str S_BEXACT) (.bool true)
     for child in (← listItemsOf children) do
       let errs ← emptyList
-      let m ← emptyMap
-      let _ ← setprop m (.str S_BEXACT) (.bool true)
-      let _ ← setprop m (.str S_BKEY) (.bool true)
+      -- The record whose $KEY is the tag, and no key of its own.
+      let _ ← setprop m (.str S_BKEY) child
       let idef : InjDef := { dErrs := errs, dMeta := m, dExtra := extra }
       let _ ← validate child (← clone q) (.idef idef)
       if (← size errs) == 0 then do
