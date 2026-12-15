@@ -2439,6 +2439,7 @@ fn validatebound(inj: &Inj, store: &Value, name: &str) -> Value {
     let inbound = if islen {
         let len = match &cval {
             Value::Str(s) => s.chars().count() as i64,
+            Value::Map(_) => ownkeys(inj, &cval).len() as i64,
             _ => size(&cval),
         };
         lo <= len && (-1 == hi || len <= hi)
@@ -3373,8 +3374,9 @@ fn deepequal(a: &Value, b: &Value) -> bool {
 }
 
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-fn keeps(val: &Value, out: &Value) -> bool {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+fn keeps(val: &Value, out: &Value, tagged: bool) -> bool {
     if val.is_noval() {
         return true;
     }
@@ -3385,24 +3387,31 @@ fn keeps(val: &Value, out: &Value) -> bool {
     }
 
     keysof_vec(val).into_iter().all(|k| {
+        if tagged && S_DKEY == k {
+            return true;
+        }
         let kv = Value::str(k);
-        keeps(&lookup(val, &kv), &lookup(out, &kv))
+        keeps(&lookup(val, &kv), &lookup(out, &kv), false)
     })
 }
 
-// The keys of a data map that are its own. The $KEY that select tags each
-// child with is not one of them, though a query can still name it.
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
 fn ownkeys(inj: &Inj, val: &Value) -> Vec<String> {
     let keys = keysof_vec(val);
     let meta = inj.borrow().meta.clone();
-    if matches!(
-        get_prop(&meta, &Value::str(S_BKEY), Value::Noval),
-        Value::Bool(true)
-    ) {
+    if tagged(&meta, val) {
         keys.into_iter().filter(|k| S_DKEY != k).collect()
     } else {
         keys
     }
+}
+
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+fn tagged(meta: &Value, val: &Value) -> bool {
+    let record = get_prop(meta, &Value::str(S_BKEY), Value::Noval);
+    !record.is_noval() && has_key(val, &Value::str(S_DKEY)) && deepequal(val, &record)
 }
 
 // A spec admits a value when validating the value against it finds no error
@@ -3426,13 +3435,13 @@ fn admits(val: &Value, spec: &Value, inj: &Inj, store: &Value, meta: Option<&Val
     let vd = InjectDef {
         extra: Some(vstore),
         errs: Some(terrs.clone()),
-        meta: Some(meta),
+        meta: Some(meta.clone()),
         ..Default::default()
     };
     let out = validate(val, spec, Some(&vd)).unwrap_or(Value::Noval);
 
     let terrlen = terrs.as_list().map(|l| l.borrow().len()).unwrap_or(0);
-    0 == terrlen && keeps(val, &out)
+    0 == terrlen && keeps(val, &out, tagged(&meta, val))
 }
 
 // A condition admits a value as a select query would: its maps are open and
@@ -3772,10 +3781,7 @@ pub fn select(children: &Value, query: &Value) -> Value {
         ("$LTE".to_string(), Value::func(select_cmp)),
         ("$LIKE".to_string(), Value::func(select_cmp)),
     ]);
-    let meta = Value::map_of([
-        (S_BEXACT.to_string(), Value::Bool(true)),
-        (S_BKEY.to_string(), Value::Bool(true)),
-    ]);
+    let meta = Value::map_of([(S_BEXACT.to_string(), Value::Bool(true))]);
 
     let q = clone(query);
 
@@ -3783,6 +3789,9 @@ pub fn select(children: &Value, query: &Value) -> Value {
 
     let mut results: Vec<Value> = Vec::new();
     for child in &child_list {
+        // The record whose $KEY is the tag, and no key of its own.
+        set_prop(meta.clone(), &Value::str(S_BKEY), child.clone());
+
         let errs = Value::empty_list();
         let vd = InjectDef {
             errs: Some(errs.clone()),
