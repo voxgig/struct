@@ -357,6 +357,97 @@ operators: {
     { in: { query: {'$KEY':1}, obj: [{n:1},{n:2}] },
       out: [{n:2,'$KEY':1}] }
 
+    # $CHILD passes over it too, and $LEN counts a record's own keys.
+    { in: { query: {'`$CHILD`':'`$NUMBER`'},
+            obj: {p:{a:1},q:{a:'s'}} },
+      out: [{a:1,'$KEY':'p'}] }
+    { in: { query: ['`$LEN`',1],
+            obj: [{a:1},{a:1,b:2}] },
+      out: [{a:1,'$KEY':0}] }
+    { in: { query: ['`$LEN`',{min:2}],
+            obj: {p:{a:1},q:{a:1,b:2}} },
+      out: [{a:1,b:2,'$KEY':'q'}] }
+    { in: { query: ['`$LEN`',2],
+            obj: [[1,2],[1],'ab'] },
+      out: [[1,2],'ab'] }
+
+    # A spec at the top of a query still reads the record, whichever checker
+    # or operator holds it.
+    { in: { query: ['`$ALL`',{a:1,'`$OPEN`':false}],
+            obj: [{a:1},{a:1,b:2}] },
+      out: [{a:1,'$KEY':0}] }
+    { in: { query: ['`$ALL`',{'`$CHILD`':'`$NUMBER`'}],
+            obj: {p:{a:1},q:{a:'s'}} },
+      out: [{a:1,'$KEY':'p'}] }
+    { in: { query: ['`$NOF`',1,{a:1,'`$OPEN`':false},{b:2,'`$OPEN`':false}],
+            obj: {p:{a:1},q:{a:1,b:2},r:{b:2}} },
+      out: [{a:1,'$KEY':'p'},{b:2,'$KEY':'r'}] }
+    { in: { query: ['`$LEN`',1,{a:1,'`$OPEN`':false}],
+            obj: [{a:1},{b:1},{a:1,b:2}] },
+      out: [{a:1,'$KEY':0}] }
+    { in: { query: ['`$IF`',{a:1,'`$OPEN`':false},{b:'`$NUMBER`'}],
+            obj: [{a:1},{a:1,b:2}] },
+      out: [{a:1,b:2,'$KEY':1}] }
+    { in: { query: ['`$IF`',{a:1,'`$OPEN`':false},{a:1},{b:2}],
+            obj: [{a:1},{a:1,b:2},{a:1,b:3}] },
+      out: [{a:1,'$KEY':0},{a:1,b:2,'$KEY':1}] }
+    { in: { query: {'`$OR`':[{a:1,'`$OPEN`':false},{b:2,'`$OPEN`':false}]},
+            obj: {p:{a:1},q:{a:1,b:2},r:{b:2}} },
+      out: [{a:1,'$KEY':'p'},{b:2,'$KEY':'r'}] }
+    { in: { query: {'`$AND`':[{a:1,'`$OPEN`':false}]},
+            obj: [{a:1},{a:1,b:2}] },
+      out: [{a:1,'$KEY':0}] }
+    { in: { query: {'`$NOT`':{a:1,'`$OPEN`':false}},
+            obj: [{a:1},{a:1,b:2}] },
+      out: [{a:1,b:2,'$KEY':1}] }
+
+    # The tag is the record's alone. A map inside a record keeps a $KEY of
+    # its own as a key like any other, and so does an item of a list.
+    { in: { query: {n:{'`$CHILD`':'`$NUMBER`'}},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {n:{a:1,'`$OPEN`':false}},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {n:{'`$REST`':'`$NUMBER`'}},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {n:{'`$KEYS`':['`$LIKE`','^[a-z]+$']}},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {n:{'`$MATCH`':{'KEY':'`$NUMBER`'}}},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{'$KEY':2,a:1}},{n:{a:1}}] },
+      out: [{n:{'$KEY':2,a:1},'$KEY':1},{n:{a:1},'$KEY':2}] }
+    { in: { query: {n:['`$LEN`',1]},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {n:{'`$OR`':[{a:1,'`$OPEN`':false}]}},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {n:['`$ALL`',{a:1,'`$OPEN`':false}]},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {n:['`$IF`',{a:1,'`$OPEN`':false},{a:'`$NUMBER`'},{a:'`$STRING`'}]},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{a:1},'$KEY':1}] }
+    { in: { query: {l:['`$CONTAINS`',{min:1},{a:1,'`$OPEN`':false}]},
+            obj: [{l:[{'$KEY':'x',a:1}]},{l:[{a:1}]}] },
+      out: [{l:[{a:1}],'$KEY':1}] }
+    { in: { query: ['`$CONTAINS`',{min:1},{a:1,'`$OPEN`':false}],
+            obj: [[{'$KEY':'x',a:1}],[{a:1}]] },
+      out: [[{a:1}]] }
+    { in: { query: {n:{'$KEY':'x'}},
+            obj: [{n:{'$KEY':'x',a:1}},{n:{a:1}}] },
+      out: [{n:{'$KEY':'x',a:1},'$KEY':0}] }
+
+    # $EXACT compares the whole record, tag and all.
+    { in: { query: ['`$EXACT`',{a:1,'$KEY':1}],
+            obj: [{a:1},{a:1}] },
+      out: [{a:1,'$KEY':1}] }
+    { in: { query: ['`$EXACT`',{a:1}],
+            obj: [{a:1},{a:1}] },
+      out: [] }
+
   ]
 }
 

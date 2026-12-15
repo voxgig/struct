@@ -1896,7 +1896,7 @@ function _validatebound(inj, store, name) {
     const len = islen
         ? S_string === typeof cval
             ? Array.from(cval).length
-            : size(cval)
+            : size(ismap(cval) ? _ownkeys(inj, cval) : cval)
         : 0;
     const inbound = islen
         ? lo <= len && (-1 === hi || len <= hi)
@@ -2503,9 +2503,10 @@ function select(children, query) {
         children = items(children, (n) => (setprop(n[1], S_DKEY, +n[0]), n[1]));
     }
     const results = [];
+    const meta = { [S_BEXACT]: true };
     const injdef = {
         errs: [],
-        meta: { [S_BEXACT]: true, [S_BKEY]: true },
+        meta,
         extra: {
             $AND: select_AND,
             $OR: select_OR,
@@ -2521,6 +2522,8 @@ function select(children, query) {
     _openquery(q);
     for (const child of children) {
         injdef.errs = [];
+        // The record whose $KEY is the tag, and no key of its own.
+        setprop(meta, S_BKEY, child);
         validate(child, clone(q), injdef);
         if (0 === size(injdef.errs)) {
             results.push(child);
@@ -2782,8 +2785,9 @@ function _deepequal(a, b) {
     return true;
 }
 // Every member val has is in out, unchanged. A member only out has is a
-// default the spec supplied, and is ignored.
-function _keeps(val, out) {
+// default the spec supplied, and is ignored. So is the tag of a tagged
+// record, which a closed spec passes over and does not give back.
+function _keeps(val, out, tagged) {
     if (NONE === val) {
         return true;
     }
@@ -2791,17 +2795,23 @@ function _keeps(val, out) {
         return _deepequal(val, out);
     }
     for (const k of keysof(val)) {
-        if (!_keeps(val[k], _lookup(out, k))) {
+        if (!(tagged && S_DKEY === k) && !_keeps(val[k], _lookup(out, k))) {
             return false;
         }
     }
     return true;
 }
-// The keys of a data map that are its own. The $KEY that select tags each
-// child with is not one of them, though a query can still name it.
+// The keys of a data map that are its own. The $KEY that select tags a
+// record with is not one of the record's, though a query can still name it.
 function _ownkeys(inj, val) {
     const keys = keysof(val);
-    return true === getprop(inj.meta, S_BKEY) ? keys.filter((k) => S_DKEY !== k) : keys;
+    return _tagged(inj.meta, val) ? keys.filter((k) => S_DKEY !== k) : keys;
+}
+// A value is the record select tagged when it equals the one meta holds.
+// No part of a record equals the whole, so a map inside it never is.
+function _tagged(meta, val) {
+    const record = getprop(meta, S_BKEY);
+    return NONE !== record && haskey(val, S_DKEY) && _deepequal(val, record);
 }
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
@@ -2809,12 +2819,13 @@ function _admits(val, spec, inj, store, meta) {
     const terrs = [];
     const vstore = merge([{}, store], 1);
     vstore.$TOP = val;
+    const vmeta = getdef(meta, inj.meta);
     const out = validate(val, spec, {
         extra: vstore,
         errs: terrs,
-        meta: getdef(meta, inj.meta),
+        meta: vmeta,
     });
-    return 0 === size(terrs) && _keeps(val, out);
+    return 0 === size(terrs) && _keeps(val, out, _tagged(vmeta, val));
 }
 // A condition admits a value as a select query would: its maps are open and
 // its literals are what the value has to equal.

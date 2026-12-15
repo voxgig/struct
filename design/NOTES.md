@@ -20,6 +20,15 @@
   feature. The Perl, Rust, and other ports replicate the behaviour
   faithfully; the gap is purely in the TS docstring.
 
+- **A list-form checker written as a map key.** Under `validate`,
+  `` { a: { '`$LIKE`': '^x' } } `` is a map spec with a field named
+  `` `$LIKE` ``, so data `{ a: 'xyz' }` fails with `Expected field a to be
+  map`. Inside an `$IF` condition the same spec only refuses the value, so
+  the other branch is taken and nothing is reported. `$KEYS` and `$MATCH`
+  report the reverse mistake, a key-only checker in a list; none of `$NOF`,
+  `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$CONTAINS`, `$UNIQUE` and `$IF` reports
+  this one. A `select` query reads the key form of `$LIKE` as its operator.
+
 - **Edge cases no corpus entry reaches, where ports still differ.** List
   keys, a numeric `getpath` part, a null written back into a list, a `2.0`
   count and one `$CHILD` error per failure are pinned and agree in every

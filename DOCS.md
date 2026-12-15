@@ -373,9 +373,12 @@ S.validate(pay, ['`$IF`', { kind: 'card' },
   { kind: '`$STRING`', iban: '`$STRING`' }])
 ```
 `` ['`$IF`', cond, then, else] `` validates the value against `then` when the
-condition admits it, and against `else` when it does not. The condition is
-read as a `select` query: its maps are open and a literal means equals, so
-`{ kind: 'card' }` admits any map whose `kind` is `'card'`. The chosen spec
+condition admits it, and against `else` when it does not. The condition is a
+spec read as `select` reads the maps and literals of a query: its maps are
+open and a literal means equals, so `{ kind: 'card' }` admits any map whose
+`kind` is `'card'`. It takes the checkers of `validate`, such as `$RANGE` and
+`$NOF`. The operators of `select`, `$GT` and `$OR` among them, are read only
+in a `select` query, and in a condition inside one. The chosen spec
 validates the value as if written in place of the directive, so its defaults
 apply and its errors carry their own fields: `{ kind: 'card' }` fails with
 `Expected field number to be string, but found no value.` Without an else, a
@@ -443,9 +446,12 @@ S.select(users, { age: ['`$RANGE`', { min: 18 }] }) // validate checkers work to
 Every map in a query is open, so a record may hold keys the query does not
 name. A directive's literals are compared as written: the values `$EXACT`
 compares, and the count or bound of `$NOF`, `$LEN`, `$RANGE` and
-`$CONTAINS`. The `$KEY` tag is not one of a record's own keys: `$REST`,
-`$KEYS`, `$MATCH` and a map closed with `` '`$OPEN`': false `` pass over it.
-A query can still name it, so `{ '$KEY': 'a' }` picks the record at `a`.
+`$CONTAINS`. The `$KEY` tag is not one of a record's own keys: `$CHILD`,
+`$REST`, `$KEYS`, `$MATCH`, `$LEN` and a map closed with
+`` '`$OPEN`': false `` pass over it. The tag is the record's alone, so a map
+inside a record keeps a `$KEY` of its own as a key like any other. A query
+can still name the tag, so `{ '$KEY': 'a' }` picks the record at `a`, and
+`$EXACT` compares a whole record with its tag.
 
 ### Build a JSON string deterministically
 ```js

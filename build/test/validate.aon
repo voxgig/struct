@@ -671,6 +671,10 @@ nof: set: [
   { in: { data: {}, spec: {a:['`$NOF`',{max:0},'`$NULL`']} }, out: {} }
   { in: { data: {}, spec: {a:['`$NOF`',{min:1},'`$NULL`','`$ANY`']} }, out: {} }
   { in: { data: {}, spec: {a:['`$NOF`',1,'dflt','`$NUMBER`']} }, out: {} }
+
+  # A $REF in a spec names the spec the call was given.
+  { in: { data: {a:15}, spec: ['`$NOF`',1,{a:['`$REF`','3']},['`$RANGE`',{min:10}]] },
+    out: {a:15} }
 ]
 
 
@@ -725,6 +729,12 @@ all: set: [
   { in: { data: {}, spec: {a:['`$ALL`','`$NULL`']} },
     err: 'Expected field a to be all of null, but found no value.' }
   { in: { data: {}, spec: {a:['`$ALL`','`$NIL`']} }, out: {} }
+
+  # A $REF in a spec names the spec the call was given.
+  { in: { data: {a:15}, spec: ['`$ALL`',{a:['`$REF`','2.a']},{a:['`$RANGE`',{min:10}]}] },
+    out: {a:15} }
+  { in: { data: {a:5}, spec: ['`$ALL`',{a:['`$REF`','2.a']},{a:['`$RANGE`',{min:10}]}] },
+    err: 'Expected all of {a:[ref,2.a]}, {a:[range,{min:10}]}, but found map: {a:5}.' }
 ]
 
 
@@ -1459,6 +1469,18 @@ if: set: [
     err: 'Expected field a to be string, but found integer: 1.' }
   { in: { data: {a:1}, spec: ['`$IF`',{b:'`$STRING`'},{a:'`$STRING`'},{a:'`$NUMBER`'}] }, out: {a:1} }
   { in: { data: {a:1}, spec: ['`$IF`',{b:2},{a:'`$STRING`'},{a:'`$NUMBER`'}] }, out: {a:1} }
+
+  # A $REF in the branch names the spec the call was given, at the root too.
+  { in: { data: {a:15}, spec: ['`$IF`',{a:'`$NUMBER`'},{a:['`$REF`','3']},['`$RANGE`',{min:10}]] },
+    out: {a:15} }
+  { in: { data: {a:5}, spec: ['`$IF`',{a:'`$NUMBER`'},{a:['`$REF`','3']},['`$RANGE`',{min:10}]] },
+    err: 'Expected field a to be at least 10, but found integer: 5.' }
+  { in: { data: {a:'s'}, spec: ['`$IF`',{a:'`$NUMBER`'},{a:'`$NUMBER`'},{a:'`$STRING`',c:['`$REF`','2.a']}] },
+    err: 'Expected field c to be number, but found no value.' }
+  { in: { data: {item:{n:15}}, spec: {'`$DEFS`':{big:['`$RANGE`',{min:10}]},item:['`$IF`',{n:'`$NUMBER`'},{n:['`$REF`','`$DEFS`.big']}]} },
+    out: {item:{n:15}} }
+  { in: { data: {item:{n:5}}, spec: {'`$DEFS`':{big:['`$RANGE`',{min:10}]},item:['`$IF`',{n:'`$NUMBER`'},{n:['`$REF`','`$DEFS`.big']}]} },
+    err: 'Expected field item.n to be at least 10, but found integer: 5.' }
 ]
 
 
