@@ -469,6 +469,24 @@ class StructCorpusTest {
     fun validateRest() = runsetnull("validate", "rest", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
 
     @Test
+    fun validateKeys() = runsetnull("validate", "keys", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
+
+    @Test
+    fun validateMatch() = runsetnull("validate", "match", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
+
+    @Test
+    fun validateContains() = runsetnull("validate", "contains", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
+
+    @Test
+    fun validateUnique() = runsetnull("validate", "unique", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
+
+    @Test
+    fun validateIf() = runsetnull("validate", "if", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
+
+    @Test
+    fun validateDefs() = runsetnull("validate", "defs", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
+
+    @Test
     fun validateUnknown() = runsetnull("validate", "unknown", donull = false) { Struct.validate(getp(it, "data"), getp(it, "spec")) }
 
     // ===== select =====

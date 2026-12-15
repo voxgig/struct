@@ -9,8 +9,9 @@
 > `inject()`/`transform()`/`validate()`/`select()` all dispatch through
 > the canonical injector machinery: 10 transform commands
 > (`$DELETE`/`$COPY`/`$KEY`/`$ANNO`/`$MERGE`/`$EACH`/`$PACK`/`$REF`/
-> `$FORMAT`/`$APPLY`), 11 validate checkers (`$STRING`/`$TYPE`/`$ANY`/
-> `$CHILD`/`$EXACT`/`$NOF`/`$ALL`/`$LEN`/`$RANGE`/`$LIKE`/`$REST`), and 4
+> `$FORMAT`/`$APPLY`), 17 validate checkers (`$STRING`/`$TYPE`/`$ANY`/
+> `$CHILD`/`$EXACT`/`$NOF`/`$ALL`/`$LEN`/`$RANGE`/`$LIKE`/`$REST`/`$KEYS`/
+> `$MATCH`/`$CONTAINS`/`$UNIQUE`/`$IF`/`$DEFS`), and 4
 > select operators (`$AND`/`$OR`/`$NOT`/`$CMP`).
 > `python3 ../tools/check_parity.py` reports it `ok`.
 >
@@ -565,11 +566,13 @@ implemented as `Injector` values (`transform_DELETE`, `transform_COPY`,
 Inside backticks in a `validate` spec (implemented as `validate_STRING`,
 `validate_TYPE`, `validate_ANY`, `validate_CHILD`, `validate_EXACT`,
 `validate_NOF`, `validate_ALL`, `validate_LEN`, `validate_RANGE`,
-`validate_LIKE`, `validate_REST`):
+`validate_LIKE`, `validate_REST`, `validate_KEYS`, `validate_MATCH`,
+`validate_CONTAINS`, `validate_UNIQUE`, `validate_IF`, `validate_DEFS`):
 
 `$STRING`, `$NUMBER`, `$INTEGER`, `$DECIMAL`, `$BOOLEAN`, `$NULL`,
 `$NIL`, `$MAP`, `$LIST`, `$FUNCTION`, `$INSTANCE`, `$ANY`, `$CHILD`,
-`$EXACT`, `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`.
+`$EXACT`, `$NOF`, `$ALL`, `$LEN`, `$RANGE`, `$LIKE`, `$REST`, `$KEYS`,
+`$MATCH`, `$CONTAINS`, `$UNIQUE`, `$IF`, `$DEFS`.
 (`$NUMBER`..`$INSTANCE` all share `validate_TYPE`.)
 
 `$NOF` and `$ALL` are list directives. `` ['`$NOF`', n, spec, …] `` holds
@@ -593,6 +596,36 @@ and `lt` exclude it. A `$LIKE` pattern matches anywhere unless anchored.
 `` '`$REST`': spec `` in a map spec checks each key the spec does not name;
 `` ['`$REST`', spec] `` as a list spec's last item checks each item after
 the named ones.
+
+`` '`$KEYS`': spec `` in a map spec holds when every key name of the data
+map is a string the spec admits, so `{a: 1, X-Id: 2}` against
+`` {'`$KEYS`': ['`$LIKE`', '^[a-z]']} `` fails with
+`Expected key X-Id at field <root> to match [like,^[a-z]].` It neither opens
+nor closes the map. `` '`$MATCH`': {pattern: spec, …} `` in a map spec
+checks the value of each key the spec does not name against the spec of
+every pattern that finds the key, with the `Regex` that `$LIKE` uses. A key
+the spec names is checked by its own spec alone, and the map stays closed to
+other keys unless `$OPEN` or `$REST` opens it:
+
+```kotlin
+val spec = linkedMapOf("id" to "`\$INTEGER`", "`\$MATCH`" to linkedMapOf("^x-" to "`\$STRING`"))
+Struct.validate(linkedMapOf("id" to 1, "x-trace" to "abc"), spec) // {id=1, x-trace=abc}
+Struct.validate(linkedMapOf("id" to 1, "x-trace" to 7), spec)
+// throws: Expected field x-trace to be string, but found integer: 7.
+```
+
+`` ['`$CONTAINS`', n, spec] `` holds when the value is a list and the
+number of its items the spec admits is within `n`, a count written as for
+`$NOF`. `` ['`$UNIQUE`', key?] `` holds when the value is a list with no two
+equal items, or, with a key, no two map items holding equal values at that
+key: `[a, b, a]` fails with
+`Expected unique items at field <root>, but 0 and 2 are both: a.` An item
+without the key is not compared, while a `null` it holds is.
+
+`` ['`$IF`', cond, then, else?] `` validates the value against `then` when
+`cond`, read as a `select` query, admits it, and otherwise against `else`, if
+given. `` '`$DEFS`': {name: spec, …} `` in a map spec holds specs for `$REF`
+to name, as `` '`$DEFS`.name' ``, and is never matched against the data.
 
 A spec that names a checker this port does not define is rejected before
 any data is read, and nothing is validated. The message is
