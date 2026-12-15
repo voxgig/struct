@@ -55,7 +55,7 @@ place, so heap writes are O(1).
 
 ### Releasing heap slots with `scope`
 
-The context only grows: every node, registered function and injection a
+The context only grows: every node, registered function, and injection a
 call makes keeps its slot for the life of the `Ctx`, because a handle to it
 may be held anywhere. A long-running program that calls `transform` or
 `validate` in a loop therefore grows its arrays without bound. `scope`
@@ -74,7 +74,7 @@ def demoScope : IO Unit := do
 
 When the block returns, `scope` truncates the node heap, the two function
 registries and the injection arena back to their sizes before it ran. The
-result is copied to the slots just above that mark first, and so is any
+result is copied to the slots just past that mark first, and so is any
 node, function or injection the block wrote into something older, so every
 handle that survives the scope still resolves. Scopes nest, and nothing
 changes for code that opens none. Finding the older writes means reading

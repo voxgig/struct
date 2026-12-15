@@ -391,7 +391,7 @@ const copy = try struct_lib.clone(allocator, src);   // { a: { b: [1, 2] } } (a 
 
 <!-- => {"a": {"b": [1, 2]}} -->
 
-The copy shares no memory with `src`: its maps, lists, strings and keys
+The copy shares no memory with `src`: its maps, lists, strings, and keys
 all come from `allocator`, so it stays valid after the arena `src` was
 built in is freed.
 

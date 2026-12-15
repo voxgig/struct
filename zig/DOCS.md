@@ -264,7 +264,7 @@ one shot. What a result may still share with its input differs by function:
   into the allocator you pass, so its result outlives the arena its source
   was built in. To keep a result after freeing a request's arena, clone it
   into a longer-lived allocator first.
-- **Getters return a view.** `getprop`, `getelem`, `getpath` and the other
+- **A lookup returns a view.** `getprop`, `getelem`, `getpath` and the other
   lookups return a value from inside their input, not a copy.
 - **Builders may share leaves.** `merge`, `transform`, `inject` and the
   rest build new maps and lists but can place the input's own strings and
