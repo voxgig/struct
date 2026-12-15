@@ -247,7 +247,8 @@ defmodule Voxgig.Struct do
   defp scope_written(id, added, stack) do
     case owner(id) do
       {:ok, target} -> reown(added, target, stack)
-      :none -> :ok
+      # hput brings the row back kept for good.
+      :none -> reown(added, nil, stack)
     end
   end
 
@@ -340,9 +341,9 @@ defmodule Voxgig.Struct do
   defp empty_list, do: vlist_new([])
 
   defp map_pairs({:vmap, id}), do: hget(id)
-  defp map_set_pairs({:vmap, id}, pairs, added \\ []), do: hset(id, pairs, added)
+  defp map_set_pairs({:vmap, id}, pairs, added), do: hset(id, pairs, added)
   defp list_items({:vlist, id}), do: hget(id)
-  defp list_set_items({:vlist, id}, items, added \\ []), do: hset(id, items, added)
+  defp list_set_items({:vlist, id}, items, added), do: hset(id, items, added)
 
   # Injection cell
   defp vinj_new(fields), do: {:vinj, alloc(fields)}
@@ -800,7 +801,7 @@ defmodule Voxgig.Struct do
       ismap(parent) ->
         pairs = map_pairs(parent)
         if condensedpairs_(pairs), do: raise(Voxgig.Struct.Error, message: @condense_immutable)
-        map_set_pairs(parent, omap_del(pairs, mapkey(key)))
+        map_set_pairs(parent, omap_del(pairs, mapkey(key)), [])
         parent
 
       islist(parent) ->
@@ -810,7 +811,7 @@ defmodule Voxgig.Struct do
 
           ki ->
             items = list_items(parent)
-            if ki >= 0 and ki < length(items), do: list_set_items(parent, List.delete_at(items, ki))
+            if ki >= 0 and ki < length(items), do: list_set_items(parent, List.delete_at(items, ki), [])
             parent
         end
 
@@ -881,14 +882,14 @@ defmodule Voxgig.Struct do
         cond do
           islist(val) ->
             sub = Enum.slice(list_items(val), s, e - s)
-            if mutate, do: (list_set_items(val, sub); val), else: vlist_new(sub)
+            if mutate, do: (list_set_items(val, sub, []); val), else: vlist_new(sub)
 
           true ->
             binary_part(val, s, e - s)
         end
       else
         cond do
-          islist(val) -> if mutate, do: (list_set_items(val, []); val), else: empty_list()
+          islist(val) -> if mutate, do: (list_set_items(val, [], []); val), else: empty_list()
           true -> @s_mt
         end
       end
@@ -1824,7 +1825,7 @@ defmodule Voxgig.Struct do
             end
 
           inject_loop(inj, val, store, nodekeys, 0)
-          if islist(val), do: list_set_items(val, Enum.reject(list_items(val), &is_skip/1))
+          if islist(val), do: list_set_items(val, Enum.reject(list_items(val), &is_skip/1), [])
           val
 
         is_binary(val) ->
@@ -2572,7 +2573,7 @@ defmodule Voxgig.Struct do
             nil
 
           ig(inj, :dparent) == nil ->
-            list_set_items(parent, [])
+            list_set_items(parent, [], [])
             nil
 
           not islist(ig(inj, :dparent)) ->
@@ -2582,7 +2583,7 @@ defmodule Voxgig.Struct do
           true ->
             Enum.each(items_pairs(ig(inj, :dparent)), fn {k, _} -> setprop(parent, k, clone(childtm)) end)
             n = size(ig(inj, :dparent))
-            list_set_items(parent, Enum.take(list_items(parent), n))
+            list_set_items(parent, Enum.take(list_items(parent), n), [])
 
             # NOTE: modifying inj! This extends the child value loop in inject
             # to cover every cloned child.

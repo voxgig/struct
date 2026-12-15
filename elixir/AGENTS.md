@@ -103,6 +103,11 @@ mode/marker accessors are 0-arity functions (`t_string/0`, `m_val/0`,
   a raise, a scope passes what its value reaches outward by id and deletes
   the rest; it never copies a row. A helper joins a scope with
   `scope_token/0` and `scope_join/2`. Every allocation and write must go
-  through `alloc` and `hset`, and a write passes `hset` what it adds.
+  through `alloc` and `hset`, and a write passes `hset` what it adds, `[]`
+  for a write that only removes. Two leaks are accepted, and nothing
+  dangles: a process killed inside `scope` leaves that scope's rows and the
+  VM-wide count of open scopes raised, so unscoped writes then pay the
+  check (about 820 ns rather than 440 ns per `setprop`); and a helper that
+  joins with a token whose scopes have ended allocates rows never freed.
 - Keep `make test` and `python3 ../tools/check_parity.py` green, and add no
   runtime dependencies. Change canonical (TS + corpus) first, then propagate.

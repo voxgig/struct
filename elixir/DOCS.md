@@ -81,12 +81,21 @@ S.scope(fn ->
 end)
 ```
 
-Two limits remain. A joined helper must have finished, or been killed,
-before the scope it joined ends; one still running after that reads freed
-rows. A scope keeps only what reaches it through the heap or its result, so
-a node put anywhere else, in the process dictionary, an Agent, another
-table, or a message that outlives the scope, needs `keep/1` before the scope
-ends.
+Four limits remain:
+
+- A joined helper must have finished, or been killed, before the scope it
+  joined ends; one still running after that reads freed rows.
+- A scope keeps only what reaches it through the heap or its result, so a
+  node put anywhere else, in the process dictionary, an Agent, another
+  table, or a message that outlives the scope, needs `keep/1` before the
+  scope ends.
+- A process killed while inside `scope` leaves that scope's rows in place,
+  and the count of open scopes stays raised, so from then on every process
+  outside a scope pays the ownership check on each write: a `setprop`
+  measured on OTP 25 took about 820 nanoseconds rather than 440. Nothing is
+  freed early.
+- A helper that joins with a token whose scopes have ended allocates rows
+  that are never freed.
 
 ### `nil`: undefined vs JSON null
 
