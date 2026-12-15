@@ -64,12 +64,12 @@ NFA engine in-tree (c/cpp/lua/rust/zig).
 | **elixir** | 52 | 15 | 2 | 109 groups, 0 failed (9 entries dropped) \*2 | full TS-canonical parity |
 | **haskell** | 52 | 15 | 2 | 108 groups, 0 failed | full TS-canonical parity |
 | **lean** | 52 | 15 | 2 | 108 groups, 0 failed in CI | full TS-canonical parity |
-| **boru** | 52 | 15 | 2 | 100 pass, 0 fail in CI \*3 | full TS-canonical parity |
+| **boru** | 52 | 15 | 2 | 106 groups, 0 failed \*3 | full TS-canonical parity |
 
-\*3 Boru: the only port that CANNOT move onto voxgig/omni, because omni has
-no boru port to move onto — its 22 ports do not include one. Until it does,
-`test/runner.boru` stays this repository's own copy of the runner algorithm.
-That is a gap in omni, not in this port.
+\*3 Boru: the corpus runner is voxgig/omni's boru port, which `make test`
+reaches through the `.omni-runner` symlink it makes. CI runs this port only
+on a manual dispatch of `build.yml`, so the count is from a local run with
+the engine at the commit that workflow pins.
 
 \*2 Elixir: nine entries are dropped, named and guarded in
 `elixir/test/runner.exs`. The port has one `nil` for undefined and null, so a
@@ -895,10 +895,9 @@ reports every port ok against the 52-function canonical API).
 ## Recommendations
 
 Every port defines the full 52-function canonical API (`tools/check_parity.py`
-reports every port ok) and runs every corpus group. The Lean, Dart, Swift, Zig
-and boru ports, last changed without a local toolchain, pass in CI. The parity
-work still open lies in the smaller edge cases that [`NOTES.md`](NOTES.md) lists
-under its open follow-ups, none of them pinned by the corpus.
+reports every port ok) and runs every corpus group. The parity work still open
+lies in the smaller edge cases that [`NOTES.md`](NOTES.md) lists under its open
+follow-ups, none of them pinned by the corpus.
 
 Beyond that, the ports stay in lockstep by changing the canonical first, then
 propagating to every port and re-testing.
