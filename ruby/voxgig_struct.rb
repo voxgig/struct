@@ -1832,20 +1832,28 @@ module VoxgigStruct
     end
   end
 
-  # The keys of a data map that are its own. The $KEY that select tags each
-  # child with is not one of them, though a query can still name it.
+  # The keys of a data map that are its own. The $KEY that select tags a
+  # record with is not one of the record's, though a query can still name it.
   def self._ownkeys(inj, val)
     keys = keysof(val)
-    getprop(inj.meta, S_BKEY) == true ? keys.reject { |k| k == '$KEY' } : keys
+    _tagged(inj.meta, val) ? keys.reject { |k| k == '$KEY' } : keys
+  end
+
+  # A value is the record select tagged when it equals the one meta holds.
+  # No part of a record equals the whole, so a map inside it never is.
+  def self._tagged(meta, val)
+    record = getprop(meta, S_BKEY)
+    !record.nil? && haskey(val, '$KEY') && _deepequal(val, record)
   end
 
   # Every member val has is in out, unchanged. A member only out has is a
-  # default the spec supplied, and is ignored.
-  def self._keeps(val, out)
+  # default the spec supplied, and is ignored. So is the tag of a tagged
+  # record, which a closed spec passes over and does not give back.
+  def self._keeps(val, out, tagged = false)
     return true if val.equal?(UNDEF)
     return _deepequal(val, out) if !isnode(val) || islist(val) != islist(out) || !isnode(out)
 
-    keysof(val).all? { |k| _keeps(_getprop(val, k), _getprop(out, k)) }
+    keysof(val).all? { |k| (tagged && k == '$KEY') || _keeps(_getprop(val, k), _getprop(out, k)) }
   end
 
   # A spec admits a value when validating the value against it finds no error
@@ -1856,13 +1864,14 @@ module VoxgigStruct
     vstore = merge([{}, store], 1)
     vstore[S_DTOP] = val
 
+    vmeta = getdef(meta, inj.meta)
     out = validate(val, spec, {
                      'extra' => vstore,
                      'errs' => terrs,
-                     'meta' => getdef(meta, inj.meta)
+                     'meta' => vmeta
                    })
 
-    terrs.empty? && _keeps(val, out)
+    terrs.empty? && _keeps(val, out, _tagged(vmeta, val))
   end
 
   # A condition admits a value as a select query would: its maps are open and
@@ -2302,7 +2311,7 @@ module VoxgigStruct
       return SKIP
     end
 
-    length = islen ? size(cval) : 0
+    length = islen ? size(ismap(cval) ? _ownkeys(inj, cval) : cval) : 0
     inbound =
       if islen
         lo <= length && (hi == -1 || length <= hi)
@@ -2974,11 +2983,17 @@ module VoxgigStruct
       '$LIKE' => method(:select_CMP)
     }
 
+    meta = { S_BEXACT => true }
+
     children.each do |child|
       terrs = []
+
+      # The record whose $KEY is the tag, and no key of its own.
+      setprop(meta, S_BKEY, child)
+
       validate(child, clone(q), {
                  'errs' => terrs,
-                 'meta' => { S_BEXACT => true, S_BKEY => true },
+                 'meta' => meta,
                  'extra' => select_extra
                })
       results << child if terrs.empty?
