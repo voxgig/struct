@@ -1771,8 +1771,11 @@ module VoxgigStruct
     end
 
     restkey = '`$REST`'
-    if ismap(spec) && !_getprop(spec, restkey).equal?(UNDEF) && !_getprop(spec, '`$CHILD`').equal?(UNDEF)
-      errs << _restmsg(path, ' cannot be used with $CHILD.')
+    if ismap(spec) && !_getprop(spec, '`$CHILD`').equal?(UNDEF)
+      errs << _restmsg(path, ' cannot be used with $CHILD.') unless _getprop(spec, restkey).equal?(UNDEF)
+      unless _getprop(spec, '`$MATCH`').equal?(UNDEF)
+        errs << "The $MATCH validator at field #{pathify(path)} cannot be used with $CHILD."
+      end
     end
 
     lastkey = islist(spec) ? strkey(size(spec) - 1) : nil
@@ -1829,6 +1832,13 @@ module VoxgigStruct
     end
   end
 
+  # The keys of a data map that are its own. The $KEY that select tags each
+  # child with is not one of them, though a query can still name it.
+  def self._ownkeys(inj, val)
+    keys = keysof(val)
+    getprop(inj.meta, S_BKEY) == true ? keys.reject { |k| k == '$KEY' } : keys
+  end
+
   # Every member val has is in out, unchanged. A member only out has is a
   # default the spec supplied, and is ignored.
   def self._keeps(val, out)
@@ -1840,7 +1850,7 @@ module VoxgigStruct
 
   # A spec admits a value when validating the value against it finds no error
   # and gives back the value as it is.
-  def self._admits(val, spec, inj, store)
+  def self._admits(val, spec, inj, store, meta = nil)
     terrs = []
 
     vstore = merge([{}, store], 1)
@@ -1849,10 +1859,22 @@ module VoxgigStruct
     out = validate(val, spec, {
                      'extra' => vstore,
                      'errs' => terrs,
-                     'meta' => inj.meta
+                     'meta' => getdef(meta, inj.meta)
                    })
 
     terrs.empty? && _keeps(val, out)
+  end
+
+  # A condition admits a value as a select query would: its maps are open and
+  # its literals are what the value has to equal.
+  def self._admitsquery(val, cond, inj, store)
+    query = clone(cond)
+    _openquery(query)
+
+    meta = merge([{}, inj.meta], 1)
+    setprop(meta, S_BEXACT, true)
+
+    _admits(val, query, inj, store, meta)
   end
 
   # The bounds of a $NOF count, and the words for it, which are nil when the
@@ -1980,7 +2002,7 @@ module VoxgigStruct
         return nil
       end
 
-      keysof(tval).each do |ckey|
+      _ownkeys(inj, tval).each do |ckey|
         setprop(parent, ckey, clone(childtm))
         keys << ckey
       end
@@ -2045,7 +2067,7 @@ module VoxgigStruct
       tval = getprop(inj.dparent, getelem(path, -2))
 
       if ismap(tval)
-        keysof(tval).each do |ckey|
+        _ownkeys(inj, tval).each do |ckey|
           next if keys.include?(ckey)
 
           setprop(parent, ckey, clone(resttm))
@@ -2380,6 +2402,272 @@ module VoxgigStruct
       (lt.equal?(UNDEF) || val < lt)
   end
 
+  # Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+  def self.validate_KEYS(inj, _val = nil, _ref = nil, store = nil)
+    key = inj.key
+    parent = inj.parent
+    path = inj.path
+
+    if inj.mode != S_MKEYPRE
+      inj.errs << _keyonlymsg('$KEYS', path)
+      return nil
+    end
+
+    keyspec = _getprop(parent, key)
+    tval = getprop(inj.dparent, getelem(path, -2))
+
+    if ismap(tval)
+      _ownkeys(inj, tval).each do |ckey|
+        next if _admits(ckey, keyspec, inj, store)
+
+        inj.errs << "Expected key #{ckey} at field #{pathify(path, 1, 1)} to match #{_specdesc(keyspec)}."
+      end
+    end
+
+    inj.setval(UNDEF)
+    nil
+  end
+
+  # The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+  # Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+  def self.validate_MATCH(inj, _val = nil, _ref = nil, _store = nil)
+    key = inj.key
+    parent = inj.parent
+    keys = inj.keys
+    path = inj.path
+
+    if inj.mode != S_MKEYPRE
+      inj.errs << _keyonlymsg('$MATCH', path)
+      return nil
+    end
+
+    matchtm = _getprop(parent, key)
+    tval = getprop(inj.dparent, getelem(path, -2))
+    field = "The $MATCH validator at field #{pathify(path, 1, 1)}"
+
+    inj.setval(UNDEF)
+
+    # Patterns name keys, so the map is closed even when they find none.
+    inj.prior.named = true
+
+    unless ismap(matchtm)
+      inj.errs << "#{field} must be a map of patterns."
+      return nil
+    end
+
+    pats = keysof(matchtm)
+    likes = []
+    pats.each do |pat|
+      like = _likere(pat)
+      if like.nil?
+        inj.errs << "#{field} has an invalid pattern: #{pat}."
+        return nil
+      end
+      likes << like
+    end
+
+    if ismap(tval)
+      _ownkeys(inj, tval).each do |ckey|
+        next if keys.include?(ckey)
+
+        found = []
+        pats.each_with_index do |pat, pI|
+          found << clone(_getprop(matchtm, pat)) if re_test(likes[pI], ckey)
+        end
+
+        next if found.empty?
+
+        setprop(parent, ckey, found.length == 1 ? found[0] : ['`$ALL`'] + found)
+        keys << ckey
+      end
+    end
+
+    nil
+  end
+
+  # Definitions a $REF can name, which the data is never matched against:
+  # { '`$DEFS`': { name: spec, ... } }.
+  def self.validate_DEFS(inj, _val = nil, _ref = nil, _store = nil)
+    if inj.mode != S_MKEYPRE
+      inj.errs << _keyonlymsg('$DEFS', inj.path)
+      return nil
+    end
+
+    inj.setval(UNDEF)
+    nil
+  end
+
+  def self._keyonlymsg(name, path)
+    "The #{name} validator at field #{pathify(path, 1)} must be a key of a map."
+  end
+
+  # A spec as an error message shows it.
+  def self._specdesc(spec)
+    stringify(spec).gsub(/`\$([A-Z]+)`/) { ::Regexp.last_match(1).downcase }
+  end
+
+  # The number of a list's items that a spec admits is within a count:
+  # ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+  def self.validate_CONTAINS(inj, _val = nil, _ref = nil, store = nil)
+    _validateitems(inj, store, '$CONTAINS')
+  end
+
+  # No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+  # its map items hold equal values there: ['`$UNIQUE`', key].
+  def self.validate_UNIQUE(inj, _val = nil, _ref = nil, store = nil)
+    _validateitems(inj, store, '$UNIQUE')
+  end
+
+  # The list directives that read a list's items.
+  def self._validateitems(inj, store, name)
+    parent = inj.parent
+
+    return nil unless inj.mode == S_MVAL
+
+    if !islist(parent) || inj.keyI != 0
+      inj.errs << "The #{name} validator at field #{pathify(inj.path, 1, 1)} must be the first element of an array."
+      return nil
+    end
+
+    cval = _slotval(inj)
+
+    inj.keyI = size(inj.keys)
+
+    # As for the counting directives: SKIP keeps inject off the detached list.
+    _setslot(inj, cval)
+
+    inj.path = slice(inj.path, -1)
+
+    field = "The #{name} validator at field #{pathify(inj.path, 1)}"
+    nargs = size(parent) - 1
+    contains = name == '$CONTAINS'
+
+    if contains ? nargs != 2 : nargs > 1
+      inj.errs << "#{field}#{contains ? ' must have a count and one spec.' : ' must have at most one key.'}"
+      return SKIP
+    end
+
+    arg = _getprop(parent, 1)
+    numitems = islist(cval) ? size(cval) : 0
+    lo, hi, countdesc = contains ? _nofcount(arg, numitems) : [0, 0, S_MT]
+    validarg = contains ? !countdesc.nil? : nargs.zero? || (arg.is_a?(String) && arg != S_MT)
+
+    unless validarg
+      inj.errs << "#{field} has an invalid #{contains ? 'count' : 'key'}: #{stringify(arg)}."
+      return SKIP
+    end
+
+    unless islist(cval)
+      inj.errs << _invalidTypeMsg(inj.path, S_list, typify(cval), cval, 'V0510')
+      return SKIP
+    end
+
+    if contains
+      tval = _getprop(parent, 2)
+
+      admitted = 0
+      (0...numitems).each do |iI|
+        left = numitems - iI
+
+        # Stop once the items left cannot change the verdict.
+        break if hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi)
+
+        admitted += 1 if _admits(cval[iI], tval, inj, store)
+      end
+
+      if admitted < lo || hi < admitted
+        needtype = "a list containing #{countdesc} of #{_specdesc(tval)}"
+        inj.errs << _invalidTypeMsg(inj.path, needtype, typify(cval), cval, 'V0520')
+      end
+
+      return SKIP
+    end
+
+    # The values to compare, and the item each came from. With a key, an item
+    # that lacks it is not compared.
+    ukey = nargs.zero? ? UNDEF : arg
+    uvals = []
+    uitems = []
+    (0...numitems).each do |iI|
+      item = cval[iI]
+      if ukey.equal?(UNDEF)
+        uvals << item
+        uitems << iI
+      elsif !ismap(item)
+        ipath = flatten([inj.path, strkey(iI)])
+        inj.errs << _invalidTypeMsg(ipath, S_map, typify(item), item, 'V0610')
+      elsif !_getprop(item, ukey).equal?(UNDEF)
+        uvals << _getprop(item, ukey)
+        uitems << iI
+      end
+    end
+
+    (1...uvals.length).each do |bI|
+      (0...bI).each do |aI|
+        next unless _deepequal(uvals[aI], uvals[bI])
+
+        inj.errs << "Expected unique #{ukey.equal?(UNDEF) ? 'items' : ukey} at field #{pathify(inj.path, 1)}, " \
+                    "but #{uitems[aI]} and #{uitems[bI]} are both: #{stringify(uvals[bI])}."
+        return SKIP
+      end
+    end
+
+    SKIP
+  end
+
+  # The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+  # condition admits the value. The condition is read as a select query is.
+  def self.validate_IF(inj, _val = nil, _ref = nil, store = nil)
+    parent = inj.parent
+
+    return nil unless inj.mode == S_MVAL
+
+    if !islist(parent) || inj.keyI != 0
+      inj.errs << "The $IF validator at field #{pathify(inj.path, 1, 1)} must be the first element of an array."
+      return nil
+    end
+
+    cval = _slotval(inj)
+    prior = inj.prior
+    nargs = size(parent) - 1
+
+    inj.keyI = size(inj.keys)
+
+    if nargs < 2 || nargs > 3
+      _setslot(inj, cval)
+      inj.errs << "The $IF validator at field #{pathify(inj.path, 1, 1)} " \
+                  'must have a condition, a spec, and at most one other spec.'
+      return SKIP
+    end
+
+    admitted = _admitsquery(cval, _getprop(parent, 1), inj, store)
+
+    # Without an else, a value the condition refuses stands as it is.
+    if !admitted && nargs == 2
+      _setslot(inj, cval)
+      return SKIP
+    end
+
+    branch = clone(_getprop(parent, admitted ? 2 : 3))
+
+    # The branch takes this list's place and is validated there. Neither this
+    # pass nor this element leaves a value for modify to check.
+    prior.modify = nil
+
+    if prior.prior.nil?
+      # A root has no enclosing loop to inject the branch, so validate it here.
+      vstore = merge([{}, store], 1)
+      vstore[S_DTOP] = cval
+      out = validate(cval, branch, { 'extra' => vstore, 'errs' => inj.errs, 'meta' => inj.meta })
+      _setslot(inj, out)
+    else
+      _setslot(inj, branch)
+      prior.keyI -= 1
+    end
+
+    SKIP
+  end
+
   # --- _validation: Modify callback for validate ---
   def self._validation(pval, key, parent, inj)
     return if inj.nil?
@@ -2406,7 +2694,7 @@ module VoxgigStruct
         return
       end
 
-      ckeys = keysof(cval)
+      ckeys = _ownkeys(inj, cval)
       pkeys = keysof(pval)
 
       # Only a spec written as {} is open, even if named keys resolved away.
@@ -2438,13 +2726,7 @@ module VoxgigStruct
       end
 
     elsif exact
-      # In exact mode, check key existence for nil values
-      if cval.nil? && pval.nil?
-        # Both nil: only match if key actually exists in data
-        if ismap(inj.dparent) && !inj.dparent.key?(key.to_s)
-          inj.errs << "Value at field #{pathify(inj.path, 1)}: key not present."
-        end
-      elsif cval != pval
+      if cval != pval
         pathmsg = size(inj.path) > 1 ? "at field #{pathify(inj.path, 1)}: " : ''
         inj.errs << "Value #{pathmsg}#{cval} should equal #{pval}."
       end
@@ -2503,7 +2785,13 @@ module VoxgigStruct
                       '$LEN' => method(:validate_LEN),
                       '$RANGE' => method(:validate_RANGE),
                       '$LIKE' => method(:validate_LIKE),
-                      '$REST' => method(:validate_REST)
+                      '$REST' => method(:validate_REST),
+                      '$KEYS' => method(:validate_KEYS),
+                      '$MATCH' => method(:validate_MATCH),
+                      '$CONTAINS' => method(:validate_CONTAINS),
+                      '$UNIQUE' => method(:validate_UNIQUE),
+                      '$IF' => method(:validate_IF),
+                      '$DEFS' => method(:validate_DEFS)
                     },
                     (extra.nil? ? {} : extra),
                     { S_DERRS => errs }
@@ -2690,7 +2978,7 @@ module VoxgigStruct
       terrs = []
       validate(child, clone(q), {
                  'errs' => terrs,
-                 'meta' => { S_BEXACT => true },
+                 'meta' => { S_BEXACT => true, S_BKEY => true },
                  'extra' => select_extra
                })
       results << child if terrs.empty?
@@ -2701,15 +2989,23 @@ module VoxgigStruct
 
   # Open every map in a select query, so a child may hold keys the query does
   # not name, but leave a directive's literals as written: what $EXACT
-  # compares, and the count or bound of $NOF, $LEN and $RANGE.
+  # compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+  # maps $MATCH and $DEFS hold are not specs, though their members are.
   def self._openquery(q)
     if ismap(q)
       setprop(q, '`$OPEN`', getprop(q, '`$OPEN`', true))
-      keysof(q).each { |key| _openquery(q[key]) }
+      keysof(q).each do |key|
+        holder = ['`$MATCH`', '`$DEFS`'].include?(key) && ismap(q[key])
+        if holder
+          keysof(q[key]).each { |hkey| _openquery(q[key][hkey]) }
+        else
+          _openquery(q[key])
+        end
+      end
     elsif islist(q)
       head = q[0]
       exact = head == '`$EXACT`'
-      bounded = ['`$NOF`', '`$LEN`', '`$RANGE`'].include?(head)
+      bounded = ['`$NOF`', '`$LEN`', '`$RANGE`', '`$CONTAINS`'].include?(head)
       q.each_with_index do |item, i|
         _openquery(item) if i.zero? || !(exact || (bounded && i == 1))
       end
