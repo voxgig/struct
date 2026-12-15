@@ -2841,9 +2841,10 @@ class Struct
 
     /**
      * Every member val has is in out, unchanged. A member only out has is a
-     * default the spec supplied, and is ignored.
+     * default the spec supplied, and is ignored. So is the tag of a tagged
+     * record, which a closed spec passes over and does not give back.
      */
-    private static function _keeps(mixed $val, mixed $out): bool
+    private static function _keeps(mixed $val, mixed $out, bool $tagged = false): bool
     {
         if (self::undef() === $val) {
             return true;
@@ -2857,7 +2858,7 @@ class Struct
         }
 
         foreach (self::keysof($val) as $k) {
-            if (!self::_keeps(self::_getprop($val, $k), self::_getprop($out, $k))) {
+            if (!($tagged && self::S_DKEY === $k) && !self::_keeps(self::_getprop($val, $k), self::_getprop($out, $k))) {
                 return false;
             }
         }
@@ -2873,14 +2874,15 @@ class Struct
     {
         $vstore = array_merge((array) $store, [self::S_DTOP => $val]);
 
+        $vmeta = $meta ?? $inj->meta;
         $tinj = (object) [
             'extra' => $vstore,
             'errs' => [],
-            'meta' => $meta ?? $inj->meta,
+            'meta' => $vmeta,
         ];
         $out = self::validate($val, $spec, $tinj);
 
-        return 0 === count($tinj->errs) && self::_keeps($val, $out);
+        return 0 === count($tinj->errs) && self::_keeps($val, $out, self::_tagged($vmeta, $val));
     }
 
     /**
@@ -2898,15 +2900,25 @@ class Struct
     }
 
     /**
-     * The keys of a data map that are its own. The $KEY that select tags each
-     * child with is not one of them, though a query can still name it.
+     * The keys of a data map that are its own. The $KEY that select tags a
+     * record with is not one of the record's, though a query can still name it.
      */
     private static function _ownkeys(object $inj, mixed $val): array
     {
         $keys = self::keysof($val);
-        return true === self::getprop($inj->meta, self::S_BKEY)
+        return self::_tagged($inj->meta, $val)
             ? array_values(array_filter($keys, fn($k) => self::S_DKEY !== $k))
             : $keys;
+    }
+
+    /**
+     * A value is the record select tagged when it equals the one meta holds.
+     * No part of a record equals the whole, so a map inside it never is.
+     */
+    private static function _tagged(mixed $meta, mixed $val): bool
+    {
+        $record = self::getprop($meta, self::S_BKEY);
+        return null !== $record && self::haskey($val, self::S_DKEY) && self::_deepequal($val, $record);
     }
 
     /**
@@ -3522,7 +3534,11 @@ class Struct
             return self::SKIP;
         }
 
-        $len = $islen ? (is_string($cval) ? self::_codepoints($cval) : self::size($cval)) : 0;
+        $len = $islen
+            ? (is_string($cval)
+                ? self::_codepoints($cval)
+                : (self::ismap($cval) ? count(self::_ownkeys($inj, $cval)) : self::size($cval)))
+            : 0;
         $inbound = $islen
             ? $lo <= $len && (-1 === $hi || $len <= $hi)
             : ($islike ? self::re_test($like, $cval) : self::_inrange($bound, $cval));
@@ -4266,7 +4282,7 @@ class Struct
         $results = [];
         $injdef = (object) [
             'errs' => [],
-            'meta' => (object) ['`$EXACT`' => true, self::S_BKEY => true],
+            'meta' => (object) ['`$EXACT`' => true],
             'extra' => [
                 '$AND' => [self::class, 'select_AND'],
                 '$OR' => [self::class, 'select_OR'],
@@ -4284,6 +4300,10 @@ class Struct
 
         foreach ($children as $child) {
             $injdef->errs = [];
+
+            // The record whose $KEY is the tag, and no key of its own.
+            $injdef->meta->{self::S_BKEY} = $child;
+
             self::validate($child, self::clone($q), $injdef);
 
             if (count($injdef->errs) === 0) {
