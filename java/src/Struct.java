@@ -48,6 +48,7 @@ public class Struct {
   public static final String S_DTOP = "$TOP";
   public static final String S_DSPEC = "$SPEC";
   public static final String S_DKEY = "$KEY";
+  private static final String S_BKEY = "`$KEY`";
   public static final String S_DERRS = "$ERRS";
   private static final String S_DT = ".";
   private static final String S_FUNCVIZ = "<function>";
@@ -2681,7 +2682,7 @@ public class Struct {
             return UNDEF;
           }
 
-          List<String> ckeys = keysof(tval);
+          List<String> ckeys = _ownkeys(inj, tval);
           for (String ckey : ckeys) {
             setprop(inj.parent, ckey, clone(childtm));
             inj.keys.add(ckey);
@@ -2746,7 +2747,7 @@ public class Struct {
           Object tval = getprop(inj.dparent, getelem(inj.path, -2));
 
           if (ismap(tval)) {
-            for (String ckey : keysof(tval)) {
+            for (String ckey : _ownkeys(inj, tval)) {
               if (!inj.keys.contains(ckey)) {
                 setprop(inj.parent, ckey, clone(resttm));
                 inj.keys.add(ckey);
@@ -3176,6 +3177,341 @@ public class Struct {
     return UNDEF == n || 0 != (T_number & typify(n));
   }
 
+  // Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
+  public static final Injector validate_KEYS =
+      (injObj, val, ref, store) -> {
+        if (!(injObj instanceof Injection inj)) return UNDEF;
+
+        if (inj.mode != M_KEYPRE) {
+          inj.errs.add(_keyonlymsg("$KEYS", inj.path));
+          return UNDEF;
+        }
+
+        Object keyspec = lookup(inj.parent, inj.key);
+        Object tval = getprop(inj.dparent, getelem(inj.path, -2));
+
+        if (ismap(tval)) {
+          for (String ckey : _ownkeys(inj, tval)) {
+            if (!_admits(ckey, keyspec, inj, store)) {
+              inj.errs.add(
+                  "Expected key "
+                      + ckey
+                      + " at field "
+                      + pathify(inj.path, 1, 1)
+                      + " to match "
+                      + _specdesc(keyspec)
+                      + ".");
+            }
+          }
+        }
+
+        inj.setval(UNDEF);
+        return UNDEF;
+      };
+
+  // The unnamed keys a pattern finds: { '`$MATCH`': { pattern: spec, ... } }.
+  // Each gets a clone of its pattern's spec, or of every one that finds it under $ALL.
+  public static final Injector validate_MATCH =
+      (injObj, val, ref, store) -> {
+        if (!(injObj instanceof Injection inj)) return UNDEF;
+
+        if (inj.mode != M_KEYPRE) {
+          inj.errs.add(_keyonlymsg("$MATCH", inj.path));
+          return UNDEF;
+        }
+
+        Object matchtm = lookup(inj.parent, inj.key);
+        Object tval = getprop(inj.dparent, getelem(inj.path, -2));
+        String field = "The $MATCH validator at field " + pathify(inj.path, 1, 1);
+        List<String> keys = inj.keys;
+        Object parent = inj.parent;
+
+        inj.setval(UNDEF);
+
+        // Patterns name keys, so the map is closed even when they find none.
+        inj.prior.named = true;
+
+        if (!ismap(matchtm)) {
+          inj.errs.add(field + " must be a map of patterns.");
+          return UNDEF;
+        }
+
+        List<String> pats = keysof(matchtm);
+        List<String> likes = new ArrayList<>();
+        for (String pat : pats) {
+          String like = _likere(pat);
+          if (null == like) {
+            inj.errs.add(field + " has an invalid pattern: " + pat + ".");
+            return UNDEF;
+          }
+          likes.add(like);
+        }
+
+        if (ismap(tval)) {
+          for (String ckey : _ownkeys(inj, tval)) {
+            if (keys.contains(ckey)) {
+              continue;
+            }
+
+            List<Object> found = new ArrayList<>();
+            for (int pI = 0; pI < pats.size(); pI++) {
+              if (reTest(likes.get(pI), ckey)) {
+                found.add(clone(lookup(matchtm, pats.get(pI))));
+              }
+            }
+
+            if (!found.isEmpty()) {
+              List<Object> all = new ArrayList<>();
+              all.add("`$ALL`");
+              all.addAll(found);
+              setprop(parent, ckey, 1 == found.size() ? found.get(0) : all);
+              keys.add(ckey);
+            }
+          }
+        }
+
+        return UNDEF;
+      };
+
+  // Definitions a $REF can name, which the data is never matched against:
+  // { '`$DEFS`': { name: spec, ... } }.
+  public static final Injector validate_DEFS =
+      (injObj, val, ref, store) -> {
+        if (!(injObj instanceof Injection inj)) return UNDEF;
+
+        if (inj.mode != M_KEYPRE) {
+          inj.errs.add(_keyonlymsg("$DEFS", inj.path));
+          return UNDEF;
+        }
+
+        inj.setval(UNDEF);
+        return UNDEF;
+      };
+
+  private static String _keyonlymsg(String name, Object path) {
+    return "The " + name + " validator at field " + pathify(path, 1) + " must be a key of a map.";
+  }
+
+  // A spec as an error message shows it.
+  private static String _specdesc(Object spec) {
+    return _lowernames(stringify(spec));
+  }
+
+  // The number of a list's items that a spec admits is within a count:
+  // ['`$CONTAINS`', count, spec], where the count is as for $NOF.
+  public static final Injector validate_CONTAINS =
+      (injObj, val, ref, store) ->
+          injObj instanceof Injection inj ? _validateitems(inj, store, "$CONTAINS") : UNDEF;
+
+  // No two of a list's items are equal: ['`$UNIQUE`']. With a key, no two of
+  // its map items hold equal values there: ['`$UNIQUE`', key].
+  public static final Injector validate_UNIQUE =
+      (injObj, val, ref, store) ->
+          injObj instanceof Injection inj ? _validateitems(inj, store, "$UNIQUE") : UNDEF;
+
+  // The list directives that read a list's items.
+  private static Object _validateitems(Injection inj, Object store, String name) {
+    if (inj.mode != M_VAL) {
+      return UNDEF;
+    }
+
+    Object parent = inj.parent;
+
+    if (!islist(parent) || inj.keyI != 0) {
+      inj.errs.add(
+          "The "
+              + name
+              + " validator at field "
+              + pathify(inj.path, 1, 1)
+              + " must be the first element of an array.");
+      return UNDEF;
+    }
+
+    Object cval = _slotval(inj);
+
+    inj.keyI = size(inj.keys);
+
+    // As for the counting directives: SKIP keeps inject off the detached list.
+    inj.setval(cval, 2);
+
+    inj.path = (List<String>) slice(inj.path, -1, null);
+
+    String field = "The " + name + " validator at field " + pathify(inj.path, 1);
+    int nargs = size(parent) - 1;
+    boolean contains = "$CONTAINS".equals(name);
+
+    if (contains ? 2 != nargs : 1 < nargs) {
+      inj.errs.add(
+          field + (contains ? " must have a count and one spec." : " must have at most one key."));
+      return SKIP;
+    }
+
+    Object arg = lookup(parent, 1);
+    int numitems = islist(cval) ? size(cval) : 0;
+    Object[] bounds = contains ? _nofcount(arg, numitems) : new Object[] {0L, 0L, S_MT};
+    long lo = (Long) bounds[0];
+    long hi = (Long) bounds[1];
+    String countdesc = (String) bounds[2];
+    boolean validarg =
+        contains ? null != countdesc : 0 == nargs || (arg instanceof String s && !S_MT.equals(s));
+
+    if (!validarg) {
+      inj.errs.add(
+          field
+              + " has an invalid "
+              + (contains ? "count" : "key")
+              + ": "
+              + stringify(arg)
+              + ".");
+      return SKIP;
+    }
+
+    if (!islist(cval)) {
+      inj.errs.add(_invalidTypeMsg(inj.path, "list", typify(cval), cval, "V0510"));
+      return SKIP;
+    }
+
+    List<Object> items = (List<Object>) cval;
+
+    if (contains) {
+      Object tval = lookup(parent, 2);
+
+      int admitted = 0;
+      for (int iI = 0; iI < numitems; iI++) {
+        int left = numitems - iI;
+
+        // Stop once the items left cannot change the verdict.
+        if (hi < admitted || admitted + left < lo || (lo <= admitted && admitted + left <= hi)) {
+          break;
+        }
+
+        if (_admits(items.get(iI), tval, inj, store)) {
+          admitted++;
+        }
+      }
+
+      if (admitted < lo || hi < admitted) {
+        String needtype = "a list containing " + countdesc + " of " + _specdesc(tval);
+        inj.errs.add(_invalidTypeMsg(inj.path, needtype, typify(cval), cval, "V0520"));
+      }
+
+      return SKIP;
+    }
+
+    // The values to compare, and the item each came from. With a key, an item
+    // that lacks it is not compared.
+    String ukey = 0 == nargs ? null : (String) arg;
+    List<Object> uvals = new ArrayList<>();
+    List<Integer> uitems = new ArrayList<>();
+    for (int iI = 0; iI < numitems; iI++) {
+      Object item = items.get(iI);
+      if (null == ukey) {
+        uvals.add(item);
+        uitems.add(iI);
+      } else if (!ismap(item)) {
+        List<String> ipath = new ArrayList<>(inj.path);
+        ipath.add(strkey(iI));
+        inj.errs.add(_invalidTypeMsg(ipath, "map", typify(item), item, "V0610"));
+      } else if (UNDEF != lookup(item, ukey)) {
+        uvals.add(lookup(item, ukey));
+        uitems.add(iI);
+      }
+    }
+
+    for (int bI = 1; bI < uvals.size(); bI++) {
+      for (int aI = 0; aI < bI; aI++) {
+        if (_deepequal(uvals.get(aI), uvals.get(bI))) {
+          inj.errs.add(
+              "Expected unique "
+                  + (null == ukey ? "items" : ukey)
+                  + " at field "
+                  + pathify(inj.path, 1)
+                  + ", but "
+                  + uitems.get(aI)
+                  + " and "
+                  + uitems.get(bI)
+                  + " are both: "
+                  + stringify(uvals.get(bI))
+                  + ".");
+          return SKIP;
+        }
+      }
+    }
+
+    return SKIP;
+  }
+
+  // The spec a condition picks: ['`$IF`', cond, then, else?], then when the
+  // condition admits the value. The condition is read as a select query is.
+  public static final Injector validate_IF =
+      (injObj, val, ref, store) -> {
+        if (!(injObj instanceof Injection inj)) return UNDEF;
+
+        if (inj.mode != M_VAL) {
+          return UNDEF;
+        }
+
+        Object parent = inj.parent;
+
+        if (!islist(parent) || inj.keyI != 0) {
+          inj.errs.add(
+              "The $IF validator at field "
+                  + pathify(inj.path, 1, 1)
+                  + " must be the first element of an array.");
+          return UNDEF;
+        }
+
+        Object cval = _slotval(inj);
+        Injection prior = inj.prior;
+        int nargs = size(parent) - 1;
+
+        inj.keyI = size(inj.keys);
+
+        if (nargs < 2 || 3 < nargs) {
+          inj.setval(cval, 2);
+          inj.errs.add(
+              "The $IF validator at field "
+                  + pathify(inj.path, 1, 1)
+                  + " must have a condition, a spec, and at most one other spec.");
+          return SKIP;
+        }
+
+        boolean admitted = _admitsquery(cval, lookup(parent, 1), inj, store);
+
+        // Without an else, a value the condition refuses stands as it is.
+        if (!admitted && 2 == nargs) {
+          inj.setval(cval, 2);
+          return SKIP;
+        }
+
+        Object branch = clone(lookup(parent, admitted ? 2 : 3));
+
+        // The branch takes this list's place and is validated there. Neither this
+        // pass nor this element leaves a value for modify to check.
+        prior.modify = null;
+
+        if (null == prior.prior) {
+          // A root has no enclosing loop to inject the branch, so validate it here.
+          List<Object> mergeList = new ArrayList<>();
+          mergeList.add(new LinkedHashMap<String, Object>());
+          mergeList.add(store);
+          Map<String, Object> vstore = (Map<String, Object>) merge(mergeList, 1);
+          vstore.put(S_DTOP, cval);
+
+          Map<String, Object> opts = new LinkedHashMap<>();
+          opts.put("extra", vstore);
+          opts.put("errs", inj.errs);
+          opts.put("meta", inj.meta);
+          Object out = validate(cval, branch, opts);
+          inj.setval(out, 2);
+        } else {
+          inj.setval(branch, 2);
+          prior.keyI--;
+        }
+
+        return SKIP;
+      };
+
   // Names a validate spec may use besides its checkers: transform's that it keeps, and $OPEN.
   private static final List<String> VALIDATE_NAMES =
       List.of("$TOP", "$SPEC", "$BT", "$DS", "$WHEN", "$ANNO", "$REF", "$FORMAT", "$APPLY", "$OPEN");
@@ -3212,8 +3548,13 @@ public class Struct {
     }
 
     String restkey = "`$REST`";
-    if (ismap(spec) && UNDEF != lookup(spec, restkey) && UNDEF != lookup(spec, "`$CHILD`")) {
-      errs.add(_restmsg(path, " cannot be used with $CHILD."));
+    if (ismap(spec) && UNDEF != lookup(spec, "`$CHILD`")) {
+      if (UNDEF != lookup(spec, restkey)) {
+        errs.add(_restmsg(path, " cannot be used with $CHILD."));
+      }
+      if (UNDEF != lookup(spec, "`$MATCH`")) {
+        errs.add("The $MATCH validator at field " + pathify(path) + " cannot be used with $CHILD.");
+      }
     }
 
     String lastkey = islist(spec) ? strkey(size(spec) - 1) : null;
@@ -3303,9 +3644,24 @@ public class Struct {
     return true;
   }
 
+  // The keys of a data map that are its own. The $KEY that select tags each
+  // child with is not one of them, though a query can still name it.
+  private static List<String> _ownkeys(Injection inj, Object val) {
+    List<String> keys = keysof(val);
+    if (Boolean.TRUE.equals(getprop(inj.meta, S_BKEY))) {
+      keys.removeIf(S_DKEY::equals);
+    }
+    return keys;
+  }
+
   // A spec admits a value when validating the value against it finds no error
   // and gives back the value as it is.
   private static boolean _admits(Object val, Object spec, Injection inj, Object store) {
+    return _admits(val, spec, inj, store, null);
+  }
+
+  private static boolean _admits(
+      Object val, Object spec, Injection inj, Object store, Map<String, Object> meta) {
     List<Object> terrs = new ArrayList<>();
 
     List<Object> mergeList = new ArrayList<>();
@@ -3317,10 +3673,25 @@ public class Struct {
     Map<String, Object> opts = new LinkedHashMap<>();
     opts.put("extra", vstore);
     opts.put("errs", terrs);
-    opts.put("meta", inj.meta);
+    opts.put("meta", null == meta ? inj.meta : meta);
     Object out = validate(val, spec, opts);
 
     return terrs.isEmpty() && _keeps(val, out);
+  }
+
+  // A condition admits a value as a select query would: its maps are open and
+  // its literals are what the value has to equal.
+  private static boolean _admitsquery(Object val, Object cond, Injection inj, Object store) {
+    Object query = clone(cond);
+    _openquery(query);
+
+    List<Object> mergeList = new ArrayList<>();
+    mergeList.add(new LinkedHashMap<String, Object>());
+    mergeList.add(inj.meta);
+    Map<String, Object> meta = (Map<String, Object>) merge(mergeList, 1);
+    setprop(meta, "`$EXACT`", true);
+
+    return _admits(val, query, inj, store, meta);
   }
 
   // The bounds of a $NOF count, and the words for it, which are null when the
@@ -3401,7 +3772,7 @@ public class Struct {
             inj.errs.add(_invalidTypeMsg(inj.path, typename(ptype), ctype, cval, "V0020"));
             return;
           }
-          List<String> ckeys = keysof(cval);
+          List<String> ckeys = _ownkeys(inj, cval);
           List<String> pkeys = keysof(pval);
 
           // Only a spec written as {} is open, even if named keys resolved away.
@@ -3453,7 +3824,12 @@ public class Struct {
             merge(mergeArgs);
           }
         } else if (exact) {
-          if (!Objects.equals(cval, pval)) {
+          // TS !==: numbers compare by value, so a Long $KEY equals a parsed 1.0.
+          boolean numeq =
+              cval instanceof Number cn
+                  && pval instanceof Number pn
+                  && cn.doubleValue() == pn.doubleValue();
+          if (!numeq && !Objects.equals(cval, pval)) {
             String pathmsg =
                 size(inj.path) > 1
                     ? "at field " + pathify(inj.path, 1) + ": "
@@ -3700,6 +4076,12 @@ public class Struct {
     baseStore.put("$RANGE", validate_RANGE);
     baseStore.put("$LIKE", validate_LIKE);
     baseStore.put("$REST", validate_REST);
+    baseStore.put("$KEYS", validate_KEYS);
+    baseStore.put("$MATCH", validate_MATCH);
+    baseStore.put("$CONTAINS", validate_CONTAINS);
+    baseStore.put("$UNIQUE", validate_UNIQUE);
+    baseStore.put("$IF", validate_IF);
+    baseStore.put("$DEFS", validate_DEFS);
 
     List<Object> mergeList = new ArrayList<>();
     mergeList.add(baseStore);
@@ -3780,6 +4162,7 @@ public class Struct {
     // Build injdef: meta with $EXACT=true; extras for select_* operators.
     Map<String, Object> meta = new LinkedHashMap<>();
     meta.put("`$EXACT`", true);
+    meta.put(S_BKEY, true);
 
     Map<String, Object> extra = new LinkedHashMap<>();
     extra.put("$AND", select_AND);
@@ -3815,17 +4198,29 @@ public class Struct {
 
   // Open every map in a select query, so a child may hold keys the query does
   // not name, but leave a directive's literals as written: what $EXACT
-  // compares, and the count or bound of $NOF, $LEN and $RANGE.
+  // compares, and the count or bound of $NOF, $LEN, $RANGE and $CONTAINS. The
+  // maps $MATCH and $DEFS hold are not specs, though their members are.
   private static void _openquery(Object q) {
     if (q instanceof Map<?, ?> m) {
       setprop(q, "`$OPEN`", getprop(q, "`$OPEN`", true));
       for (String key : keysof(q)) {
-        _openquery(m.get(key));
+        boolean holder = ("`$MATCH`".equals(key) || "`$DEFS`".equals(key)) && ismap(m.get(key));
+        if (holder) {
+          for (String hkey : keysof(m.get(key))) {
+            _openquery(lookup(m.get(key), hkey));
+          }
+        } else {
+          _openquery(m.get(key));
+        }
       }
     } else if (q instanceof List<?> l) {
       Object head = l.isEmpty() ? null : l.get(0);
       boolean exact = "`$EXACT`".equals(head);
-      boolean bounded = "`$NOF`".equals(head) || "`$LEN`".equals(head) || "`$RANGE`".equals(head);
+      boolean bounded =
+          "`$NOF`".equals(head)
+              || "`$LEN`".equals(head)
+              || "`$RANGE`".equals(head)
+              || "`$CONTAINS`".equals(head);
       for (int i = 0; i < l.size(); i++) {
         if (0 == i || !(exact || (bounded && 1 == i))) {
           _openquery(l.get(i));
