@@ -1089,6 +1089,49 @@ defmodule Runner do
         {"the other process was paused part way", Enum.any?(runs, fn {_, paused?} -> paused? end)}
       ]
     end)
+
+    # The scope returns the list while the other process, paused part way
+    # through keeping it, has moved only some of its rows.
+    kept_as_returned = fn ->
+      list =
+        S.scope(fn ->
+          items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
+          Process.put(:scope_items, items)
+          list = l.(items)
+          {:vmap, early} = Enum.at(items, 100)
+          [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+          pid = spawn(fn -> S.keep(list) end)
+          Process.put(:scope_keeper, {pid, Process.monitor(pid)})
+          Process.put(:scope_paused, pause.(pid, early, mine) == true)
+          list
+        end)
+
+      {pid, ref} = Process.get(:scope_keeper)
+      if Process.get(:scope_paused), do: :erlang.resume_process(pid)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+
+      readable =
+        try do
+          S.size(list) == 20_000 and
+            Enum.all?(Enum.with_index(Process.get(:scope_items)), fn {node, i} ->
+              S.getprop(node, "i") == i
+            end)
+        rescue
+          ArgumentError -> false
+        end
+
+      {readable, Process.get(:scope_paused)}
+    end
+
+    checks("scope-keep-as-returned", fn ->
+      runs = Enum.map(1..3, fn _ -> kept_as_returned.() end)
+
+      [
+        {"a list another process keeps as its scope returns it keeps every row",
+         Enum.all?(runs, fn {readable, _} -> readable end)},
+        {"the other process was paused part way", Enum.any?(runs, fn {_, paused?} -> paused? end)}
+      ]
+    end)
   end
 
   defp run_condense_local do
