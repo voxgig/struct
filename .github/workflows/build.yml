@@ -652,6 +652,15 @@ jobs:
         run: make test
         env:
           OMNI_HOME: ${{ github.workspace }}/.omni
+      # LeakSanitizer runs on Linux only, so the leak check does too. The
+      # corpus run under it is leak-free, and a new leak fails the job.
+      - name: Check for leaks
+        if: runner.os == 'Linux'
+        working-directory: ./c
+        run: make sanitize
+        env:
+          OMNI_HOME: ${{ github.workspace }}/.omni
+          ASAN_OPTIONS: detect_leaks=1
 
   test-scala:
     runs-on: ${{ matrix.os }}
