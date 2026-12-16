@@ -1209,7 +1209,8 @@ fn transform_format(inj: &Inj, _val: &Value, _r: &str, store: &Value) -> Value {
         .as_str()
         .filter(|n| FORMATTER_NAMES.contains(n))
         .map(|s| s.to_string());
-    if fname.is_none() && !is_func(&name) {
+    // Not `is_func`: a native reads as a function, but cannot format anything.
+    if fname.is_none() && !matches!(name, Value::Func(_)) {
         errs_push(
             inj,
             format!("$FORMAT: unknown format: {}.", js_string(&name)),
@@ -1270,11 +1271,12 @@ fn transform_apply(inj: &Inj, _val: &Value, _r: &str, store: &Value) -> Value {
     let cinj = inject_child(child, store, inj);
     let resolved = cinj.borrow().val.clone();
     // The corpus only exercises the error paths; if `apply` is a callable, do
-    // a best-effort call (the canonical passes (resolved, store, cinj)).
+    // a best-effort call (the canonical passes (resolved, store, cinj)). A
+    // native passes the type check but cannot be called, so it gives nothing.
     let out = if let Value::Func(f) = &apply {
         f(&cinj, &resolved, "", store)
     } else {
-        resolved
+        Value::Noval
     };
     set_prop(target, &Value::str(tkey), out.clone());
     out

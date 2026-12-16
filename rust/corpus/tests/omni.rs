@@ -39,7 +39,7 @@ pub fn toomni(v: &Value) -> Json {
             }
             Json::Map(map)
         }
-        Value::Func(_) => Json::Absent,
+        Value::Func(_) | Value::Native(_) => Json::Absent,
         Value::Sentinel(_) => Json::Absent,
     }
 }
