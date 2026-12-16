@@ -107,10 +107,14 @@ mode/marker accessors are 0-arity functions (`t_string/0`, `m_val/0`,
   for a write that only removes. Two leaks are accepted, and nothing
   dangles: a process killed inside `scope` leaves that scope's rows and the
   VM-wide count of open scopes raised, so unscoped writes then pay the
-  check (about 820 ns rather than 440 ns per `setprop`); and a helper that
+  check (about 1,400 ns rather than 1,040 ns per `setprop`); and a helper that
   joins with a token whose scopes have ended allocates rows never freed.
   A write moves a row after the rows it refers to, so a helper killed in the
   middle of one leaves no moved row over a row its scope frees, except
-  inside a cycle, whose rows move one at a time.
+  inside a cycle, whose rows move one at a time. A row's owner changes only
+  if no other process changed it first, and the row is then walked again for
+  what a write put in meanwhile; a write that finds its row's owner changed
+  moves what it added again. So another process's `keep` or write during the
+  walk loses nothing.
 - Keep `make test` and `python3 ../tools/check_parity.py` green, and add no
   runtime dependencies. Change canonical (TS + corpus) first, then propagate.

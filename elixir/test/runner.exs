@@ -937,6 +937,107 @@ defmodule Runner do
         {"a kill landed before the write", Enum.any?(runs, fn {_, early?} -> early? end)}
       ]
     end)
+
+    # Suspends the other process once the early row has left `before`, unless
+    # it has already finished.
+    pause = fn pid, early, before ->
+      wait = fn wait ->
+        case :ets.lookup(:vox_struct_heap, early) do
+          [{_, _, ^before}] -> if Process.alive?(pid), do: wait.(wait), else: :ok
+          _ -> :ok
+        end
+      end
+
+      wait.(wait)
+
+      try do
+        :erlang.suspend_process(pid)
+      rescue
+        ArgumentError -> false
+      end
+    end
+
+    kept_while_moving = fn ->
+      S.scope(fn ->
+        older = m.([])
+
+        S.scope(fn ->
+          token = S.scope_token()
+          items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
+          list = l.(items)
+          {:vlist, lid} = list
+          [{_, _, inner}] = :ets.lookup(:vox_struct_heap, lid)
+          {:vmap, early} = Enum.at(items, 100)
+          pid = spawn(fn -> S.scope_join(token, fn -> S.setprop(older, "k", list) end) end)
+          ref = Process.monitor(pid)
+          paused = pause.(pid, early, inner)
+          Process.put(:scope_kept, S.keep(list))
+          Process.put(:scope_paused, paused == true)
+          if paused == true, do: :erlang.resume_process(pid)
+          receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+          :ok
+        end)
+      end)
+
+      list = Process.get(:scope_kept)
+
+      readable =
+        try do
+          S.size(list) == 20_000 and S.getprop(S.getprop(list, 19_999), "i") == 19_999
+        rescue
+          ArgumentError -> false
+        end
+
+      {readable, Process.get(:scope_paused)}
+    end
+
+    checks("scope-keep-during-move", fn ->
+      runs = Enum.map(1..3, fn _ -> kept_while_moving.() end)
+
+      [
+        {"a value another process keeps while a helper moves it stays kept",
+         Enum.all?(runs, fn {readable, _} -> readable end)},
+        {"the helper was paused part way", Enum.any?(runs, fn {_, paused?} -> paused? end)}
+      ]
+    end)
+
+    written_while_keeping = fn ->
+      S.scope(fn ->
+        root = m.([])
+        items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
+        S.setprop(root, "kids", l.(items))
+        {:vmap, early} = Enum.at(items, 100)
+        [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+        pid = spawn(fn -> S.keep(root) end)
+        ref = Process.monitor(pid)
+        paused = pause.(pid, early, mine)
+        S.setprop(root, "new", m.(["v", 42]))
+        Process.put(:scope_root, root)
+        Process.put(:scope_paused, paused == true)
+        if paused == true, do: :erlang.resume_process(pid)
+        receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+        :ok
+      end)
+
+      readable =
+        try do
+          S.getprop(S.getprop(Process.get(:scope_root), "new"), "v") == 42
+        rescue
+          ArgumentError -> false
+        end
+
+      {readable, Process.get(:scope_paused)}
+    end
+
+    checks("scope-write-during-keep", fn ->
+      runs = Enum.map(1..3, fn _ -> written_while_keeping.() end)
+
+      [
+        {"a node written into a row another process is keeping stays readable",
+         Enum.all?(runs, fn {readable, _} -> readable end)},
+        {"the other process was paused part way", Enum.any?(runs, fn {_, paused?} -> paused? end)}
+      ]
+    end)
   end
 
   defp run_condense_local do

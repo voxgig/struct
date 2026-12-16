@@ -58,6 +58,9 @@ to rows of its own scope, of a scope around it, or kept for good: a write
 that would break that, from any process, first moves what it reaches to the
 written row's owner, or keeps it for good where the two owners are unrelated.
 So a node stored into an older node survives the scope under its own handle.
+Two processes may write to, or keep, the same rows at once: a row's owner
+changes only if no other process changed it first, and a write moves what it
+added again if its row's owner changed while it wrote.
 Scopes nest. A program that opens no scope pays nothing for them, and while
 any scope is open a process outside every scope still pays the check on
 each write.
@@ -92,14 +95,15 @@ Five limits remain:
 - A process killed while inside `scope` leaves that scope's rows in place,
   and the count of open scopes stays raised, so from then on every process
   outside a scope pays the ownership check on each write: a `setprop`
-  measured on OTP 25 took about 820 nanoseconds rather than 440. Nothing is
-  freed early.
+  measured on OTP 25 took about 1,400 nanoseconds rather than 1,040. Nothing
+  is freed early.
 - A helper that joins with a token whose scopes have ended allocates rows
   that are never freed.
-- A helper killed while it writes a value that holds a cycle into an older
-  node can leave one row of the cycle kept and the next one in the scope,
-  which frees it. Without a cycle, a row moves only after the rows it refers
-  to, so no kept row is left over a freed one.
+- A helper killed while it writes a value into an older node can leave a
+  kept row over a row its scope frees in two cases: inside a cycle, whose
+  rows move one at a time, and in a row another process wrote into just
+  before the row moved, since the helper walks that write only after the
+  move. Otherwise a row moves only after the rows it refers to.
 
 ### `nil`: undefined vs JSON null
 
