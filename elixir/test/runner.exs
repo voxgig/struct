@@ -1038,6 +1038,57 @@ defmodule Runner do
         {"the other process was paused part way", Enum.any?(runs, fn {_, paused?} -> paused? end)}
       ]
     end)
+
+    # The scope ends as soon as the other process has moved the list it keeps,
+    # which a long list keeps it from reaching the appended node soon after.
+    written_before_end = fn ->
+      list =
+        S.scope(fn ->
+          items = Enum.map(0..199, fn i -> m.(["i", i]) end)
+          list = l.(items ++ Enum.to_list(1..300_000))
+          {:vmap, early} = Enum.at(items, 100)
+          {:vlist, lid} = list
+          [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+          pid = spawn(fn -> S.keep(list) end)
+          Process.put(:scope_keeper, Process.monitor(pid))
+          paused = pause.(pid, early, mine)
+          S.setprop(list, 300_200, m.(["v", 42]))
+          Process.put(:scope_paused, paused == true)
+          if paused == true, do: :erlang.resume_process(pid)
+
+          moved = fn moved ->
+            case :ets.lookup(:vox_struct_heap, lid) do
+              [{_, _, ^mine}] -> if Process.alive?(pid), do: moved.(moved), else: :ok
+              _ -> :ok
+            end
+          end
+
+          moved.(moved)
+          list
+        end)
+
+      ref = Process.get(:scope_keeper)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+
+      readable =
+        try do
+          S.getprop(S.getelem(list, -1), "v") == 42
+        rescue
+          ArgumentError -> false
+        end
+
+      {readable, Process.get(:scope_paused)}
+    end
+
+    checks("scope-write-before-end", fn ->
+      runs = Enum.map(1..3, fn _ -> written_before_end.() end)
+
+      [
+        {"a node written into a list another process keeps survives the scope's end",
+         Enum.all?(runs, fn {readable, _} -> readable end)},
+        {"the other process was paused part way", Enum.any?(runs, fn {_, paused?} -> paused? end)}
+      ]
+    end)
   end
 
   defp run_condense_local do

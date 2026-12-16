@@ -58,9 +58,9 @@ to rows of its own scope, of a scope around it, or kept for good: a write
 that would break that, from any process, first moves what it reaches to the
 written row's owner, or keeps it for good where the two owners are unrelated.
 So a node stored into an older node survives the scope under its own handle.
-Two processes may write to, or keep, the same rows at once: a row's owner
-changes only if no other process changed it first, and a write moves what it
-added again if its row's owner changed while it wrote.
+Two processes may write to, or keep, the same rows at once: a row changes
+owner only while it holds what the move walked, under the owner decided, and
+a write moves what it added again if its row's owner changed while it wrote.
 Scopes nest. A program that opens no scope pays nothing for them, and while
 any scope is open a process outside every scope still pays the check on
 each write.
@@ -84,7 +84,7 @@ S.scope(fn ->
 end)
 ```
 
-Five limits remain:
+Seven limits remain:
 
 - A joined helper must have finished, or been killed, before the scope it
   joined ends; one still running after that reads freed rows.
@@ -99,11 +99,18 @@ Five limits remain:
   is freed early.
 - A helper that joins with a token whose scopes have ended allocates rows
   that are never freed.
-- A helper killed while it writes a value into an older node can leave a
-  kept row over a row its scope frees in two cases: inside a cycle, whose
-  rows move one at a time, and in a row another process wrote into just
-  before the row moved, since the helper walks that write only after the
-  move. Otherwise a row moves only after the rows it refers to.
+- Rows that form a cycle move one at a time, so part of a cycle can be
+  freed under a kept row: when a helper is killed while it writes the cycle
+  into an older node, and when another process keeps the cycle as its scope
+  ends.
+- A helper killed while it writes into a row that another process keeps at
+  the same moment can leave that row over rows its scope frees: the write
+  lands before what it added has moved to the row's new owner.
+- Two processes that write one row from what each read before the other
+  wrote lose one write, as any update made without a lock does, and a node
+  the surviving write carries over from its stale read keeps its old owner:
+  if another process kept the row in between, that owner's scope frees the
+  node.
 
 ### `nil`: undefined vs JSON null
 

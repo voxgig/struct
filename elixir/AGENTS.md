@@ -104,17 +104,19 @@ mode/marker accessors are 0-arity functions (`t_string/0`, `m_val/0`,
   the rest; it never copies a row. A helper joins a scope with
   `scope_token/0` and `scope_join/2`. Every allocation and write must go
   through `alloc` and `hset`, and a write passes `hset` what it adds, `[]`
-  for a write that only removes. Two leaks are accepted, and nothing
-  dangles: a process killed inside `scope` leaves that scope's rows and the
-  VM-wide count of open scopes raised, so unscoped writes then pay the
-  check (about 1,400 ns rather than 1,040 ns per `setprop`); and a helper that
-  joins with a token whose scopes have ended allocates rows never freed.
+  for a write that only removes. Two leaks are accepted: a process killed
+  inside `scope` leaves that scope's rows and the VM-wide count of open
+  scopes raised, so unscoped writes then pay the check (about 1,400 ns
+  rather than 1,040 ns per `setprop`); and a helper that joins with a token
+  whose scopes have ended allocates rows never freed.
   A write moves a row after the rows it refers to, so a helper killed in the
   middle of one leaves no moved row over a row its scope frees, except
-  inside a cycle, whose rows move one at a time. A row's owner changes only
-  if no other process changed it first, and the row is then walked again for
-  what a write put in meanwhile; a write that finds its row's owner changed
-  moves what it added again. So another process's `keep` or write during the
-  walk loses nothing.
+  inside a cycle, whose rows move one at a time. A row changes owner only
+  while it holds what the move walked, under the owner decided, so a write
+  or a move that lands during the walk is walked before the row moves; a
+  write that finds its row's owner changed moves what it added again. Three
+  cases can still leave a kept row over a freed one, which DOCS.md lists: a
+  cycle, a helper killed while it writes into a row another process keeps,
+  and two processes writing one row from stale reads.
 - Keep `make test` and `python3 ../tools/check_parity.py` green, and add no
   runtime dependencies. Change canonical (TS + corpus) first, then propagate.

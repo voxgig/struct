@@ -320,17 +320,15 @@ defmodule Voxgig.Struct do
     end
   end
 
-  # Another process may change the row during the walk: a changed owner is
-  # decided again, and what a write put in before the owner changed is walked.
+  # The row moves only while it holds what was walked, under the owner
+  # decided: a row another process changed meanwhile is decided and walked
+  # again.
   defp move(id, owner, new, target, stack, seen) do
     contents = hget(id)
     seen = reown(contents, new, stack, MapSet.put(seen, {id, new}))
 
-    if swap_owner(id, owner, new) do
-      case hget(id) do
-        ^contents -> seen
-        now -> reown(now, new, stack, seen)
-      end
+    if swap_held(id, contents, owner, new) do
+      seen
     else
       case decide(id, target, stack) do
         {:move, now, again} -> move(id, now, again, target, stack, seen)
@@ -371,13 +369,19 @@ defmodule Voxgig.Struct do
 
   defp reown_from(_other, _from, _to), do: :ok
 
-  # Changes the row's owner only if it is still `old`. An index entry left by a
-  # failed swap is dropped with its scope, which deletes only rows it owns.
-  defp swap_owner(id, old, new) do
+  # Changes the row's owner only if it is still `old`, and with `contents`
+  # only while the row holds them. An index entry left by a failed swap is
+  # dropped with its scope, which deletes only rows it owns.
+  defp swap_owner(id, old, new), do: swap(id, old, new, [])
+
+  defp swap_held(id, contents, old, new),
+    do: swap(id, old, new, [{:"=:=", :"$1", {:const, contents}}])
+
+  defp swap(id, old, new, guard) do
     if new != nil, do: :ets.insert(@index, {{new, id}})
 
     swapped =
-      1 == :ets.select_replace(@heap, [{{id, :"$1", old}, [], [{{id, :"$1", {:const, new}}}]}])
+      1 == :ets.select_replace(@heap, [{{id, :"$1", old}, guard, [{{id, :"$1", {:const, new}}}]}])
 
     if swapped and old != nil, do: :ets.delete(@index, {old, id})
     swapped
