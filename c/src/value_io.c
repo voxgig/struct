@@ -190,6 +190,105 @@ bad:
   return NULL;
 }
 
+/* ===========================================================================
+ * Text to number, whatever the locale.
+ * ===========================================================================*/
+
+static bool num_digit(char c, bool hex) {
+  return ('0' <= c && c <= '9') || (hex && (('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')));
+}
+
+/* The length of word w at s, ignoring ASCII case, or 0 when s does not start with it. */
+static size_t num_word(const char* s, const char* w) {
+  size_t i = 0;
+  while (w[i] && (s[i] | 0x20) == w[i])
+    i++;
+  return w[i] ? 0 : i;
+}
+
+/* strtod as it reads in the "C" locale, whatever locale the program has set: a decimal or a
+   hexadecimal goes to strtod with its radix point taken out and its exponent moved to match. */
+double voxgig_strtod(const char* s, char** end) {
+  const char* p = s;
+  while (' ' == *p || ('\t' <= *p && *p <= '\r'))
+    p++;
+  bool neg = '-' == *p;
+  if ('+' == *p || '-' == *p)
+    p++;
+  bool hex = '0' == p[0] && 'x' == (p[1] | 0x20) &&
+             (num_digit(p[2], true) || ('.' == p[2] && num_digit(p[3], true)));
+  const char* m = hex ? p + 2 : p;
+  const char* q = m;
+  while (num_digit(*q, hex))
+    q++;
+  size_t ni = (size_t)(q - m);
+  size_t nf = 0;
+  if ('.' == *q) {
+    const char* f = q + 1;
+    while (num_digit(*f, hex))
+      f++;
+    nf = (size_t)(f - q - 1);
+    if (0 < ni + nf)
+      q = f;
+  }
+  if (0 == ni + nf) {
+    double d = INFINITY;
+    size_t w = num_word(p, "infinity");
+    if (0 == w)
+      w = num_word(p, "inf");
+    if (0 == w) {
+      w = num_word(p, "nan");
+      d = NAN;
+    }
+    if (end)
+      *end = (char*)(0 == w ? s : p + w);
+    return 0 == w ? 0.0 : neg ? -d : d;
+  }
+  long ex = 0;
+  if ((hex ? 'p' : 'e') == (*q | 0x20)) {
+    const char* e = q + 1;
+    bool eneg = '-' == *e;
+    if ('+' == *e || '-' == *e)
+      e++;
+    if ('0' <= *e && *e <= '9') {
+      for (; '0' <= *e && *e <= '9'; e++) {
+        if (ex < 100000000)
+          ex = ex * 10 + (*e - '0');
+      }
+      ex = eneg ? -ex : ex;
+      q = e;
+    }
+  }
+  ex -= (long)nf * (hex ? 4 : 1);
+  char stack[96];
+  size_t cap = ni + nf + 32;
+  char* buf = cap <= sizeof(stack) ? stack : (char*)malloc(cap);
+  if (!buf) {
+    fprintf(stderr, "voxgig-struct: out of memory\n");
+    abort();
+  }
+  size_t n = 0;
+  if (neg)
+    buf[n++] = '-';
+  if (hex) {
+    buf[n++] = '0';
+    buf[n++] = 'x';
+  }
+  memcpy(buf + n, m, ni);
+  n += ni;
+  if (0 < nf) {
+    memcpy(buf + n, m + ni + 1, nf);
+    n += nf;
+  }
+  snprintf(buf + n, cap - n, "%c%ld", hex ? 'p' : 'e', ex);
+  double d = strtod(buf, NULL);
+  if (buf != stack)
+    free(buf);
+  if (end)
+    *end = (char*)q;
+  return d;
+}
+
 static voxgig_value* jp_value(jp* p); /* fwd */
 
 static size_t jp_digits(jp* p) {
@@ -226,17 +325,19 @@ static voxgig_value* jp_number(jp* p) {
     return voxgig_new_undef();
   }
   size_t n = p->pos - start;
-  char tmp[64];
-  if (n >= sizeof(tmp))
-    n = sizeof(tmp) - 1;
+  char stack[64];
+  char* tmp = n < sizeof(stack) ? stack : (char*)malloc(n + 1);
+  if (!tmp) {
+    fprintf(stderr, "voxgig-struct: out of memory\n");
+    abort();
+  }
   memcpy(tmp, p->src + start, n);
   tmp[n] = '\0';
-  if (!has_dot && !has_exp) {
-    long long ll = strtoll(tmp, NULL, 10);
-    return voxgig_new_int((int64_t)ll);
-  }
-  double d = strtod(tmp, NULL);
-  return voxgig_new_double(d);
+  voxgig_value* num = !has_dot && !has_exp ? voxgig_new_int((int64_t)strtoll(tmp, NULL, 10))
+                                           : voxgig_new_double(voxgig_strtod(tmp, NULL));
+  if (tmp != stack)
+    free(tmp);
+  return num;
 }
 
 static voxgig_value* jp_array(jp* p) {

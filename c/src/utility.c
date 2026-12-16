@@ -1791,14 +1791,8 @@ static void cond_numstr(double d, char* buf, size_t cap) {
     snprintf(buf, cap, "NaN");
   } else if (isinf(d)) {
     snprintf(buf, cap, "%s", d < 0 ? "-Infinity" : "Infinity");
-  } else if (floor(d) == d && fabs(d) < 1e21) {
-    snprintf(buf, cap, "%.0f", 0 == d ? 0.0 : d);
   } else {
-    for (int p = 1; p <= 17; p++) {
-      snprintf(buf, cap, "%.*g", p, d);
-      if (strtod(buf, NULL) == d)
-        break;
-    }
+    doublestr(d, buf);
   }
 }
 

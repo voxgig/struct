@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -696,7 +697,9 @@ inline std::string escurl(const Value& v) {
   return out.str();
 }
 
-// JS-style scalar -> string: integer-valued doubles render without ".0".
+inline std::string _json_number(double d);
+
+// JS `'' + v` for a scalar.
 inline std::string js_string(const Value& v) {
   if (v.is_undef() || v.is_null())
     return "null";
@@ -706,12 +709,11 @@ inline std::string js_string(const Value& v) {
     return std::to_string(v.as_int());
   if (v.is_double()) {
     double d = v.as_double();
-    if (std::isfinite(d) && std::floor(d) == d) {
-      return std::to_string(static_cast<int64_t>(d));
-    }
-    std::ostringstream oss;
-    oss << d;
-    return oss.str();
+    if (std::isnan(d))
+      return "NaN";
+    if (std::isinf(d))
+      return d < 0 ? "-Infinity" : "Infinity";
+    return _json_number(d);
   }
   if (v.is_string())
     return v.as_string();
@@ -858,6 +860,97 @@ inline std::string _json_number(double d) {
     out += std::to_string(std::abs(n - 1));
   }
   return out;
+}
+
+inline bool _num_digit(char c, bool hex) {
+  return ('0' <= c && c <= '9') || (hex && (('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')));
+}
+
+// The length of word w at s, ignoring ASCII case, or 0 when s does not start with it.
+inline size_t _num_word(const char* s, const char* w) {
+  size_t i = 0;
+  while (w[i] && (s[i] | 0x20) == w[i])
+    i++;
+  return w[i] ? 0 : i;
+}
+
+// std::strtod as it reads in the "C" locale, whatever locale the program has set: a decimal or
+// a hexadecimal goes to strtod with its radix point taken out and its exponent moved to match.
+inline double _strtod_c(const char* s, const char** end) {
+  const char* p = s;
+  while (' ' == *p || ('\t' <= *p && *p <= '\r'))
+    p++;
+  bool neg = '-' == *p;
+  if ('+' == *p || '-' == *p)
+    p++;
+  bool hex = '0' == p[0] && 'x' == (p[1] | 0x20) &&
+             (_num_digit(p[2], true) || ('.' == p[2] && _num_digit(p[3], true)));
+  const char* m = hex ? p + 2 : p;
+  const char* q = m;
+  while (_num_digit(*q, hex))
+    q++;
+  size_t ni = static_cast<size_t>(q - m);
+  size_t nf = 0;
+  if ('.' == *q) {
+    const char* f = q + 1;
+    while (_num_digit(*f, hex))
+      f++;
+    nf = static_cast<size_t>(f - q - 1);
+    if (0 < ni + nf)
+      q = f;
+  }
+  if (0 == ni + nf) {
+    double d = HUGE_VAL;
+    size_t w = _num_word(p, "infinity");
+    if (0 == w)
+      w = _num_word(p, "inf");
+    if (0 == w) {
+      w = _num_word(p, "nan");
+      d = std::nan("");
+    }
+    if (end)
+      *end = 0 == w ? s : p + w;
+    return 0 == w ? 0.0 : neg ? -d : d;
+  }
+  long ex = 0;
+  if ((hex ? 'p' : 'e') == (*q | 0x20)) {
+    const char* e = q + 1;
+    bool eneg = '-' == *e;
+    if ('+' == *e || '-' == *e)
+      e++;
+    if ('0' <= *e && *e <= '9') {
+      for (; '0' <= *e && *e <= '9'; e++) {
+        if (ex < 100000000)
+          ex = ex * 10 + (*e - '0');
+      }
+      ex = eneg ? -ex : ex;
+      q = e;
+    }
+  }
+  ex -= static_cast<long>(nf) * (hex ? 4 : 1);
+  std::string text = neg ? "-" : "";
+  if (hex)
+    text += "0x";
+  text.append(m, ni);
+  if (0 < nf)
+    text.append(m + ni + 1, nf);
+  text += hex ? 'p' : 'e';
+  text += std::to_string(ex);
+  if (end)
+    *end = q;
+  return std::strtod(text.c_str(), nullptr);
+}
+
+// std::stod, read as in the "C" locale.
+inline double _stod_c(const std::string& s) {
+  const char* end = nullptr;
+  errno = 0;
+  double d = _strtod_c(s.c_str(), &end);
+  if (end == s.c_str())
+    throw std::invalid_argument("stod");
+  if (ERANGE == errno)
+    throw std::out_of_range("stod");
+  return d;
 }
 
 // Pure-C++ JSON emitter — mirrors c/src/utility.c::jsonify_inner. Map keys
@@ -1599,21 +1692,11 @@ inline const Value* cond_sym(const Value& cond, const Value& id) {
 }
 
 inline std::string cond_numstr(double d) {
-  char buf[40];
   if (std::isnan(d))
     return "NaN";
   if (std::isinf(d))
     return d < 0 ? "-Infinity" : "Infinity";
-  if (std::floor(d) == d && std::fabs(d) < 1e21) {
-    std::snprintf(buf, sizeof buf, "%.0f", 0 == d ? 0.0 : d);
-    return buf;
-  }
-  for (int p = 1; p <= 17; p++) {
-    std::snprintf(buf, sizeof buf, "%.*g", p, d);
-    if (std::strtod(buf, nullptr) == d)
-      break;
-  }
-  return buf;
+  return _json_number(d);
 }
 
 // JS `'' + v`.
@@ -2646,7 +2729,7 @@ inline std::unordered_map<std::string, std::function<Value(const Value&)>>& form
         if (x.is_number())
           return x;
         try {
-          double d = std::stod(js_string(x));
+          double d = _stod_c(js_string(x));
           if (std::isnan(d))
             return Value(int64_t(0));
           if (std::floor(d) == d)
@@ -2662,7 +2745,7 @@ inline std::unordered_map<std::string, std::function<Value(const Value&)>>& form
         if (isnode(x))
           return x;
         try {
-          return Value(static_cast<int64_t>(std::stod(js_string(x))));
+          return Value(static_cast<int64_t>(_stod_c(js_string(x))));
         } catch (...) {
           return Value(int64_t(0));
         }
