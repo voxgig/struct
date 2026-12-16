@@ -10,7 +10,10 @@
 //   defined inline in `ordered_map.rs` — no third-party dependency.
 // - `Func` carries callables that live inside the data (transform commands, etc.).
 // - `Sentinel` (SKIP / DELETE) is compared by pointer identity.
+// - `Native` carries a runtime value that is not JSON data. The library never
+//   reads inside it; it compares by reference and reads as a function.
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
@@ -48,6 +51,7 @@ pub enum Value {
     Map(VMap),
     Func(NativeFn),
     Sentinel(&'static Sentinel),
+    Native(Rc<dyn Any>),
 }
 
 impl Value {
@@ -88,6 +92,10 @@ impl Value {
         Value::Str(s.into())
     }
 
+    pub fn native<T: Any>(v: T) -> Value {
+        Value::Native(Rc::new(v))
+    }
+
     pub fn skip() -> Value {
         Value::Sentinel(&SKIP)
     }
@@ -117,6 +125,10 @@ impl Value {
 
     pub fn is_delete(&self) -> bool {
         matches!(self, Value::Sentinel(s) if std::ptr::eq(*s, &DELETE))
+    }
+
+    pub fn is_native(&self) -> bool {
+        matches!(self, Value::Native(_))
     }
 
     pub fn as_str(&self) -> Option<&str> {
@@ -161,6 +173,14 @@ impl Value {
         }
     }
 
+    /// The native value, when it holds a `T`.
+    pub fn as_native<T: Any>(&self) -> Option<&T> {
+        match self {
+            Value::Native(n) => n.downcast_ref::<T>(),
+            _ => None,
+        }
+    }
+
     /// Truthy in the JS sense (used rarely; mostly for predicate returns).
     pub fn truthy(&self) -> bool {
         match self {
@@ -182,6 +202,7 @@ impl PartialEq for Value {
             (Value::Num(a), Value::Num(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Sentinel(a), Value::Sentinel(b)) => std::ptr::eq(*a, *b),
+            (Value::Native(a), Value::Native(b)) => Rc::ptr_eq(a, b),
             (Value::List(a), Value::List(b)) => {
                 if Rc::ptr_eq(a, b) {
                     return true;
@@ -217,6 +238,7 @@ impl fmt::Debug for Value {
             Value::Map(m) => write!(f, "Map({:?})", m.borrow()),
             Value::Func(_) => write!(f, "Func(..)"),
             Value::Sentinel(s) => write!(f, "Sentinel({})", s.tag),
+            Value::Native(_) => write!(f, "Native(..)"),
         }
     }
 }
@@ -292,7 +314,7 @@ pub fn js_string(v: &Value) -> String {
             .collect::<Vec<_>>()
             .join(","),
         Value::Map(_) => "[object Object]".to_string(),
-        Value::Func(_) => "function".to_string(),
+        Value::Func(_) | Value::Native(_) => "function".to_string(),
         Value::Sentinel(s) => s.tag.to_string(),
     }
 }

@@ -43,7 +43,7 @@ pub fn typify(value: &Value) -> i64 {
         }
         Value::Str(_) => (T_SCALAR | T_STRING) as i64,
         Value::Bool(_) => (T_SCALAR | T_BOOLEAN) as i64,
-        Value::Func(_) => (T_SCALAR | T_FUNCTION) as i64,
+        Value::Func(_) | Value::Native(_) => (T_SCALAR | T_FUNCTION) as i64,
         Value::List(_) => (T_NODE | T_LIST) as i64,
         // Sentinels are `{ '`$SKIP`': true }` plain objects in TS.
         Value::Map(_) | Value::Sentinel(_) => (T_NODE | T_MAP) as i64,
@@ -90,8 +90,9 @@ pub fn is_empty(val: &Value) -> bool {
     }
 }
 
+/// True for a native too, which reads as a function but cannot be called.
 pub fn is_func(val: &Value) -> bool {
-    matches!(val, Value::Func(_))
+    matches!(val, Value::Func(_) | Value::Native(_))
 }
 
 /// `iscondensed(val)` — a condensed structure of this version. The version
@@ -670,7 +671,7 @@ pub fn jsonify(val: &Value, flags: Option<&JsonFlags>) -> String {
 fn json_encode(val: &Value, indent: usize, level: usize) -> Option<String> {
     match val {
         Value::Noval => None,
-        Value::Func(_) => None,
+        Value::Func(_) | Value::Native(_) => None,
         Value::Null => Some("null".to_string()),
         Value::Bool(b) => Some(b.to_string()),
         Value::Num(n) => {
@@ -719,7 +720,7 @@ fn json_encode(val: &Value, indent: usize, level: usize) -> Option<String> {
             // drop undefined / function-valued keys
             let entries: Vec<(&String, &Value)> = mb
                 .iter()
-                .filter(|(_, v)| !matches!(v, Value::Noval | Value::Func(_)))
+                .filter(|(_, v)| !matches!(v, Value::Noval | Value::Func(_) | Value::Native(_)))
                 .collect();
             if entries.is_empty() {
                 return Some("{}".to_string());
@@ -816,7 +817,7 @@ fn human_json_depth(val: &Value, depth: usize) -> Option<String> {
     }
     match val {
         Value::Noval => None,
-        Value::Func(_) => Some(format!("\"{S_FUNCVIZ}\"")),
+        Value::Func(_) | Value::Native(_) => Some(format!("\"{S_FUNCVIZ}\"")),
         Value::Null => Some("null".to_string()),
         Value::Bool(b) => Some(b.to_string()),
         Value::Num(n) => Some(if n.is_finite() {
@@ -948,7 +949,7 @@ pub fn pathify(val: &Value, startin: Option<i64>, endin: Option<i64>) -> String 
 
 // ---- clone ------------------------------------------------------------
 
-/// `clone(val)` — deep copy. Functions and sentinels are copied (not cloned).
+/// `clone(val)` — deep copy. Functions, sentinels and natives are copied (not cloned).
 pub fn clone(val: &Value) -> Value {
     match val {
         Value::Noval => Value::Noval,
@@ -966,6 +967,7 @@ pub fn clone(val: &Value) -> Value {
         }
         Value::Func(f) => Value::Func(f.clone()),
         Value::Sentinel(s) => Value::Sentinel(s),
+        Value::Native(n) => Value::Native(n.clone()),
     }
 }
 

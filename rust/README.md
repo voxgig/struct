@@ -52,6 +52,7 @@ pub enum Value {
     Map(Rc<RefCell<OrderedMap<Value>>>),   // insertion-ordered, reference-stable
     Func(Rc<dyn Fn(&Inj, &Value, &str, &Value) -> Value>),  // callable values in data
     Sentinel(&'static Sentinel),                 // SKIP / DELETE — pointer identity
+    Native(Rc<dyn Any>),                         // not JSON data, read as a function
 }
 ```
 
@@ -59,6 +60,12 @@ pub enum Value {
 one `Value` is visible to every holder — this is the canonical "lists are
 mutable and reference-stable" invariant. Not thread-safe (single-threaded data
 model, like the JS canonical).
+
+`Native` carries a runtime value that is not JSON data, such as a transport or
+a callback of another shape. `Value::native` wraps one and
+`as_native::<T>()` unwraps it. It compares by reference, clones by sharing the
+reference, and reads as a function. See
+[Native values](./DOCS.md#native-values) for what each operation does with one.
 
 ## Function values
 
