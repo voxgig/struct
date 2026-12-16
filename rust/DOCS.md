@@ -365,6 +365,7 @@ pub enum Value {
     Map(Rc<RefCell<OrderedMap<Value>>>),         // insertion-ordered, reference-stable
     Func(Rc<dyn Fn(&Inj, &Value, &str, &Value) -> Value>),  // callables in data
     Sentinel(&'static Sentinel),                 // SKIP / DELETE, by pointer identity
+    Native(Rc<dyn Any>),                         // not JSON data, by reference
 }
 ```
 
@@ -396,6 +397,36 @@ it. Rust's `std::collections::HashMap` does not preserve insertion order, so
 this port hand-rolls [`OrderedMap`](./src/ordered_map.rs) (parallel
 keys/values vectors plus a `HashMap` index for O(1) lookup) — keeping the
 port dependency-free. Never swap in an unordered map.
+
+### Native values
+
+A `Value` tree can carry a value that is not JSON data, such as a transport
+object or a callback, in the `Native(Rc<dyn Any>)` variant. The dynamic ports
+keep any object in their maps, and this variant does the same here. Wrap one
+with `Value::native` and unwrap it with `as_native`, naming the type you
+expect:
+
+```rust
+let v = Value::native(transport);
+let back = v.as_native::<Transport>(); // Some(&Transport), the same value
+```
+
+The port never reads inside a native. `clone` shares the reference, `==`
+compares references, and `merge`, `walk` and `inject` treat it as a leaf. The
+reference is the `Rc`: two `Value::native` calls never compare equal, while
+`Value::Native(rc.clone())` twice from one `Rc` gives two values that do.
+
+A native reads as a function: `typify` answers `T_SCALAR | T_FUNCTION`,
+`is_func` answers `true`, `stringify` prints `<function>`, `jsonify` drops it
+as it drops a `Func`, and `validate` accepts it for `` `$FUNCTION` ``. A
+callback whose shape is not the `Func` signature can travel only as a native,
+so a spec that types its slot `` `$FUNCTION` `` has to accept one. Nothing
+calls it, though: `` `$APPLY` `` gives nothing for one, and `` `$FORMAT` ``
+rejects it as an unknown format. Use `is_native` to tell it from a `Func`.
+Canonical reads an object of a class as an `instance` instead, and this port
+reads every native as a function, an object included.
+
+Its `Debug` form is `Native(..)`, since the port cannot see what it holds.
 
 ### Regex
 
