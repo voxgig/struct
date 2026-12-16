@@ -726,6 +726,45 @@ describe("struct", function()
     end)
   end)
 
+  -- The extremes of a double, and an integer past 2^53, which the JSON corpus cannot hold.
+  test("minor-jsonify-numbers", function()
+    local rows = {
+      { 1765432109876.5, "1765432109876.5" },
+      { 0.000123456789, "0.000123456789" },
+      { 0.1234567890123456, "0.1234567890123456" },
+      { 1e15, "1000000000000000" },
+      { 1e21, "1e+21" },
+      { 2.0 ^ 63, "9223372036854776000" },
+      { 1.5e-7, "1.5e-7" },
+      { 0.000001, "0.000001" },
+      { 123e-20, "1.23e-18" },
+      { 4503599627370495.5, "4503599627370495.5" },
+      { 5e-324, "5e-324" },
+      { 2.2250738585072014e-308, "2.2250738585072014e-308" },
+      { -1.7976931348623157e308, "-1.7976931348623157e+308" },
+      -- The nearest sixteen digits do not read back; the sixteen above do.
+      { 2.0 ^ -1017, "7.120236347223045e-307" },
+      { -0.0, "0" },
+      { 0 / 0, "null" },
+      { math.huge, "null" },
+      { -math.huge, "null" },
+      { 9007199254740993, "9007199254740993" },
+      { math.mininteger, "-9223372036854775808" },
+    }
+    for _, row in ipairs(rows) do
+      assert.equal(row[2], jsonify(row[1], { indent = 0 }))
+    end
+  end)
+
+  -- Control characters whose escape some ports spell differently, so the corpus leaves them out.
+  test("minor-jsonify-escapes", function()
+    assert.equal(
+      '"x\\u0000y\\b\\f\\u000b\\u001b\\u001f"',
+      jsonify("x\0y\b\f\v\27\31", { indent = 0 })
+    )
+    assert.equal('{"\\u0001\\"":1}', jsonify({ ["\1\""] = 1 }, { indent = 0 }))
+  end)
+
   ----------------------------------------------------------
   -- Walk Tests
   ----------------------------------------------------------
