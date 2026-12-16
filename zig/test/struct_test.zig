@@ -1598,3 +1598,29 @@ test "sentinels-stringify_null" {
     const r = try omni.makeRunner();
     try omni.rungroup(&r, "sentinels", "stringify_null", omni.sub(wrap_stringify_raw), omni.Flags.nonull());
 }
+
+test "jsonify-numbers" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = [_]struct { f64, []const u8 }{
+        .{ 53.3498053, "53.3498053" },
+        .{ -1999.995, "-1999.995" },
+        .{ 0.30000000000000004, "0.30000000000000004" },
+        .{ 4503599627370495.5, "4503599627370495.5" },
+        .{ 1e15, "1000000000000000" },
+        .{ -0.0, "0" },
+        .{ std.math.nan(f64), "null" },
+        .{ std.math.inf(f64), "null" },
+        .{ -std.math.inf(f64), "null" },
+    };
+    for (rows) |row| {
+        try testing.expectEqualStrings(row[1], try voxgig_struct.jsonify(a, .{ .float = row[0] }, 0, 0));
+        try testing.expectEqualStrings(row[1], try voxgig_struct.jsonifyCompact(a, .{ .float = row[0] }));
+    }
+    // Past an i64: written without an exponent, and reads back as the same double.
+    for ([_]f64{ 1e21, -9.3e18, std.math.floatMax(f64) }) |f| {
+        const text = try voxgig_struct.jsonify(a, .{ .float = f }, 0, 0);
+        try testing.expectEqual(f, try std.fmt.parseFloat(f64, text));
+    }
+}

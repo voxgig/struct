@@ -3,6 +3,7 @@
 #include "voxgig_struct.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -308,6 +309,53 @@ static void function_checks(void) {
   release_held();
 }
 
+/* A double is written as JSON.stringify writes it, in jsonify and in stringify. */
+static void number_checks(void) {
+  struct {
+    double num;
+    const char* text;
+  } rows[] = {
+      {53.3498053, "53.3498053"},
+      {-53.3498053, "-53.3498053"},
+      {1234567.89, "1234567.89"},
+      {1999.995, "1999.995"},
+      {0.000123456789, "0.000123456789"},
+      {1765432109876.5, "1765432109876.5"},
+      {0.1234567890123456, "0.1234567890123456"},
+      {0.30000000000000004, "0.30000000000000004"},
+      {1e15, "1000000000000000"},
+      {1e21, "1e+21"},
+      {1.5e-7, "1.5e-7"},
+      {0.000001, "0.000001"},
+      {123e-20, "1.23e-18"},
+      {4503599627370495.5, "4503599627370495.5"},
+      {9007199254740993.0, "9007199254740992"},
+      {1152921504606846976.0, "1152921504606847000"},
+      {5e-324, "5e-324"},
+      {2.2250738585072014e-308, "2.2250738585072014e-308"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {-1.7976931348623157e308, "-1.7976931348623157e+308"},
+      /* The nearest sixteen digits do not read back; the sixteen above do. */
+      {0x1p-1017, "7.120236347223045e-307"},
+      {-0.0, "0"},
+      {NAN, "null"},
+      {INFINITY, "null"},
+      {-INFINITY, "null"},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    voxgig_value* num = voxgig_new_double(rows[i].num);
+    char* js = voxgig_jsonify(num, NULL);
+    char* ss = voxgig_stringify(num, -1);
+    CHECK(js && 0 == strcmp(js, rows[i].text), rows[i].text);
+    CHECK(ss && 0 == strcmp(ss, rows[i].text), rows[i].text);
+    if (js && 0 != strcmp(js, rows[i].text))
+      fprintf(stderr, "  got: %s\n", js);
+    free(js);
+    free(ss);
+    voxgig_release(num);
+  }
+}
+
 int main(void) {
   /* Type predicates. */
   voxgig_value* m = voxgig_new_map();
@@ -430,6 +478,7 @@ int main(void) {
     voxgig_release(bstore);
   }
 
+  number_checks();
   condense_checks();
   validate_checks();
   function_checks();

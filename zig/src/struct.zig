@@ -1068,13 +1068,7 @@ fn jsonifyWrite(val: JsonValue, writer: anytype, indent_size: usize, offset: usi
         .null => try writer.writeAll("null"),
         .bool => |b| try writer.writeAll(if (b) "true" else "false"),
         .integer => |i| try writer.print("{d}", .{i}),
-        .float => |f| {
-            if (f == @trunc(f) and !std.math.isNan(f) and !std.math.isInf(f)) {
-                try writer.print("{d}", .{@as(i64, @intFromFloat(f))});
-            } else {
-                try writer.print("{d}", .{f});
-            }
-        },
+        .float => |f| try writeJsonFloat(writer, f),
         .string => |s| {
             try writer.writeByte('"');
             for (s) |c| {
@@ -1145,6 +1139,17 @@ fn writeIndent(writer: anytype, count: usize) !void {
     }
 }
 
+// Zig's decimal form, with no exponent: the same double, not always JSON.stringify's text.
+fn writeJsonFloat(writer: anytype, f: f64) !void {
+    if (!std.math.isFinite(f)) {
+        try writer.writeAll("null");
+    } else if (f == @trunc(f) and @abs(f) < 1e15) {
+        try writer.print("{d}", .{@as(i64, @intFromFloat(f))});
+    } else {
+        try writer.print("{d}", .{f});
+    }
+}
+
 // Compact JSON serialization (no whitespace) for partial injection stringification.
 pub fn jsonifyCompact(allocator: Allocator, val: JsonValue) ![]const u8 {
     var result: std.Io.Writer.Allocating = .init(allocator);
@@ -1157,7 +1162,7 @@ fn jsonifyCompactWrite(val: JsonValue, writer: anytype) !void {
         .null => try writer.writeAll("null"),
         .bool => |b| try writer.writeAll(if (b) "true" else "false"),
         .integer => |i| try writer.print("{d}", .{i}),
-        .float => |f| try writer.print("{d}", .{f}),
+        .float => |f| try writeJsonFloat(writer, f),
         .string => |s| {
             try writer.writeByte('"');
             for (s) |c| {

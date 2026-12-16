@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -770,11 +771,101 @@ inline std::string join(const Value& arr, const Value& sep_v, const Value& url_v
 // jsonify / stringify / pathify
 // ===========================================================================
 
+// The p significant digits of ad nearest to it, and the decimal exponent of the first.
+inline int _num_digits(double ad, int p, std::string& digits) {
+  char tmp[48];
+  std::snprintf(tmp, sizeof(tmp), "%.*e", p - 1, ad);
+  const char* c = tmp;
+  digits.clear();
+  for (; *c && 'e' != *c; c++) {
+    if ('0' <= *c && *c <= '9')
+      digits += *c;
+  }
+  return static_cast<int>(std::strtol(c + 1, nullptr, 10));
+}
+
+// Read with no radix character, so the locale cannot change it.
+inline double _num_value(const std::string& digits, int exp) {
+  std::string text = digits + "e" + std::to_string(exp - static_cast<int>(digits.size()) + 1);
+  return std::strtod(text.c_str(), nullptr);
+}
+
+// The next decimal up with as many digits.
+inline int _num_bump(std::string& digits, int exp) {
+  int i = static_cast<int>(digits.size()) - 1;
+  for (; 0 <= i && '9' == digits[i]; i--)
+    digits[i] = '0';
+  if (i < 0) {
+    digits[0] = '1';
+    return exp + 1;
+  }
+  digits[i]++;
+  return exp;
+}
+
+// JSON.stringify's text for a number: the shortest digits that read back as d, laid out as
+// JavaScript's Number::toString lays them out.
+inline std::string _json_number(double d) {
+  if (!std::isfinite(d))
+    return "null";
+  if (std::floor(d) == d && std::fabs(d) < 1e15)
+    return std::to_string(static_cast<long long>(d));
+  double ad = std::fabs(d);
+  std::string digits;
+  int exp = 0;
+  // Fifteen digits identify one double and read back unchanged, except below DBL_MIN, where
+  // the nearest decimal is not always the shortest. Where the nearest of p digits misses an
+  // ad on a power of two, the decimal above it can still read back.
+  for (int p = ad < DBL_MIN ? 1 : 15; p <= 17; p++) {
+    exp = _num_digits(ad, p, digits);
+    double r = _num_value(digits, exp);
+    if (r == ad || 17 == p)
+      break;
+    if (r < ad) {
+      int up = _num_bump(digits, exp);
+      if (_num_value(digits, up) == ad) {
+        exp = up;
+        break;
+      }
+    }
+  }
+
+  size_t k = digits.size();
+  while (1 < k && '0' == digits[k - 1])
+    k--;
+  digits.resize(k);
+  int n = exp + 1;
+  int ik = static_cast<int>(k);
+  std::string out = d < 0 ? "-" : "";
+  if (ik <= n && n <= 21) {
+    out += digits;
+    out.append(static_cast<size_t>(n - ik), '0');
+  } else if (0 < n && n <= 21) {
+    out += digits.substr(0, static_cast<size_t>(n));
+    out += '.';
+    out += digits.substr(static_cast<size_t>(n));
+  } else if (-6 < n && n <= 0) {
+    out += "0.";
+    out.append(static_cast<size_t>(-n), '0');
+    out += digits;
+  } else {
+    out += digits[0];
+    if (1 < k) {
+      out += '.';
+      out += digits.substr(1);
+    }
+    out += 0 < n ? "e+" : "e-";
+    out += std::to_string(std::abs(n - 1));
+  }
+  return out;
+}
+
 // Pure-C++ JSON emitter — mirrors c/src/utility.c::jsonify_inner. Map keys
 // are emitted in INSERTION order (matching TS canonical's JSON.stringify
 // behaviour), not alphabetically. Used by jsonify / stringify / partial
 // inject so the library proper does not depend on nlohmann::json for
 // output (nlohmann is still used by the test harness for corpus loading).
+
 inline void _json_escape(const std::string& s, std::string& out) {
   for (char c : s) {
     switch (c) {
@@ -828,20 +919,7 @@ inline void _jsonify_inner(const Value& v, std::string& out, int indent, int dep
     return;
   }
   if (v.is_double()) {
-    double d = v.as_double();
-    if (!std::isfinite(d)) {
-      out += "null";
-      return;
-    }
-    char buf[48];
-    if (std::floor(d) == d && std::abs(d) < 1e15) {
-      std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(d));
-    } else {
-      // Use %g (shortest round-trip-ish form) — matches C's doublestr and
-      // closely tracks JS JSON.stringify for typical fractional values.
-      std::snprintf(buf, sizeof(buf), "%g", d);
-    }
-    out += buf;
+    out += _json_number(v.as_double());
     return;
   }
   if (v.is_string()) {

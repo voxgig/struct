@@ -1152,6 +1152,76 @@ end
 
 -- Convert a value to JSON string representation (matching JSON.stringify behavior).
 local function jsonify(val, flags)
+  -- The p significant digits of av nearest to it, and the decimal exponent of the first.
+  local function num_digits(av, p)
+    local mant, exp = string.format("%." .. (p - 1) .. "e", av):match("^(.-)e(.*)$")
+    return (mant:gsub("%D", "")), tonumber(exp)
+  end
+
+  -- Read with no radix character, so the locale cannot change it.
+  local function num_value(digits, exp)
+    return tonumber(digits .. "e" .. (exp - #digits + 1))
+  end
+
+  -- The next decimal up with as many digits.
+  local function num_bump(digits, exp)
+    local i = #digits
+    while 0 < i and "9" == digits:sub(i, i) do
+      i = i - 1
+    end
+    if 0 == i then
+      return "1" .. string.rep("0", #digits - 1), exp + 1
+    end
+    local bumped = string.char(digits:byte(i) + 1)
+    return digits:sub(1, i - 1) .. bumped .. string.rep("0", #digits - i), exp
+  end
+
+  -- JSON.stringify's text for a number: the shortest digits that read back as v, laid out as
+  -- JavaScript's Number::toString lays them out. An integer keeps its own digits.
+  local function jsonnum(v)
+    if "integer" == math.type(v) then
+      return string.format("%d", v)
+    end
+    if v ~= v or math.huge == v or -math.huge == v then
+      return S_null
+    end
+    if math.floor(v) == v and math.abs(v) < 1e15 then
+      return string.format("%d", v)
+    end
+    local av = math.abs(v)
+    local digits, exp
+    -- Fifteen digits identify one double and read back unchanged, except below the smallest
+    -- normal double, where the nearest decimal is not always the shortest. Where the nearest of
+    -- p digits misses an av on a power of two, the decimal above it can still read back.
+    for p = av < 2.2250738585072014e-308 and 1 or 15, 17 do
+      digits, exp = num_digits(av, p)
+      local r = num_value(digits, exp)
+      if r == av or 17 == p then
+        break
+      end
+      if r < av then
+        local up, upexp = num_bump(digits, exp)
+        if num_value(up, upexp) == av then
+          digits, exp = up, upexp
+          break
+        end
+      end
+    end
+    digits = digits:gsub("0+$", "")
+    local k = #digits
+    local n = exp + 1
+    local sign = v < 0 and "-" or ""
+    if k <= n and n <= 21 then
+      return sign .. digits .. string.rep("0", n - k)
+    elseif 0 < n and n <= 21 then
+      return sign .. digits:sub(1, n) .. "." .. digits:sub(n + 1)
+    elseif -6 < n and n <= 0 then
+      return sign .. "0." .. string.rep("0", -n) .. digits
+    end
+    local frac = 1 < k and "." .. digits:sub(2) or ""
+    return sign .. digits:sub(1, 1) .. frac .. (0 < n and "e+" or "e-") .. math.abs(n - 1)
+  end
+
   local str = S_null
 
   if val ~= nil then
@@ -1166,13 +1236,7 @@ local function jsonify(val, flags)
         elseif type(v) == S_boolean then
           return tostring(v)
         elseif type(v) == S_number then
-          if v ~= v then
-            return S_null
-          end -- NaN
-          if v % 1 == 0 then
-            return string.format("%d", v)
-          end
-          return tostring(v)
+          return jsonnum(v)
         elseif type(v) == S_string then
           -- Escape string for JSON
           local escaped = v:gsub("\\", "\\\\")

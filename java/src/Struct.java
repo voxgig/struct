@@ -1,6 +1,10 @@
 package voxgig.struct;
 
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -984,19 +988,7 @@ public class Struct {
     if (v == null || v == UNDEF) { out.append("null"); return; }
     if (v instanceof Boolean b) { out.append(b ? "true" : "false"); return; }
     if (v instanceof Number n) {
-      double d = n.doubleValue();
-      if (!Double.isFinite(d)) { out.append("null"); return; }
-      if (Math.floor(d) == d && Math.abs(d) < 1e15) {
-        out.append(Long.toString((long) d));
-      } else {
-        // %g-style: shortest round-trip-ish. Locale-independent.
-        String s = String.format(java.util.Locale.ROOT, "%g", d);
-        // Trim trailing zeros in the fractional part (matches C %g).
-        if (s.contains(".") && !s.contains("e") && !s.contains("E")) {
-          s = s.replaceAll("0+$", "").replaceAll("\\.$", "");
-        }
-        out.append(s);
-      }
+      _jsonNumber(n, out);
       return;
     }
     if (v instanceof String s) {
@@ -1051,6 +1043,86 @@ public class Struct {
     }
     seen.remove(v);
     out.append("null");
+  }
+
+  private static final MathContext[] NUM_DIGITS = new MathContext[18];
+
+  static {
+    for (int p = 1; p < NUM_DIGITS.length; p++) {
+      NUM_DIGITS[p] = new MathContext(p, RoundingMode.HALF_EVEN);
+    }
+  }
+
+  // An integer type, a BigInteger and a BigDecimal write their own digits.
+  private static void _jsonNumber(Number n, StringBuilder out) {
+    if (n instanceof Long || n instanceof Integer || n instanceof Short || n instanceof Byte
+        || n instanceof BigInteger) {
+      out.append(n);
+    } else if (n instanceof BigDecimal b) {
+      out.append(b);
+    } else {
+      _jsonDouble(n.doubleValue(), out);
+    }
+  }
+
+  // JSON.stringify's text for a double: the shortest digits that read back as d, laid out as
+  // JavaScript's Number::toString lays them out.
+  private static void _jsonDouble(double d, StringBuilder out) {
+    if (!Double.isFinite(d)) {
+      out.append("null");
+      return;
+    }
+    if (Math.floor(d) == d && Math.abs(d) < 1e15) {
+      out.append((long) d);
+      return;
+    }
+    double ad = Math.abs(d);
+    BigDecimal exact = new BigDecimal(ad);
+    BigDecimal dec = null;
+    // Fifteen digits identify one double and read back unchanged, except below MIN_NORMAL, where
+    // the nearest decimal is not always the shortest. Where the nearest of p digits misses an
+    // ad on a power of two, the decimal above it can still read back.
+    for (int p = ad < Double.MIN_NORMAL ? 1 : 15; p <= 17; p++) {
+      dec = exact.round(NUM_DIGITS[p]);
+      double r = dec.doubleValue();
+      if (r == ad || 17 == p) {
+        break;
+      }
+      if (r < ad) {
+        BigDecimal up = dec.add(dec.ulp());
+        if (up.doubleValue() == ad) {
+          dec = up;
+          break;
+        }
+      }
+    }
+    dec = dec.stripTrailingZeros();
+    String digits = dec.unscaledValue().toString();
+    int k = digits.length();
+    int pt = k - dec.scale();
+    if (d < 0) {
+      out.append('-');
+    }
+    if (k <= pt && pt <= 21) {
+      out.append(digits);
+      for (int i = k; i < pt; i++) {
+        out.append('0');
+      }
+    } else if (0 < pt && pt <= 21) {
+      out.append(digits, 0, pt).append('.').append(digits, pt, k);
+    } else if (-6 < pt && pt <= 0) {
+      out.append("0.");
+      for (int i = pt; i < 0; i++) {
+        out.append('0');
+      }
+      out.append(digits);
+    } else {
+      out.append(digits.charAt(0));
+      if (1 < k) {
+        out.append('.').append(digits, 1, k);
+      }
+      out.append(0 < pt ? "e+" : "e-").append(Math.abs(pt - 1));
+    }
   }
 
   private static void _jsonEscape(String s, StringBuilder out) {

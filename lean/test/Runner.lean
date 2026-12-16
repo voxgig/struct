@@ -67,15 +67,18 @@ partial def toomni (value : Value) : SIO Omni.Val := do
   | .null => pure (some Lean.Json.null)
   | .bool b => pure (some (Lean.Json.bool b))
   | .num n => pure (some (
-      -- Whole values keep their integer spelling; anything else goes through
-      -- the float constructor, which is the only lossless route Lean offers.
+      -- Whole values keep their integer spelling; anything else takes the
+      -- shortest digits that read back as it. `JsonNumber.fromFloat?` goes
+      -- through `Float.toString`, which keeps six decimals.
       if n == n.floor && n.abs < 9007199254740992.0 then
         Lean.Json.num (Lean.JsonNumber.fromInt (Int.ofNat n.abs.toUInt64.toNat
           |> fun m => if n < 0.0 then -m else m))
-      else
-        match Lean.JsonNumber.fromFloat? n with
-        | .inr number => Lean.Json.num number
-        | .inl _ => Lean.Json.null))
+      else if n.isFinite then
+        let (digits, n10) := shortestDigits n.abs
+        let shift : Int := n10 - digits.length
+        let m : Int := Int.ofNat (digits.toNat! * 10 ^ shift.toNat)
+        Lean.Json.num ⟨if n < 0.0 then -m else m, (-shift).toNat⟩
+      else Lean.Json.null))
   | .str t => pure (some (Lean.Json.str t))
   | .list id => do
     let mut out : Array Lean.Json := #[]

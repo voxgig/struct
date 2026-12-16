@@ -8,7 +8,7 @@
 now has zero third-party JSON dependency. Each port exports the
 same-name `jsonify` function backed by a hand-written printer that
 mirrors `c/src/utility.c::jsonify_inner` (insertion-order map keys
-matching TS canonical `JSON.stringify`, `%g`-style double formatting,
+matching TS canonical `JSON.stringify`, `JSON.stringify` number text,
 identical compact / indented shapes, identical escape sequences). The
 cross-port `minor.jsonify` test set in the corpus pins this shape on
 both pretty (`indent=2`) and compact (`indent=0`) forms.
