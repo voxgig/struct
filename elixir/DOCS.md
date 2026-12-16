@@ -81,7 +81,7 @@ S.scope(fn ->
 end)
 ```
 
-Four limits remain:
+Five limits remain:
 
 - A joined helper must have finished, or been killed, before the scope it
   joined ends; one still running after that reads freed rows.
@@ -96,6 +96,10 @@ Four limits remain:
   freed early.
 - A helper that joins with a token whose scopes have ended allocates rows
   that are never freed.
+- A helper killed while it writes a value that holds a cycle into an older
+  node can leave one row of the cycle kept and the next one in the scope,
+  which frees it. Without a cycle, a row moves only after the rows it refers
+  to, so no kept row is left over a freed one.
 
 ### `nil`: undefined vs JSON null
 

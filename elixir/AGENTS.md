@@ -109,5 +109,8 @@ mode/marker accessors are 0-arity functions (`t_string/0`, `m_val/0`,
   VM-wide count of open scopes raised, so unscoped writes then pay the
   check (about 820 ns rather than 440 ns per `setprop`); and a helper that
   joins with a token whose scopes have ended allocates rows never freed.
+  A write moves a row after the rows it refers to, so a helper killed in the
+  middle of one leaves no moved row over a row its scope frees, except
+  inside a cycle, whose rows move one at a time.
 - Keep `make test` and `python3 ../tools/check_parity.py` green, and add no
   runtime dependencies. Change canonical (TS + corpus) first, then propagate.

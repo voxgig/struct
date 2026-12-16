@@ -260,29 +260,37 @@ defmodule Voxgig.Struct do
 
   # Moves every row the value reaches whose owner may end before `target` to
   # `target`, or keeps it for good where the two owners cannot be ordered.
-  defp reown({tag, id}, target, stack) when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
-    with {:ok, owner} <- owner(id),
+  # A row moves after the rows it refers to, so a helper killed part way
+  # leaves no moved row over a row its scope still owns, outside a cycle.
+  defp reown(value, target, stack) do
+    reown(value, target, stack, MapSet.new())
+    :ok
+  end
+
+  defp reown({tag, id}, target, stack, seen)
+       when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
+    with false <- MapSet.member?(seen, id),
+         {:ok, owner} <- owner(id),
          false <- outlives(owner, target, stack) do
       new = if owner in stack and target in stack, do: target, else: nil
+      seen = reown(hget(id), new, stack, MapSet.put(seen, id))
       set_owner(id, owner, new)
-      reown(hget(id), new, stack)
+      seen
     else
-      _ -> :ok
+      _ -> seen
     end
   end
 
-  defp reown([h | t], target, stack) do
-    reown(h, target, stack)
-    reown(t, target, stack)
-  end
+  defp reown([h | t], target, stack, seen),
+    do: reown(t, target, stack, reown(h, target, stack, seen))
 
-  defp reown(tuple, target, stack) when is_tuple(tuple),
-    do: reown(Tuple.to_list(tuple), target, stack)
+  defp reown(tuple, target, stack, seen) when is_tuple(tuple),
+    do: reown(Tuple.to_list(tuple), target, stack, seen)
 
-  defp reown(value, target, stack) when is_map(value) or is_function(value),
-    do: reown(terms(value), target, stack)
+  defp reown(value, target, stack, seen) when is_map(value) or is_function(value),
+    do: reown(terms(value), target, stack, seen)
 
-  defp reown(_other, _target, _stack), do: :ok
+  defp reown(_other, _target, _stack, seen), do: seen
 
   defp outlives(nil, _target, _stack), do: true
   defp outlives(owner, owner, _stack), do: true

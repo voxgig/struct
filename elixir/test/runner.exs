@@ -886,6 +886,57 @@ defmodule Runner do
         {"an enclosing scope frees the error's node too", heap.() == warm}
       ]
     end)
+
+    # The kill lands once an early child has moved out of the scope, while the
+    # helper still walks the rest.
+    killed_moving = fn ->
+      older = m.([])
+
+      list =
+        S.scope(fn ->
+          token = S.scope_token()
+          items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
+          Process.put(:scope_moving, items)
+          list = l.(items)
+          {:vmap, early} = Enum.at(items, 100)
+          pid = spawn(fn -> S.scope_join(token, fn -> S.setprop(older, "k", list) end) end)
+
+          moved = fn moved ->
+            case :ets.lookup(:vox_struct_heap, early) do
+              [{_, _, nil}] -> :ok
+              _ -> if Process.alive?(pid), do: moved.(moved), else: :ok
+            end
+          end
+
+          moved.(moved)
+          ref = Process.monitor(pid)
+          Process.exit(pid, :kill)
+          receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+          list
+        end)
+
+      readable =
+        try do
+          S.size(list) == 20_000 and
+            Enum.all?(Enum.with_index(Process.get(:scope_moving)), fn {node, i} ->
+              S.getprop(node, "i") == i
+            end)
+        rescue
+          ArgumentError -> false
+        end
+
+      {readable, S.getprop(older, "k") == nil}
+    end
+
+    checks("scope-join-killed-mid-move", fn ->
+      runs = Enum.map(1..3, fn _ -> killed_moving.() end)
+
+      [
+        {"a helper killed while it moves a value leaves every row the result reaches",
+         Enum.all?(runs, fn {readable, _} -> readable end)},
+        {"a kill landed before the write", Enum.any?(runs, fn {_, early?} -> early? end)}
+      ]
+    end)
   end
 
   defp run_condense_local do
