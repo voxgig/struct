@@ -756,6 +756,15 @@ describe("struct", function()
     end
   end)
 
+  -- Control characters whose escape some ports spell differently, so the corpus leaves them out.
+  test("minor-jsonify-escapes", function()
+    assert.equal(
+      '"x\\u0000y\\b\\f\\u000b\\u001b\\u001f"',
+      jsonify("x\0y\b\f\v\27\31", { indent = 0 })
+    )
+    assert.equal('{"\\u0001\\"":1}', jsonify({ ["\1\""] = 1 }, { indent = 0 }))
+  end)
+
   ----------------------------------------------------------
   -- Walk Tests
   ----------------------------------------------------------

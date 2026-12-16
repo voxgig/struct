@@ -1069,20 +1069,7 @@ fn jsonifyWrite(val: JsonValue, writer: anytype, indent_size: usize, offset: usi
         .bool => |b| try writer.writeAll(if (b) "true" else "false"),
         .integer => |i| try writer.print("{d}", .{i}),
         .float => |f| try writeJsonFloat(writer, f),
-        .string => |s| {
-            try writer.writeByte('"');
-            for (s) |c| {
-                switch (c) {
-                    '"' => try writer.writeAll("\\\""),
-                    '\\' => try writer.writeAll("\\\\"),
-                    '\n' => try writer.writeAll("\\n"),
-                    '\r' => try writer.writeAll("\\r"),
-                    '\t' => try writer.writeAll("\\t"),
-                    else => try writer.writeByte(c),
-                }
-            }
-            try writer.writeByte('"');
-        },
+        .string => |s| try writeJsonString(writer, s),
         .array => |arr| {
             if (arr.data.items.len == 0) {
                 try writer.writeAll("[]");
@@ -1116,9 +1103,8 @@ fn jsonifyWrite(val: JsonValue, writer: anytype, indent_size: usize, offset: usi
             const total = obj.count();
             while (it.next()) |kv| : (i += 1) {
                 if (!compact) try writeIndent(writer, offset + indent_size * (depth + 1));
-                try writer.writeByte('"');
-                try writer.writeAll(kv.key_ptr.*);
-                try writer.writeAll(if (compact) "\":" else "\": ");
+                try writeJsonString(writer, kv.key_ptr.*);
+                try writer.writeAll(if (compact) ":" else ": ");
                 try jsonifyWrite(kv.value_ptr.*, writer, indent_size, offset, depth + 1);
                 if (i < total - 1) {
                     try writer.writeByte(',');
@@ -1137,6 +1123,25 @@ fn writeIndent(writer: anytype, count: usize) !void {
     for (0..count) |_| {
         try writer.writeByte(' ');
     }
+}
+
+// A string or a key as JSON.stringify writes it.
+fn writeJsonString(writer: anytype, s: []const u8) !void {
+    try writer.writeByte('"');
+    for (s) |c| {
+        switch (c) {
+            '"' => try writer.writeAll("\\\""),
+            '\\' => try writer.writeAll("\\\\"),
+            '\n' => try writer.writeAll("\\n"),
+            '\r' => try writer.writeAll("\\r"),
+            '\t' => try writer.writeAll("\\t"),
+            0x08 => try writer.writeAll("\\b"),
+            0x0c => try writer.writeAll("\\f"),
+            0x00...0x07, 0x0b, 0x0e...0x1f => try writer.print("\\u{x:0>4}", .{c}),
+            else => try writer.writeByte(c),
+        }
+    }
+    try writer.writeByte('"');
 }
 
 // Zig's decimal form, with no exponent: the same double, not always JSON.stringify's text.
@@ -1163,20 +1168,7 @@ fn jsonifyCompactWrite(val: JsonValue, writer: anytype) !void {
         .bool => |b| try writer.writeAll(if (b) "true" else "false"),
         .integer => |i| try writer.print("{d}", .{i}),
         .float => |f| try writeJsonFloat(writer, f),
-        .string => |s| {
-            try writer.writeByte('"');
-            for (s) |c| {
-                switch (c) {
-                    '"' => try writer.writeAll("\\\""),
-                    '\\' => try writer.writeAll("\\\\"),
-                    '\n' => try writer.writeAll("\\n"),
-                    '\r' => try writer.writeAll("\\r"),
-                    '\t' => try writer.writeAll("\\t"),
-                    else => try writer.writeByte(c),
-                }
-            }
-            try writer.writeByte('"');
-        },
+        .string => |s| try writeJsonString(writer, s),
         .array => |arr| {
             try writer.writeByte('[');
             for (arr.data.items, 0..) |item, i| {
@@ -1192,9 +1184,8 @@ fn jsonifyCompactWrite(val: JsonValue, writer: anytype) !void {
             while (it.next()) |kv| {
                 if (!first) try writer.writeByte(',');
                 first = false;
-                try writer.writeByte('"');
-                try writer.writeAll(kv.key_ptr.*);
-                try writer.writeAll("\":");
+                try writeJsonString(writer, kv.key_ptr.*);
+                try writer.writeByte(':');
                 try jsonifyCompactWrite(kv.value_ptr.*, writer);
             }
             try writer.writeByte('}');

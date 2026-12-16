@@ -1624,3 +1624,17 @@ test "jsonify-numbers" {
         try testing.expectEqual(f, try std.fmt.parseFloat(f64, text));
     }
 }
+
+// Control characters whose escape some ports spell differently, so the corpus leaves them out.
+test "jsonify-escapes" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "x\x00y\x08\x0c\x0b\x1b\x1f";
+    const want = "\"x\\u0000y\\b\\f\\u000b\\u001b\\u001f\"";
+    try testing.expectEqualStrings(want, try voxgig_struct.jsonify(a, .{ .string = text }, 0, 0));
+    try testing.expectEqualStrings(want, try voxgig_struct.jsonifyCompact(a, .{ .string = text }));
+    const obj = try parseValue(a, "{\"\\u0001\\\"\":1}");
+    try testing.expectEqualStrings("{\"\\u0001\\\"\":1}", try voxgig_struct.jsonify(a, obj, 0, 0));
+    try testing.expectEqualStrings("{\"\\u0001\\\"\":1}", try voxgig_struct.jsonifyCompact(a, obj));
+}

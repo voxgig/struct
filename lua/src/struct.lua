@@ -1152,6 +1152,24 @@ end
 
 -- Convert a value to JSON string representation (matching JSON.stringify behavior).
 local function jsonify(val, flags)
+  local escapes = {
+    ['"'] = '\\"',
+    ["\\"] = "\\\\",
+    ["\b"] = "\\b",
+    ["\f"] = "\\f",
+    ["\n"] = "\\n",
+    ["\r"] = "\\r",
+    ["\t"] = "\\t",
+  }
+
+  -- A string or a key as JSON.stringify writes it.
+  local function quote(s)
+    local body = s:gsub('[\0-\31"\\]', function(c)
+      return escapes[c] or string.format("\\u%04x", c:byte())
+    end)
+    return '"' .. body .. '"'
+  end
+
   -- The p significant digits of av nearest to it, and the decimal exponent of the first.
   local function num_digits(av, p)
     local mant, exp = string.format("%." .. (p - 1) .. "e", av):match("^(.-)e(.*)$")
@@ -1238,13 +1256,7 @@ local function jsonify(val, flags)
         elseif type(v) == S_number then
           return jsonnum(v)
         elseif type(v) == S_string then
-          -- Escape string for JSON
-          local escaped = v:gsub("\\", "\\\\")
-            :gsub('"', '\\"')
-            :gsub("\n", "\\n")
-            :gsub("\r", "\\r")
-            :gsub("\t", "\\t")
-          return '"' .. escaped .. '"'
+          return quote(v)
         elseif type(v) == S_function then
           return nil -- Functions are omitted in JSON
         elseif type(v) == "table" then
@@ -1275,11 +1287,11 @@ local function jsonify(val, flags)
               return "{}"
             end
             local parts = {}
-            local kv_sep = indent_size == 0 and '":' or '": '
+            local kv_sep = indent_size == 0 and ":" or ": "
             for _, k in ipairs(keys_list) do
               local sv = ser(v[k], depth + 1)
               if sv ~= nil then -- Skip undefined values
-                table.insert(parts, '"' .. k .. kv_sep .. sv)
+                table.insert(parts, quote(k) .. kv_sep .. sv)
               end
             end
             if #parts == 0 then

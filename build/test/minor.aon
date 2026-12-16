@@ -478,6 +478,12 @@ jsonify: {
     { in: {val:'a\nb'},  out: '"a\\nb"' }
     { in: {val:'a\tb'},  out: '"a\\tb"' }
 
+    # Keys are escaped as strings are, and so is every control character.
+    { in: {val:{'a"b\\c\nd':1}, flags:{indent:0}}, out: '{"a\\"b\\\\c\\nd":1}' }
+    { in: {val:{'a"b':'c\\d'}}, out: '{\n  "a\\"b": "c\\\\d"\n}' }
+    { in: {val:'\u0001\u0010\u0019'}, out: '"\\u0001\\u0010\\u0019"' }
+    { in: {val:['\u0001',{k:'\u0019'}], flags:{indent:0}}, out: '["\\u0001",{"k":"\\u0019"}]' }
+
     # Numbers: the shortest digits that read back as the same double.
     { in: {val:53.3498053}, out: '53.3498053' }
     { in: {val:-53.3498053}, out: '-53.3498053' }
