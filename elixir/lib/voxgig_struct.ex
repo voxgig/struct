@@ -154,13 +154,11 @@ defmodule Voxgig.Struct do
 
     case Process.get(@scope_key) do
       [_ | _] = stack ->
-        scope_written(id, added, stack)
-        hput(id, contents)
+        write(id, contents, added, stack)
 
       _ ->
         if :counters.get(:persistent_term.get(@open_key), 1) > 0 do
-          scope_written(id, added, [])
-          hput(id, contents)
+          write(id, contents, added, [])
         else
           # With no scope open anywhere, every row is kept for good.
           :ets.insert(@heap, {id, contents, nil})
@@ -244,11 +242,31 @@ defmodule Voxgig.Struct do
     :ets.match_delete(@index, {{ref, :_}})
   end
 
-  defp scope_written(id, added, stack) do
+  # A walk in another process that changes the row's owner meanwhile has read
+  # the contents before this write, so what the write added moves again.
+  defp write(id, contents, added, stack) do
+    target = written_owner(id)
+    reown(added, target, stack)
+    hput(id, contents)
+    follow(id, added, stack, target)
+  end
+
+  defp follow(id, added, stack, target) do
+    case written_owner(id) do
+      ^target ->
+        :ok
+
+      now ->
+        reown(added, now, stack)
+        follow(id, added, stack, now)
+    end
+  end
+
+  # hput brings a freed row back kept for good.
+  defp written_owner(id) do
     case owner(id) do
-      {:ok, target} -> reown(added, target, stack)
-      # hput brings the row back kept for good.
-      :none -> reown(added, nil, stack)
+      {:ok, target} -> target
+      :none -> nil
     end
   end
 
@@ -260,29 +278,64 @@ defmodule Voxgig.Struct do
 
   # Moves every row the value reaches whose owner may end before `target` to
   # `target`, or keeps it for good where the two owners cannot be ordered.
-  defp reown({tag, id}, target, stack) when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
-    with {:ok, owner} <- owner(id),
-         false <- outlives(owner, target, stack) do
-      new = if owner in stack and target in stack, do: target, else: nil
-      set_owner(id, owner, new)
-      reown(hget(id), new, stack)
-    else
-      _ -> :ok
+  # A row moves after the rows it refers to, so a helper killed part way
+  # leaves no moved row over a row its scope still owns, outside a cycle.
+  # `seen` holds each row with the owner it moves to, which ends a walk round
+  # a cycle.
+  defp reown(value, target, stack) do
+    reown(value, target, stack, MapSet.new())
+    :ok
+  end
+
+  defp reown({tag, id}, target, stack, seen)
+       when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
+    case decide(id, target, stack) do
+      {:move, owner, new} ->
+        if MapSet.member?(seen, {id, new}),
+          do: seen,
+          else: move(id, owner, new, target, stack, seen)
+
+      :stay ->
+        seen
     end
   end
 
-  defp reown([h | t], target, stack) do
-    reown(h, target, stack)
-    reown(t, target, stack)
+  defp reown([h | t], target, stack, seen),
+    do: reown(t, target, stack, reown(h, target, stack, seen))
+
+  defp reown(tuple, target, stack, seen) when is_tuple(tuple),
+    do: reown(Tuple.to_list(tuple), target, stack, seen)
+
+  defp reown(value, target, stack, seen) when is_map(value) or is_function(value),
+    do: reown(terms(value), target, stack, seen)
+
+  defp reown(_other, _target, _stack, seen), do: seen
+
+  defp decide(id, target, stack) do
+    with {:ok, owner} <- owner(id),
+         false <- outlives(owner, target, stack) do
+      {:move, owner, if(owner in stack and target in stack, do: target, else: nil)}
+    else
+      _ -> :stay
+    end
   end
 
-  defp reown(tuple, target, stack) when is_tuple(tuple),
-    do: reown(Tuple.to_list(tuple), target, stack)
+  # The row moves only while it holds what was walked, under the owner
+  # decided: a row another process changed meanwhile is decided and walked
+  # again, so writes without pause hold the move up until they pause.
+  defp move(id, owner, new, target, stack, seen) do
+    contents = hget(id)
+    seen = reown(contents, new, stack, MapSet.put(seen, {id, new}))
 
-  defp reown(value, target, stack) when is_map(value) or is_function(value),
-    do: reown(terms(value), target, stack)
-
-  defp reown(_other, _target, _stack), do: :ok
+    if swap_held(id, contents, owner, new) do
+      seen
+    else
+      case decide(id, target, stack) do
+        {:move, now, again} -> move(id, now, again, target, stack, seen)
+        :stay -> seen
+      end
+    end
+  end
 
   defp outlives(nil, _target, _stack), do: true
   defp outlives(owner, owner, _stack), do: true
@@ -298,12 +351,8 @@ defmodule Voxgig.Struct do
   # Passes the rows `from` owns that the value reaches to `to`.
   defp reown_from({tag, id}, from, to) when tag in [:vmap, :vlist, :vinj] and is_integer(id) do
     case owner(id) do
-      {:ok, ^from} ->
-        set_owner(id, from, to)
-        reown_from(hget(id), from, to)
-
-      _ ->
-        :ok
+      {:ok, ^from} -> if swap_owner(id, from, to), do: reown_from(hget(id), from, to), else: :ok
+      _ -> :ok
     end
   end
 
@@ -320,10 +369,22 @@ defmodule Voxgig.Struct do
 
   defp reown_from(_other, _from, _to), do: :ok
 
-  defp set_owner(id, old, new) do
+  # Changes the row's owner only if it is still `old`, and with `contents`
+  # only while the row holds them. An index entry left by a failed swap is
+  # dropped with its scope, which deletes only rows it owns.
+  defp swap_owner(id, old, new), do: swap(id, old, new, [])
+
+  defp swap_held(id, contents, old, new),
+    do: swap(id, old, new, [{:"=:=", :"$1", {:const, contents}}])
+
+  defp swap(id, old, new, guard) do
     if new != nil, do: :ets.insert(@index, {{new, id}})
-    :ets.update_element(@heap, id, {3, new})
-    if old != nil, do: :ets.delete(@index, {old, id})
+
+    swapped =
+      1 == :ets.select_replace(@heap, [{{id, :"$1", old}, guard, [{{id, :"$1", {:const, new}}}]}])
+
+    if swapped and old != nil, do: :ets.delete(@index, {old, id})
+    swapped
   end
 
   # The values inside a map, a struct included, or a function's captured
