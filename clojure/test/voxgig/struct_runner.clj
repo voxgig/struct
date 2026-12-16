@@ -584,6 +584,23 @@
                      (errsof "x" (nof (m "min" 1.0 "max" 2.0))))]])))))
 
 ;; ---------------------------------------------------------------------------
+;; jsonify: numbers the corpus cannot carry
+;; ---------------------------------------------------------------------------
+
+(defn run-jsonify-local []
+  (checks "jsonify-number-past-a-long"
+          (fn []
+            (let [js #(s/jsonify % (omap "indent" 0))
+                  reads-back #(= % (Double/parseDouble (js %)))]
+              [["NaN is null" (= "null" (js Double/NaN))]
+               ["Infinity is null" (= "null" (js Double/NEGATIVE_INFINITY))]
+               ["1e15 keeps its digits" (= "1000000000000000" (js 1e15))]
+               ["1e21 reads back" (reads-back 1e21)]
+               ["-2^63 reads back" (reads-back -9.223372036854775808E18)]
+               ["the largest double reads back" (reads-back Double/MAX_VALUE)]
+               ["a list holding 1e21" (.startsWith ^String (js (olist 0.5 1e21)) "[0.5,1")]]))))
+
+;; ---------------------------------------------------------------------------
 ;; The client path
 ;; ---------------------------------------------------------------------------
 
@@ -634,6 +651,7 @@
       (run-all runpack (tostruct (:spec runpack)))
       (run-condense-local)
       (run-validate-local)
+      (run-jsonify-local)
       (run-client testfile)
       (let [r @*results*
             np (count (:pass r))

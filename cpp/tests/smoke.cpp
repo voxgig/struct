@@ -4,6 +4,10 @@
 
 #include <iostream>
 #include <cassert>
+#include <clocale>
+#include <cstdlib>
+#include <cstring>
+#include <unistd.h>
 
 #include "value_io.hpp"
 #include "voxgig_struct.hpp"
@@ -18,8 +22,47 @@ using namespace voxgig::structlib;
     }                                                                                              \
   } while (0)
 
+// A locale whose decimal point is a comma: the system's de_DE.UTF-8, or one built by localedef
+// from glibc's locale sources into a temporary folder, named in dir for removal.
+static bool comma_locale(std::string& dir) {
+  if (!std::setlocale(LC_ALL, "de_DE.UTF-8") &&
+      0 == access("/usr/share/i18n/locales/de_DE", R_OK)) {
+    char tmp[] = "/tmp/voxgig-locale-XXXXXX";
+    if (!mkdtemp(tmp))
+      return false;
+    dir = tmp;
+    // localedef exits 1 when it has only warned, so setlocale decides.
+    if (std::system(
+            ("localedef -i de_DE -f UTF-8 " + dir + "/de_DE.UTF-8 >/dev/null 2>&1").c_str())) {
+    }
+    setenv("LOCPATH", dir.c_str(), 1);
+    std::setlocale(LC_ALL, "de_DE.UTF-8");
+  }
+  return 0 == std::strcmp(",", std::localeconv()->decimal_point);
+}
+
 int main() {
   bool ok = true;
+
+  // JSON numbers are read and written the same under a decimal comma, and $FORMAT reads
+  // text as it does in the "C" locale.
+  const Value format = parse_json("[\"`$FORMAT`\",\"number\",[\"1.5\",\"1,5\",\"-2.25e1\"]]");
+  const std::string formatted = jsonify(transform(Value::undef(), format), 0);
+  std::string locdir;
+  if (!comma_locale(locdir)) {
+    std::cout << "SKIP: locale checks: no de_DE.UTF-8 locale, and localedef could not build one\n";
+  } else {
+    CHECK(jsonify(parse_json("[53.3498053,0.5,-1999.995,1.5e-7,1e+21,2.5e3]"), 0) ==
+          "[53.3498053,0.5,-1999.995,1.5e-7,1e+21,2500]");
+    CHECK(jsonify(transform(Value::undef(), format), 0) == formatted);
+    CHECK(0 == formatted.find("[1.5,"));
+    CHECK(jsonify(transform(Value::undef(),
+                            parse_json("[\"`$FORMAT`\",\"string\",[0.5,53.3498053,1.5e-7]]")),
+                  0) == "[\"0.5\",\"53.3498053\",\"1.5e-7\"]");
+  }
+  std::setlocale(LC_ALL, "C");
+  if (!locdir.empty() && std::system(("rm -rf " + locdir).c_str())) {
+  }
 
   // Sentinels.
   CHECK(SKIP() == SKIP());
@@ -276,6 +319,42 @@ int main() {
                          "`$NIL`"})}));
   CHECK(1 == named->size() && (*named)[0].is_string() &&
         std::string::npos != (*named)[0].as_string().find("found map: {snk:<function>}"));
+
+  // A double is written as JSON.stringify writes it, in jsonify and in stringify.
+  const std::pair<double, const char*> numbers[] = {
+      {53.3498053, "53.3498053"},
+      {-53.3498053, "-53.3498053"},
+      {1234567.89, "1234567.89"},
+      {1999.995, "1999.995"},
+      {0.000123456789, "0.000123456789"},
+      {1765432109876.5, "1765432109876.5"},
+      {0.1234567890123456, "0.1234567890123456"},
+      {0.30000000000000004, "0.30000000000000004"},
+      {1e15, "1000000000000000"},
+      {1e21, "1e+21"},
+      {1.5e-7, "1.5e-7"},
+      {0.000001, "0.000001"},
+      {123e-20, "1.23e-18"},
+      {4503599627370495.5, "4503599627370495.5"},
+      {9007199254740993.0, "9007199254740992"},
+      {1152921504606846976.0, "1152921504606847000"},
+      {5e-324, "5e-324"},
+      {2.2250738585072014e-308, "2.2250738585072014e-308"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {-1.7976931348623157e308, "-1.7976931348623157e+308"},
+      // The nearest sixteen digits do not read back; the sixteen above do.
+      {std::ldexp(1.0, -1017), "7.120236347223045e-307"},
+      {-0.0, "0"},
+      {std::nan(""), "null"},
+      {HUGE_VAL, "null"},
+      {-HUGE_VAL, "null"},
+  };
+  for (const auto& [num, text] : numbers) {
+    if (jsonify(Value(num), 0) != text || stringify(Value(num)) != text) {
+      std::cerr << "FAIL: " << text << " written " << jsonify(Value(num), 0) << "\n";
+      ok = false;
+    }
+  }
 
   std::cout << (ok ? "smoke OK" : "smoke FAILED") << "\n";
   return ok ? 0 : 1;

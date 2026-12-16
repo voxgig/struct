@@ -215,7 +215,7 @@ inline Value parse_number(State& p) {
   if (!has_dot && !has_exp) {
     return Value(static_cast<int64_t>(std::strtoll(tok.c_str(), nullptr, 10)));
   }
-  return Value(std::strtod(tok.c_str(), nullptr));
+  return Value(_strtod_c(tok.c_str(), nullptr));
 }
 
 inline Value parse_array(State& p) {

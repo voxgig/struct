@@ -7,6 +7,7 @@
 #include "voxgig_struct.h"
 
 #include <ctype.h>
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <stdarg.h>
@@ -46,22 +47,117 @@ static char* intstr(int64_t v) {
   return xstrdup_s(buf);
 }
 
-/* doublestr: format double, removing trailing zeros. */
-static char* doublestr(double v) {
-  char buf[64];
-  /* Use %g for compact representation. */
-  if (isnan(v)) {
-    return xstrdup_s("null");
+#define NUMSTR_CAP 32
+
+/* The p significant digits of ad nearest to it, the decimal exponent of the first, and the
+   double they read back as. snprintf and strtod share the locale's radix character. */
+static int num_digits(double ad, int p, char* digits, double* back) {
+  char tmp[48];
+  snprintf(tmp, sizeof(tmp), "%.*e", p - 1, ad);
+  *back = strtod(tmp, NULL);
+  const char* c = tmp;
+  int n = 0;
+  for (; *c && 'e' != *c; c++) {
+    if ('0' <= *c && *c <= '9')
+      digits[n++] = *c;
   }
-  if (isinf(v)) {
-    return xstrdup_s(v < 0 ? "-Infinity" : "Infinity");
+  digits[n] = '\0';
+  return (int)strtol(c + 1, NULL, 10);
+}
+
+/* Read with no radix character, so the locale cannot change it. */
+static double num_value(const char* digits, int p, int exp) {
+  char tmp[48];
+  snprintf(tmp, sizeof(tmp), "%se%d", digits, exp - p + 1);
+  return strtod(tmp, NULL);
+}
+
+/* The next p-digit decimal up. */
+static int num_bump(char* digits, int p, int exp) {
+  int i = p - 1;
+  for (; 0 <= i && '9' == digits[i]; i--)
+    digits[i] = '0';
+  if (i < 0) {
+    digits[0] = '1';
+    return exp + 1;
+  }
+  digits[i]++;
+  return exp;
+}
+
+/* JSON.stringify's text for a number: the shortest digits that read back as v, laid out as
+   JavaScript's Number::toString lays them out. */
+static void doublestr(double v, char* buf) {
+  if (!isfinite(v)) {
+    snprintf(buf, NUMSTR_CAP, "null");
+    return;
   }
   if (floor(v) == v && fabs(v) < 1e15) {
-    snprintf(buf, sizeof(buf), "%lld", (long long)v);
-  } else {
-    snprintf(buf, sizeof(buf), "%g", v);
+    snprintf(buf, NUMSTR_CAP, "%lld", (long long)v);
+    return;
   }
-  return xstrdup_s(buf);
+  double ad = fabs(v);
+  char digits[24] = {0};
+  int exp = 0;
+  /* Fifteen digits identify one double and read back unchanged, except below DBL_MIN, where
+     the nearest decimal is not always the shortest. Where the nearest of p digits misses an
+     ad on a power of two, the decimal above it can still read back. */
+  for (int p = ad < DBL_MIN ? 1 : 15; p <= 17; p++) {
+    double r = 0;
+    exp = num_digits(ad, p, digits, &r);
+    if (r == ad || 17 == p)
+      break;
+    if (r < ad) {
+      int up = num_bump(digits, p, exp);
+      if (num_value(digits, p, up) == ad) {
+        exp = up;
+        break;
+      }
+    }
+  }
+
+  int k = (int)strlen(digits);
+  while (1 < k && '0' == digits[k - 1])
+    k--;
+  int n = exp + 1;
+  char* o = buf;
+  if (v < 0)
+    *o++ = '-';
+  if (k <= n && n <= 21) {
+    memcpy(o, digits, (size_t)k);
+    o += k;
+    for (int i = k; i < n; i++)
+      *o++ = '0';
+  } else if (0 < n && n <= 21) {
+    memcpy(o, digits, (size_t)n);
+    o += n;
+    *o++ = '.';
+    memcpy(o, digits + n, (size_t)(k - n));
+    o += k - n;
+  } else if (-6 < n && n <= 0) {
+    *o++ = '0';
+    *o++ = '.';
+    for (int i = n; i < 0; i++)
+      *o++ = '0';
+    memcpy(o, digits, (size_t)k);
+    o += k;
+  } else {
+    *o++ = digits[0];
+    if (1 < k) {
+      *o++ = '.';
+      memcpy(o, digits + 1, (size_t)(k - 1));
+      o += k - 1;
+    }
+    *o++ = 'e';
+    *o++ = 0 < n ? '+' : '-';
+    char edigits[4];
+    int el = 0;
+    for (int e = abs(n - 1); 0 < e; e /= 10)
+      edigits[el++] = (char)('0' + e % 10);
+    while (0 < el)
+      *o++ = edigits[--el];
+  }
+  *o = '\0';
 }
 
 /* A list key this far from zero is past any list: a write appends or prepends, a read misses. */
@@ -871,9 +967,9 @@ static void stringify_inner(voxgig_value* v, char** buf, size_t* len, size_t* ca
     return;
   }
   if (voxgig_is_double(v)) {
-    char* s = doublestr(voxgig_as_double(v));
-    sb_append_str(buf, len, cap, s);
-    free(s);
+    char num[NUMSTR_CAP];
+    doublestr(voxgig_as_double(v), num);
+    sb_append_str(buf, len, cap, num);
     return;
   }
   if (voxgig_is_string(v)) {
@@ -990,9 +1086,9 @@ static void jsonify_inner(voxgig_value* v, char** buf, size_t* len, size_t* cap,
     return;
   }
   if (voxgig_is_double(v)) {
-    char* s = doublestr(voxgig_as_double(v));
-    sb_append_str(buf, len, cap, s);
-    free(s);
+    char num[NUMSTR_CAP];
+    doublestr(voxgig_as_double(v), num);
+    sb_append_str(buf, len, cap, num);
     return;
   }
   if (voxgig_is_string(v)) {
@@ -1695,14 +1791,8 @@ static void cond_numstr(double d, char* buf, size_t cap) {
     snprintf(buf, cap, "NaN");
   } else if (isinf(d)) {
     snprintf(buf, cap, "%s", d < 0 ? "-Infinity" : "Infinity");
-  } else if (floor(d) == d && fabs(d) < 1e21) {
-    snprintf(buf, cap, "%.0f", 0 == d ? 0.0 : d);
   } else {
-    for (int p = 1; p <= 17; p++) {
-      snprintf(buf, cap, "%.*g", p, d);
-      if (strtod(buf, NULL) == d)
-        break;
-    }
+    doublestr(d, buf);
   }
 }
 

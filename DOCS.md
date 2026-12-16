@@ -547,7 +547,7 @@ stored `null` counts as "no value". See [Explanation](#null-versus-absent-group-
 | `escre(s)` | string | Escape regex metacharacters. |
 | `escurl(s)` | string | URL-encode. |
 | `join(arr, sep?, urlmode?)` | string | Join parts with `sep`; URL mode collapses repeated separators. |
-| `jsonify(val, flags?)` | string | Strict JSON; `flags` is an options object `{ indent, offset }` (`indent` defaults to 2; `{ indent: 0 }` is compact). Insertion-ordered keys; `%g`-style doubles. |
+| `jsonify(val, flags?)` | string | Strict JSON; `flags` is an options object `{ indent, offset }` (`indent` defaults to 2; `{ indent: 0 }` is compact). Insertion-ordered keys; numbers as `JSON.stringify` writes them. |
 | `stringify(val, maxlen?)` | string | Compact, human-friendly form for logs, truncated to `maxlen`. A function prints as `<function>` wherever it sits. |
 
 ### Builders and injection helpers

@@ -239,8 +239,8 @@ needed. Maps are built with `linkedMapOf` so key order is insertion
 order. `jsonify` then uses an in-tree, pure-Kotlin emitter
 (`_jsonifyInner`), not Gson, so the library proper has **zero runtime
 dependencies** (Gson is `testImplementation` only); keys serialise in
-insertion order, matching canonical `JSON.stringify`, and doubles use
-`%g`-style formatting.
+insertion order, matching canonical `JSON.stringify`, and a double is
+written as `JSON.stringify` writes it.
 
 ### Regex
 

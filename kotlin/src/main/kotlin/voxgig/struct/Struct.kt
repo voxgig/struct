@@ -1,5 +1,9 @@
 package voxgig.struct
 
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.math.MathContext
+import java.math.RoundingMode
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.IdentityHashMap
@@ -868,20 +872,7 @@ object Struct {
             return
         }
         if (v is Number) {
-            val d = v.toDouble()
-            if (!d.isFinite()) {
-                out.append("null")
-                return
-            }
-            if (floor(d) == d && Math.abs(d) < 1e15) {
-                out.append(d.toLong().toString())
-            } else {
-                var s = String.format(Locale.ROOT, "%g", d)
-                if (s.contains('.') && !s.contains('e') && !s.contains('E')) {
-                    s = s.trimEnd('0').trimEnd('.')
-                }
-                out.append(s)
-            }
+            _jsonNumber(v, out)
             return
         }
         if (v is String) {
@@ -950,6 +941,78 @@ object Struct {
         }
         seen.remove(v)
         out.append("null")
+    }
+
+    private val NUM_DIGITS = Array(18) { MathContext(maxOf(1, it), RoundingMode.HALF_EVEN) }
+
+    // An integer type, a BigInteger and a BigDecimal write their own digits.
+    private fun _jsonNumber(
+        n: Number,
+        out: StringBuilder,
+    ) {
+        when (n) {
+            is Long, is Int, is Short, is Byte, is BigInteger, is BigDecimal -> out.append(n.toString())
+            else -> _jsonDouble(n.toDouble(), out)
+        }
+    }
+
+    // JSON.stringify's text for a double: the shortest digits that read back as d, laid out as
+    // JavaScript's Number::toString lays them out.
+    private fun _jsonDouble(
+        d: Double,
+        out: StringBuilder,
+    ) {
+        if (!d.isFinite()) {
+            out.append("null")
+            return
+        }
+        if (floor(d) == d && Math.abs(d) < 1e15) {
+            out.append(d.toLong())
+            return
+        }
+        val ad = Math.abs(d)
+        val exact = BigDecimal(ad)
+        var dec = exact
+        // Fifteen digits identify one double and read back unchanged, except below MIN_NORMAL, where
+        // the nearest decimal is not always the shortest. Where the nearest of p digits misses an
+        // ad on a power of two, the decimal above it can still read back.
+        for (p in (if (ad < java.lang.Double.MIN_NORMAL) 1 else 15)..17) {
+            dec = exact.round(NUM_DIGITS[p])
+            val r = dec.toDouble()
+            if (r == ad || 17 == p) {
+                break
+            }
+            if (r < ad) {
+                val up = dec.add(dec.ulp())
+                if (up.toDouble() == ad) {
+                    dec = up
+                    break
+                }
+            }
+        }
+        dec = dec.stripTrailingZeros()
+        val digits = dec.unscaledValue().toString()
+        val k = digits.length
+        val pt = k - dec.scale()
+        if (d < 0) {
+            out.append('-')
+        }
+        if (k <= pt && pt <= 21) {
+            out.append(digits)
+            repeat(pt - k) { out.append('0') }
+        } else if (0 < pt && pt <= 21) {
+            out.append(digits, 0, pt).append('.').append(digits, pt, k)
+        } else if (-6 < pt && pt <= 0) {
+            out.append("0.")
+            repeat(-pt) { out.append('0') }
+            out.append(digits)
+        } else {
+            out.append(digits[0])
+            if (1 < k) {
+                out.append('.').append(digits, 1, k)
+            }
+            out.append(if (0 < pt) "e+" else "e-").append(Math.abs(pt - 1))
+        }
     }
 
     private fun _jsonEscape(

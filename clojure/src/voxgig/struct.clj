@@ -494,7 +494,7 @@
     (jdouble? v) (let [d (double v)]
                    (cond
                      (or (Double/isNaN d) (Double/isInfinite d)) "null"
-                     (== d (Math/floor d)) (str (long d))
+                     (and (== d (Math/floor d)) (< (Math/abs d) (double Long/MAX_VALUE))) (str (long d))
                      :else (str d)))
     :else (str v)))
 

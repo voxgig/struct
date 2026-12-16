@@ -979,14 +979,67 @@ sub _jsonify_inner {
     return 'null';
 }
 
-# Format a number using TS / JS %g-style: drop trailing zeros, no trailing dot.
+# JSON.stringify's text for a number: the shortest digits that read back as it, laid out as
+# JavaScript's Number::toString lays them out. An integer keeps its own digits.
 sub _format_number {
     my ($v) = @_;
-    if ($v == int($v) && $v !~ /[.eE]/) {
-        return "" . int($v);
+    if (B::svref_2object(\$v)->FLAGS & B::SVf_IOK()) {
+        my $i = 0 + $v;
+        return "$i";
     }
-    my $s = sprintf('%.15g', 0 + $v);
-    return $s;
+    # Through pack, so that a whole value is not turned into an integer on the way.
+    my $n = unpack('d', pack('d', $v));
+    return 'null' if $n != $n || $n * 0 != 0;
+    return sprintf('%d', $n) if $n == int($n) && abs($n) < 1e15;
+    my $an = abs($n);
+    my ($digits, $exp);
+    # Fifteen digits identify one double and read back unchanged, except below the smallest
+    # normal double, where the nearest decimal is not always the shortest. Where the nearest of
+    # p digits misses an $an on a power of two, the decimal above it can still read back.
+    for my $p (($an < 2.2250738585072014e-308 ? 1 : 15) .. 17) {
+        ($digits, $exp) = _num_digits($an, $p);
+        my $r = _num_value($digits, $exp);
+        last if $r == $an || 17 == $p;
+        if ($r < $an) {
+            my ($up, $upexp) = _num_bump($digits, $exp);
+            if (_num_value($up, $upexp) == $an) {
+                ($digits, $exp) = ($up, $upexp);
+                last;
+            }
+        }
+    }
+    $digits =~ s/0+$//;
+    my $k    = length $digits;
+    my $pt   = $exp + 1;
+    my $sign = $n < 0 ? '-' : '';
+    return $sign . $digits . ('0' x ($pt - $k)) if $k <= $pt && $pt <= 21;
+    return $sign . substr($digits, 0, $pt) . '.' . substr($digits, $pt) if 0 < $pt && $pt <= 21;
+    return $sign . '0.' . ('0' x -$pt) . $digits if -6 < $pt && $pt <= 0;
+    my $frac = 1 < $k ? '.' . substr($digits, 1) : '';
+    return $sign . substr($digits, 0, 1) . $frac . 'e' . (0 < $pt ? '+' : '-') . abs($pt - 1);
+}
+
+# The $p significant digits of $an nearest to it, and the decimal exponent of the first.
+sub _num_digits {
+    my ($an, $p) = @_;
+    my ($mant, $exp) = sprintf('%.' . ($p - 1) . 'e', $an) =~ /^(.*)e(.*)$/;
+    $mant =~ tr/0-9//cd;
+    return ($mant, 0 + $exp);
+}
+
+# Read with no radix character, so the locale cannot change it.
+sub _num_value {
+    my ($digits, $exp) = @_;
+    return 0 + ($digits . 'e' . ($exp - length($digits) + 1));
+}
+
+# The next decimal up with as many digits.
+sub _num_bump {
+    my ($digits, $exp) = @_;
+    my $i = length($digits) - 1;
+    $i-- while 0 <= $i && '9' eq substr($digits, $i, 1);
+    return ('1' . ('0' x (length($digits) - 1)), $exp + 1) if $i < 0;
+    return (substr($digits, 0, $i) . (substr($digits, $i, 1) + 1) . ('0' x (length($digits) - $i - 1)), $exp);
 }
 
 # Escape and quote a JSON string.
