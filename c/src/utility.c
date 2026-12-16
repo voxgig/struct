@@ -89,7 +89,7 @@ static int num_bump(char* digits, int p, int exp) {
    JavaScript's Number::toString lays them out. */
 static void doublestr(double v, char* buf) {
   if (!isfinite(v)) {
-    strcpy(buf, "null");
+    snprintf(buf, NUMSTR_CAP, "null");
     return;
   }
   if (floor(v) == v && fabs(v) < 1e15) {
