@@ -193,7 +193,10 @@ not.
 reference-stable nodes via the `indexmap` crate, `Value::Noval` vs `Value::Null`
 kept distinct. All 11 transform commands, all 19 validate checkers, all 4 select
 operators, the `Injection` state machine, and the `primary.check` SDK test pass
-(`cargo test` → 1187 corpus checks; `cargo clippy` clean).
+(`cargo test` → 1187 corpus checks; `cargo clippy` clean). `Value::Native`
+carries a runtime value that is not JSON data, such as an SDK's transport: as
+swift's `.native` does, it compares and clones by reference and reads as a
+function.
 
 \*\* Java, C++ and C#: full TS-canonical parity. Injection state machine,
 `SKIP`/`DELETE` sentinels, mode constants, all 11 transform commands
