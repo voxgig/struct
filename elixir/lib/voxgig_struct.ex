@@ -322,7 +322,7 @@ defmodule Voxgig.Struct do
 
   # The row moves only while it holds what was walked, under the owner
   # decided: a row another process changed meanwhile is decided and walked
-  # again.
+  # again, so writes without pause hold the move up until they pause.
   defp move(id, owner, new, target, stack, seen) do
     contents = hget(id)
     seen = reown(contents, new, stack, MapSet.put(seen, {id, new}))

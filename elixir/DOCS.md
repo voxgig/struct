@@ -73,8 +73,9 @@ Two calls let a helper process share a scope, and one keeps a handle:
 
 - `scope_token()` names the scopes open in this process.
 - `scope_join(token, fun)` runs `fun` in another process as part of those
-  scopes: what it allocates belongs to the innermost one, which frees it,
-  even if the helper is killed half way.
+  scopes: what it allocates belongs to the innermost one, which frees it
+  even if the helper is killed half way, but for the cases the limits below
+  list.
 - `keep(value)` keeps every row `value` reaches for the life of the VM.
 
 ```elixir
@@ -84,7 +85,7 @@ S.scope(fn ->
 end)
 ```
 
-Seven limits remain:
+Nine limits remain:
 
 - A joined helper must have finished, or been killed, before the scope it
   joined ends; one still running after that reads freed rows.
@@ -99,18 +100,29 @@ Seven limits remain:
   is freed early.
 - A helper that joins with a token whose scopes have ended allocates rows
   that are never freed.
+- A helper killed while it writes a value into an older node leaves the
+  rows it had already moved under that node's owner, and a write that finds
+  its row moved moves what it added even when another write has since
+  removed it. Nothing reaches those rows: they are freed with that owner's
+  scope, or never when the node is kept for good.
 - Rows that form a cycle move one at a time, so part of a cycle can be
   freed under a kept row: when a helper is killed while it writes the cycle
   into an older node, and when another process keeps the cycle as its scope
   ends.
-- A helper killed while it writes into a row that another process keeps at
-  the same moment can leave that row over rows its scope frees: the write
+- A helper killed while it writes into a row that another process moves
+  out of the scope at the same moment, by keeping it or by storing it into
+  an older node, can leave that row over rows its scope frees: the write
   lands before what it added has moved to the row's new owner.
 - Two processes that write one row from what each read before the other
   wrote lose one write, as any update made without a lock does, and a node
   the surviving write carries over from its stale read keeps its old owner:
-  if another process kept the row in between, that owner's scope frees the
-  node.
+  if another process moved the row out of that owner's scope in between,
+  that scope frees the node.
+- A move walks a row again whenever another process writes the row before
+  the move completes, so keeping or storing a row that another process
+  writes without pause waits until the writes pause: on OTP 25, keeping a
+  list of 10,000 nodes took from 0.8 to 13 seconds while another process
+  rewrote one of its elements in a loop.
 
 ### `nil`: undefined vs JSON null
 
