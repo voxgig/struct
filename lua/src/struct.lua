@@ -504,9 +504,81 @@ local function typify(value)
   return T_any
 end
 
--- A number as JavaScript's String(n) prints it: 2.0 is "2" and -0.0 is "0".
-local function numstr(n)
-  return tostring(math.tointeger(n) or n)
+-- A value as JavaScript's '' + v writes it, and a number as String(n) does, or with json as
+-- JSON.stringify does: the shortest digits that read back as it, laid out as Number::toString
+-- lays them out, with no radix character from the locale. An integer keeps its own digits.
+local numstr
+do
+  -- The p significant digits of av nearest to it, and the decimal exponent of the first.
+  local function num_digits(av, p)
+    local mant, exp = string.format("%." .. (p - 1) .. "e", av):match("^(.-)e(.*)$")
+    return (mant:gsub("%D", "")), tonumber(exp)
+  end
+
+  -- Read with no radix character, so the locale cannot change it.
+  local function num_value(digits, exp)
+    return tonumber(digits .. "e" .. (exp - #digits + 1))
+  end
+
+  -- The next decimal up with as many digits.
+  local function num_bump(digits, exp)
+    local i = #digits
+    while 0 < i and "9" == digits:sub(i, i) do
+      i = i - 1
+    end
+    if 0 == i then
+      return "1" .. string.rep("0", #digits - 1), exp + 1
+    end
+    local bumped = string.char(digits:byte(i) + 1)
+    return digits:sub(1, i - 1) .. bumped .. string.rep("0", #digits - i), exp
+  end
+
+  numstr = function(v, json)
+    if S_number ~= type(v) then
+      return tostring(v)
+    elseif "integer" == math.type(v) then
+      return string.format("%d", v)
+    elseif v ~= v then
+      return json and S_null or "NaN"
+    elseif math.huge == v or -math.huge == v then
+      return json and S_null or (0 < v and "Infinity" or "-Infinity")
+    end
+    if math.floor(v) == v and math.abs(v) < 1e15 then
+      return string.format("%d", v)
+    end
+    local av = math.abs(v)
+    local digits, exp
+    -- Fifteen digits identify one double and read back unchanged, except below the smallest
+    -- normal double, where the nearest decimal is not always the shortest. Where the nearest of
+    -- p digits misses an av on a power of two, the decimal above it can still read back.
+    for p = av < 2.2250738585072014e-308 and 1 or 15, 17 do
+      digits, exp = num_digits(av, p)
+      local r = num_value(digits, exp)
+      if r == av or 17 == p then
+        break
+      end
+      if r < av then
+        local up, upexp = num_bump(digits, exp)
+        if num_value(up, upexp) == av then
+          digits, exp = up, upexp
+          break
+        end
+      end
+    end
+    digits = digits:gsub("0+$", "")
+    local k = #digits
+    local n = exp + 1
+    local sign = v < 0 and "-" or ""
+    if k <= n and n <= 21 then
+      return sign .. digits .. string.rep("0", n - k)
+    elseif 0 < n and n <= 21 then
+      return sign .. digits:sub(1, n) .. "." .. digits:sub(n + 1)
+    elseif -6 < n and n <= 0 then
+      return sign .. "0." .. string.rep("0", -n) .. digits
+    end
+    local frac = 1 < k and "." .. digits:sub(2) or ""
+    return sign .. digits:sub(1, 1) .. frac .. (0 < n and "e+" or "e-") .. math.abs(n - 1)
+  end
 end
 
 -- A list key's index, or nil: an integral number, or a string as JavaScript's
@@ -626,7 +698,10 @@ local function strkey(key)
   end
 
   if type(key) == S_number then
-    return key % 1 == 0 and tostring(key) or tostring(math.floor(key))
+    if key ~= key then
+      return S_MT
+    end
+    return key % 1 == 0 and numstr(key) or numstr(math.floor(key))
   end
 
   return S_MT
@@ -1062,14 +1137,7 @@ stringify = function(val, maxlen, pretty)
       if obj == nil or obj == NULLMARK then
         return "null"
       elseif obj_type == S_number then
-        if obj ~= obj then
-          return "null"
-        end -- NaN
-        -- Use integer representation for whole numbers
-        if obj % 1 == 0 then
-          return string.format("%d", obj)
-        end
-        return tostring(obj)
+        return numstr(obj, true)
       elseif obj_type == S_boolean then
         return tostring(obj)
       elseif obj_type == S_function then
@@ -1170,76 +1238,6 @@ local function jsonify(val, flags)
     return '"' .. body .. '"'
   end
 
-  -- The p significant digits of av nearest to it, and the decimal exponent of the first.
-  local function num_digits(av, p)
-    local mant, exp = string.format("%." .. (p - 1) .. "e", av):match("^(.-)e(.*)$")
-    return (mant:gsub("%D", "")), tonumber(exp)
-  end
-
-  -- Read with no radix character, so the locale cannot change it.
-  local function num_value(digits, exp)
-    return tonumber(digits .. "e" .. (exp - #digits + 1))
-  end
-
-  -- The next decimal up with as many digits.
-  local function num_bump(digits, exp)
-    local i = #digits
-    while 0 < i and "9" == digits:sub(i, i) do
-      i = i - 1
-    end
-    if 0 == i then
-      return "1" .. string.rep("0", #digits - 1), exp + 1
-    end
-    local bumped = string.char(digits:byte(i) + 1)
-    return digits:sub(1, i - 1) .. bumped .. string.rep("0", #digits - i), exp
-  end
-
-  -- JSON.stringify's text for a number: the shortest digits that read back as v, laid out as
-  -- JavaScript's Number::toString lays them out. An integer keeps its own digits.
-  local function jsonnum(v)
-    if "integer" == math.type(v) then
-      return string.format("%d", v)
-    end
-    if v ~= v or math.huge == v or -math.huge == v then
-      return S_null
-    end
-    if math.floor(v) == v and math.abs(v) < 1e15 then
-      return string.format("%d", v)
-    end
-    local av = math.abs(v)
-    local digits, exp
-    -- Fifteen digits identify one double and read back unchanged, except below the smallest
-    -- normal double, where the nearest decimal is not always the shortest. Where the nearest of
-    -- p digits misses an av on a power of two, the decimal above it can still read back.
-    for p = av < 2.2250738585072014e-308 and 1 or 15, 17 do
-      digits, exp = num_digits(av, p)
-      local r = num_value(digits, exp)
-      if r == av or 17 == p then
-        break
-      end
-      if r < av then
-        local up, upexp = num_bump(digits, exp)
-        if num_value(up, upexp) == av then
-          digits, exp = up, upexp
-          break
-        end
-      end
-    end
-    digits = digits:gsub("0+$", "")
-    local k = #digits
-    local n = exp + 1
-    local sign = v < 0 and "-" or ""
-    if k <= n and n <= 21 then
-      return sign .. digits .. string.rep("0", n - k)
-    elseif 0 < n and n <= 21 then
-      return sign .. digits:sub(1, n) .. "." .. digits:sub(n + 1)
-    elseif -6 < n and n <= 0 then
-      return sign .. "0." .. string.rep("0", -n) .. digits
-    end
-    local frac = 1 < k and "." .. digits:sub(2) or ""
-    return sign .. digits:sub(1, 1) .. frac .. (0 < n and "e+" or "e-") .. math.abs(n - 1)
-  end
-
   local str = S_null
 
   if val ~= nil then
@@ -1254,7 +1252,7 @@ local function jsonify(val, flags)
         elseif type(v) == S_boolean then
           return tostring(v)
         elseif type(v) == S_number then
-          return jsonnum(v)
+          return numstr(v, true)
         elseif type(v) == S_string then
           return quote(v)
         elseif type(v) == S_function then
@@ -1386,7 +1384,7 @@ local function pathify(val, startin, endin)
       for _, p in ipairs(filtered) do
         if type(p) == S_number then
           -- Floor number and convert to string
-          table.insert(mapped, S_MT .. tostring(math.floor(p)))
+          table.insert(mapped, numstr(math.floor(p)))
         else
           -- Replace dots with S_MT for strings
           local replacedP = string.gsub(p, "%.", S_MT)
@@ -2686,34 +2684,88 @@ local function transform_REF(inj, _val, _ref, store)
   return SKIP
 end
 
+-- JavaScript's Number(v) for a number or text, or nil where it gives NaN. Text is read whole,
+-- with no radix character, so "1,5" is NaN in every locale.
+local function jsnumber(v)
+  if S_number == type(v) then
+    return v
+  elseif S_string ~= type(v) then
+    return nil
+  end
+  local s = v:match("^[ \t\n\v\f\r]*(.-)[ \t\n\v\f\r]*$")
+  if S_MT == s then
+    return 0
+  end
+  local base, digits = s:match("^0([xXoObB])([0-9A-Fa-f]+)$")
+  if nil ~= base then
+    base = base:lower()
+    if "o" == base and digits:find("[^0-7]") or "b" == base and digits:find("[^01]") then
+      return nil
+    elseif "o" == base then
+      digits = digits:gsub("%d", function(c)
+        local d = c:byte() - 48
+        return (d >> 2) .. (d >> 1 & 1) .. (d & 1)
+      end)
+    end
+    if "x" ~= base then
+      digits = string.rep("0", -#digits % 4) .. digits
+      digits = digits:gsub("....", function(q)
+        return string.format("%x", tonumber(q, 2))
+      end)
+    end
+    local n = tonumber("0x" .. digits .. "p0")
+    return math.tointeger(n) or n
+  end
+  local sign, body = s:match("^([+-]?)(.*)$")
+  if "Infinity" == body then
+    return "-" == sign and -math.huge or math.huge
+  end
+  local int, dot, frac, rest = body:match("^(%d*)(%.?)(%d*)(.*)$")
+  if S_MT == int .. frac then
+    return nil
+  end
+  local exp = 0
+  if S_MT ~= rest then
+    local esign, edigits = rest:match("^[eE]([+-]?)(%d+)$")
+    if nil == edigits then
+      return nil
+    end
+    edigits = edigits:match("^0*(%d*)$")
+    exp = 9 < #edigits and 999999999 or (tonumber(edigits) or 0)
+    exp = "-" == esign and -exp or exp
+  end
+  local n = tonumber(sign .. int .. frac .. "e" .. (exp - #frac))
+  return (S_MT == dot .. rest) and math.tointeger(n) or n
+end
+
 -- Named formatters for transform_FORMAT.
 local FORMATTER = {
   identity = function(_k, v)
     return v
   end,
   upper = function(_k, v)
-    return isnode(v) and v or string.upper(tostring(v))
+    return isnode(v) and v or string.upper(numstr(v))
   end,
   lower = function(_k, v)
-    return isnode(v) and v or string.lower(tostring(v))
+    return isnode(v) and v or string.lower(numstr(v))
   end,
   string = function(_k, v)
-    return isnode(v) and v or tostring(v)
+    return isnode(v) and v or numstr(v)
   end,
   number = function(_k, v)
     if isnode(v) then
       return v
     end
-    local n = tonumber(v)
+    local n = jsnumber(v)
     return (n == nil or n ~= n) and 0 or n
   end,
   integer = function(_k, v)
     if isnode(v) then
       return v
     end
-    local n = tonumber(v)
-    if n == nil or n ~= n then
-      n = 0
+    local n = jsnumber(v)
+    if n == nil or n ~= n or math.huge == n or -math.huge == n then
+      return 0
     end
     return math.floor(n)
   end,
@@ -2722,7 +2774,7 @@ local FORMATTER = {
       local parts = {}
       for _, item in ipairs(items(v)) do
         local val = item[2]
-        table.insert(parts, isnode(val) and "" or tostring(val))
+        table.insert(parts, isnode(val) and "" or numstr(val))
       end
       return table.concat(parts)
     end
@@ -2756,7 +2808,7 @@ local function transform_FORMAT(inj, _val, _ref, store)
   local formatter = (0 < (T_function & typify(name))) and name or getprop(FORMATTER, name)
 
   if NONE == formatter then
-    table.insert(inj.errs, "$FORMAT: unknown format: " .. tostring(name) .. ".")
+    table.insert(inj.errs, "$FORMAT: unknown format: " .. numstr(name) .. ".")
     return NONE
   end
 
@@ -3570,7 +3622,7 @@ _validation = function(pval, key, parent, inj)
       local pathmsg = 1 < size(inj.path) and ("at field " .. pathify(inj.path, 1) .. S_VIZ) or S_MT
       table.insert(
         inj.errs,
-        "Value " .. pathmsg .. tostring(cval) .. " should equal " .. tostring(pval) .. "."
+        "Value " .. pathmsg .. numstr(cval) .. " should equal " .. numstr(pval) .. "."
       )
     end
   else
@@ -4153,7 +4205,7 @@ local function select_CMP(inj, val, ref, store)
       pass = true
     elseif "$LIKE" == ref then
       if re_test then
-        if re_test(tostring(term), stringify(point)) then pass = true end
+        if re_test(numstr(term), stringify(point)) then pass = true end
       else
         if stringify(point):match(term) then pass = true end
       end
@@ -4630,7 +4682,7 @@ _injectstr = function(val, store, inj)
         end
         return islist(found) and "[...]" or "{...}"
       else
-        return tostring(found)
+        return numstr(found, true)
       end
     end)
 
@@ -4657,15 +4709,6 @@ iscondensed = function(val)
     and islist(val[S_condsym])
     and islist(val[S_condnode])
     and type(val[S_condroot]) == S_number
-end
-
--- One key per number value, as joining a JS number gives: -0 is 0.
-local function condenseNumKey(n)
-  local f = n + 0.0
-  if 0 == f then
-    return "0"
-  end
-  return string.format("%.17g", f)
 end
 
 -- Condense any JSON-shaped node. Pure: the same input always produces a
@@ -4708,7 +4751,7 @@ local function condense(val)
     local enckey
     if CONDENSE_NUM == enc[1] then
       -- Numbers key by value, as a JS join spells them: 1 and 1.0 share a node.
-      enckey = CONDENSE_NUM .. "," .. condenseNumKey(enc[2])
+      enckey = CONDENSE_NUM .. "," .. numstr(enc[2])
     else
       enckey = table.concat(enc, ",")
     end

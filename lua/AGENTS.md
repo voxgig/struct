@@ -25,6 +25,7 @@ lua/
     ├── omni.lua            # resolves the voxgig/omni checkout (the corpus runner)
     ├── struct_test.lua     # busted suite (corpus-driven)
     ├── regex_test.lua      # regex unit tests
+    ├── locale_test.lua     # number text under a decimal-comma locale
     ├── regex_pathological.lua  # cross-port pathological-input panel
     └── walk_bench.lua      # walk() benchmark (gated on WALK_BENCH=1)
 ```
