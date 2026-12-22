@@ -356,7 +356,7 @@ pub fn size(val: JsonValue) i64 {
         .object => |o| @intCast(o.count()),
         .string => |s| @intCast(s.len),
         .integer => |i| i,
-        .float => |f| @intFromFloat(@floor(f)),
+        .float => |f| wholeToI64(@floor(f)),
         .bool => |b| if (b) @as(i64, 1) else @as(i64, 0),
         .null => 0,
         .number_string => 0,
@@ -371,16 +371,27 @@ pub fn strkey(allocator: Allocator, key: JsonValue) ![]const u8 {
     return switch (key) {
         .string => |s| s,
         .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
-        .float => |f| try std.fmt.allocPrint(allocator, "{d}", .{@as(i64, @intFromFloat(f))}),
+        .float => |f| if (std.math.isNan(f)) S_MT else try numtext(allocator, .{ .float = @floor(f) }),
         else => S_MT,
     };
 }
 
-// The string String(n) prints for a number, as a map key or a path part.
+// A whole float as an i64, saturating past either end, as listkey does; NaN is 0.
+fn wholeToI64(f: f64) i64 {
+    if (std.math.isNan(f)) return 0;
+    if (9223372036854775808.0 <= f) return std.math.maxInt(i64);
+    if (f < -9223372036854775808.0) return std.math.minInt(i64);
+    return @intFromFloat(f);
+}
+
+// The string String(n) prints for a number, as a map key or a path part, but
+// with no exponent: a float that is not a small integer is in Zig's decimal form.
 fn numtext(allocator: Allocator, n: JsonValue) ![]const u8 {
     return switch (n) {
         .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
         .float => |f| blk: {
+            if (std.math.isNan(f)) break :blk "NaN";
+            if (std.math.isInf(f)) break :blk if (0 < f) "Infinity" else "-Infinity";
             if (f == @trunc(f) and -9.0e15 < f and f < 9.0e15) {
                 break :blk try std.fmt.allocPrint(allocator, "{d}", .{@as(i64, @intFromFloat(f))});
             }
@@ -685,15 +696,12 @@ pub fn jt(allocator: Allocator, v: []const JsonValue) !JsonValue {
 
 // Delete a property from a map or remove an element from a list.
 pub fn delprop(allocator: Allocator, parent: JsonValue, key: JsonValue) !JsonValue {
-    _ = allocator;
     if (!iskey(key)) return parent;
     if (iscondensed(parent)) return error.CondensedImmutable;
 
     if (parent == .object) {
         var obj = parent.object;
-        var buf: [20]u8 = undefined;
-        const ks = keyStr(&buf, key);
-        _ = obj.fetchOrderedRemove(ks);
+        _ = obj.fetchOrderedRemove(try strkey(allocator, key));
         return JsonValue{ .object = obj };
     }
 
@@ -744,16 +752,6 @@ pub fn setprop(allocator: Allocator, parent: JsonValue, key: JsonValue, newval: 
     }
 
     return parent;
-}
-
-// Convert key to string without allocation, using a stack buffer.
-fn keyStr(buf: *[20]u8, key: JsonValue) []const u8 {
-    return switch (key) {
-        .string => |s| s,
-        .integer => |i| std.fmt.bufPrint(buf, "{d}", .{i}) catch S_MT,
-        .float => |f| std.fmt.bufPrint(buf, "{d}", .{@as(i64, @intFromFloat(f))}) catch S_MT,
-        else => S_MT,
-    };
 }
 
 // Escape regex special characters.
@@ -1155,6 +1153,12 @@ fn writeJsonFloat(writer: anytype, f: f64) !void {
     }
 }
 
+fn jsonFloatText(allocator: Allocator, f: f64) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    try writeJsonFloat(&out.writer, f);
+    return out.written();
+}
+
 // Compact JSON serialization (no whitespace) for partial injection stringification.
 pub fn jsonifyCompact(allocator: Allocator, val: JsonValue) ![]const u8 {
     var result: std.Io.Writer.Allocating = .init(allocator);
@@ -1240,12 +1244,7 @@ fn stringifyColorInner(allocator: Allocator, val: JsonValue, depth: usize) ![]co
         .bool => |b| if (b) "true" else "false",
         .string => |s| s,
         .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
-        .float => |f| blk: {
-            if (f == @trunc(f) and !std.math.isNan(f) and !std.math.isInf(f)) {
-                break :blk try std.fmt.allocPrint(allocator, "{d}", .{@as(i64, @intFromFloat(f))});
-            }
-            break :blk try std.fmt.allocPrint(allocator, "{d}", .{f});
-        },
+        .float => |f| try jsonFloatText(allocator, f),
         .array => |arr| blk: {
             var result = std.array_list.Managed(u8).init(allocator);
             try result.appendSlice(open_color);
@@ -1295,12 +1294,7 @@ fn stringifyInner(allocator: Allocator, val: JsonValue) ![]const u8 {
         .bool => |b| if (b) "true" else "false",
         .string => |s| s,
         .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
-        .float => |f| {
-            if (f == @trunc(f) and !std.math.isNan(f) and !std.math.isInf(f)) {
-                return try std.fmt.allocPrint(allocator, "{d}", .{@as(i64, @intFromFloat(f))});
-            }
-            return try std.fmt.allocPrint(allocator, "{d}", .{f});
-        },
+        .float => |f| try jsonFloatText(allocator, f),
         .array => |arr| {
             var result = std.array_list.Managed(u8).init(allocator);
             try result.append('[');
@@ -1354,7 +1348,7 @@ pub fn pathify(allocator: Allocator, val: JsonValue, from: usize, end: usize) ![
             switch (item) {
                 .string => |s| try path.?.append(s),
                 .integer => |i| try path.?.append(try std.fmt.allocPrint(allocator, "{d}", .{i})),
-                .float => |f| try path.?.append(try std.fmt.allocPrint(allocator, "{d}", .{@as(i64, @intFromFloat(f))})),
+                .float => |f| try path.?.append(try numtext(allocator, .{ .float = @floor(f) })),
                 else => {},
             }
         }
@@ -1363,8 +1357,8 @@ pub fn pathify(allocator: Allocator, val: JsonValue, from: usize, end: usize) ![
         try path.?.append(val.string);
     } else if (val == .integer or val == .float) {
         path = std.array_list.Managed([]const u8).init(allocator);
-        const num: i64 = if (val == .integer) val.integer else @intFromFloat(@floor(val.float));
-        try path.?.append(try std.fmt.allocPrint(allocator, "{d}", .{num}));
+        const num: JsonValue = if (val == .integer) val else .{ .float = @floor(val.float) };
+        try path.?.append(try numtext(allocator, num));
     }
 
     if (path) |p| {
@@ -1419,6 +1413,7 @@ pub fn sliceMut(allocator: Allocator, val: JsonValue, start_in: ?i64, end_in: ?i
     if (val != .string and val != .array and val != .object) {
         if (val == .integer or val == .float) {
             const f: f64 = if (val == .integer) @floatFromInt(val.integer) else val.float;
+            if (std.math.isNan(f)) return val;
             var lo: f64 = -std.math.floatMax(f64);
             var hi: f64 = std.math.floatMax(f64);
             if (start_in) |s| {
@@ -1428,8 +1423,7 @@ pub fn sliceMut(allocator: Allocator, val: JsonValue, start_in: ?i64, end_in: ?i
                 hi = @floatFromInt(e - 1);
             }
             const clamped = @min(@max(f, lo), hi);
-            // Return as integer if the original was integer
-            if (clamped == @trunc(clamped)) {
+            if (clamped == @trunc(clamped) and -9.0e18 < clamped and clamped < 9.0e18) {
                 return JsonValue{ .integer = @intFromFloat(clamped) };
             }
             return JsonValue{ .float = clamped };
@@ -4119,8 +4113,7 @@ fn fmtStr(allocator: Allocator, val: JsonValue) ![]const u8 {
         .null => "null",
         .bool => |b| if (b) "true" else "false",
         .string => |s| s,
-        .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
-        .float => |f| try std.fmt.allocPrint(allocator, "{d}", .{f}),
+        .integer, .float => try numtext(allocator, val),
         else => "",
     };
 }
@@ -4147,10 +4140,11 @@ fn fmtNumber(allocator: Allocator, val: JsonValue) !JsonValue {
     _ = allocator;
     return switch (val) {
         .integer => val,
-        .float => val,
+        .float => |f| if (std.math.isNan(f)) JsonValue{ .integer = 0 } else val,
         .string => |s| {
             if (std.fmt.parseFloat(f64, s)) |f| {
-                if (f == @trunc(f)) return JsonValue{ .integer = @intFromFloat(f) };
+                if (std.math.isNan(f)) return JsonValue{ .integer = 0 };
+                if (f == @trunc(f) and -9.0e18 < f and f < 9.0e18) return JsonValue{ .integer = @intFromFloat(f) };
                 return JsonValue{ .float = f };
             } else |_| return JsonValue{ .integer = 0 };
         },
@@ -4158,16 +4152,21 @@ fn fmtNumber(allocator: Allocator, val: JsonValue) !JsonValue {
     };
 }
 
+// `n | 0` is 0 for NaN and the infinities. This port truncates to an i64
+// rather than wrapping to 32 bits, and past an i64 keeps the whole float.
+fn fmtTrunc(f: f64) JsonValue {
+    if (!std.math.isFinite(f)) return .{ .integer = 0 };
+    const t = @trunc(f);
+    if (-9.0e18 < t and t < 9.0e18) return .{ .integer = @intFromFloat(t) };
+    return .{ .float = t };
+}
+
 fn fmtInteger(allocator: Allocator, val: JsonValue) !JsonValue {
     _ = allocator;
     return switch (val) {
         .integer => val,
-        .float => |f| JsonValue{ .integer = @intFromFloat(@trunc(f)) },
-        .string => |s| {
-            if (std.fmt.parseFloat(f64, s)) |f| {
-                return JsonValue{ .integer = @intFromFloat(@trunc(f)) };
-            } else |_| return JsonValue{ .integer = 0 };
-        },
+        .float => |f| fmtTrunc(f),
+        .string => |s| if (std.fmt.parseFloat(f64, s)) |f| fmtTrunc(f) else |_| JsonValue{ .integer = 0 },
         else => JsonValue{ .integer = 0 },
     };
 }

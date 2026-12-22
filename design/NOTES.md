@@ -52,9 +52,8 @@
     where TypeScript gives `xnull`.
   - Ruby's `getpath(store, ['x', ''])` without injection options returns the
     store; Haskell's `jm('', v)` drops the empty key; Swift's `setpath`
-    returns nothing for a numeric path; Zig's `delprop` panics on a NaN map
-    key; PHP answers `[]` for some empty-map data where TypeScript answers
-    `{}`.
+    returns nothing for a numeric path; PHP answers `[]` for some empty-map
+    data where TypeScript answers `{}`.
   - A missing top-level value: Python and Ruby read it as null, so a
     top-level `$NOF`, `$ALL`, `$LEN` or `$RANGE` with a spec reports the spec
     where TypeScript reports the type. A field behaves the same everywhere.
