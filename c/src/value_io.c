@@ -8,6 +8,7 @@
 #include "voxgig_struct.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -333,8 +334,16 @@ static voxgig_value* jp_number(jp* p) {
   }
   memcpy(tmp, p->src + start, n);
   tmp[n] = '\0';
-  voxgig_value* num = !has_dot && !has_exp ? voxgig_new_int((int64_t)strtoll(tmp, NULL, 10))
-                                           : voxgig_new_double(voxgig_strtod(tmp, NULL));
+  voxgig_value* num = NULL;
+  if (!has_dot && !has_exp) {
+    errno = 0;
+    long long ll = strtoll(tmp, NULL, 10);
+    /* strtoll clamps an integer outside int64, which reads as a double instead. */
+    if (ERANGE != errno)
+      num = voxgig_new_int((int64_t)ll);
+  }
+  if (!num)
+    num = voxgig_new_double(voxgig_strtod(tmp, NULL));
   if (tmp != stack)
     free(tmp);
   return num;

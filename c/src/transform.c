@@ -8,8 +8,8 @@
 
 #include "voxgig_struct.h"
 
-#include <ctype.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +22,15 @@ voxgig_value* voxgig_inject_str_v(const char* val, size_t vlen, voxgig_value* st
 double voxgig_strtod(const char* s, char** end);
 
 /* Local helpers */
+
+/* Case changes touch ASCII letters only, so no locale can change a byte above 0x7F. */
+static char ascii_upper(char c) {
+  return 'a' <= c && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+}
+static char ascii_lower(char c) {
+  return 'A' <= c && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+}
+
 static char* xstrdup_t(const char* s) {
   if (!s)
     s = "";
@@ -825,7 +834,7 @@ static voxgig_value* formatter_upper(voxgig_value* k, voxgig_value* v, voxgig_va
     return v ? voxgig_retain(v) : voxgig_new_undef();
   char* s = voxgig_stringify(v, -1);
   for (char* p = s; *p; p++)
-    *p = (char)toupper((unsigned char)*p);
+    *p = ascii_upper(*p);
   voxgig_value* out = voxgig_new_string(s);
   free(s);
   return out;
@@ -840,7 +849,7 @@ static voxgig_value* formatter_lower(voxgig_value* k, voxgig_value* v, voxgig_va
     return v ? voxgig_retain(v) : voxgig_new_undef();
   char* s = voxgig_stringify(v, -1);
   for (char* p = s; *p; p++)
-    *p = (char)tolower((unsigned char)*p);
+    *p = ascii_lower(*p);
   voxgig_value* out = voxgig_new_string(s);
   free(s);
   return out;
@@ -858,6 +867,104 @@ static voxgig_value* formatter_string(voxgig_value* k, voxgig_value* v, voxgig_v
   free(s);
   return out;
 }
+static bool num_space(char c) {
+  return ' ' == c || ('\t' <= c && c <= '\r');
+}
+
+static int num_digit_value(char c) {
+  if ('0' <= c && c <= '9')
+    return c - '0';
+  c = (char)(c | 0x20);
+  return 'a' <= c && c <= 'f' ? c - 'a' + 10 : 16;
+}
+
+/* An unsigned integer in base 2 or 8, as the hexadecimal text strtod rounds correctly. */
+static double num_radix(const char* p, const char* e, size_t bits) {
+  size_t nd = (size_t)(e - p);
+  size_t nbits = nd * bits;
+  size_t nhex = (nbits + 3) / 4;
+  char* hex = (char*)malloc(nhex + 3);
+  if (!hex) {
+    fprintf(stderr, "voxgig-struct: out of memory\n");
+    abort();
+  }
+  hex[0] = '0';
+  hex[1] = 'x';
+  for (size_t h = 0; h < nhex; h++) {
+    int v = 0;
+    for (size_t k = 0; k < 4; k++) {
+      size_t bit = h * 4 + k;
+      if (bit < nbits && 1 & ((p[nd - 1 - bit / bits] - '0') >> (bit % bits)))
+        v |= 1 << k;
+    }
+    hex[1 + nhex - h] = "0123456789abcdef"[v];
+  }
+  hex[2 + nhex] = '\0';
+  double d = voxgig_strtod(hex, NULL);
+  free(hex);
+  return d;
+}
+
+/* Number(s) as JavaScript reads text: the whole of it, less ASCII whitespace, as a decimal,
+   Infinity, or an unsigned 0x, 0o or 0b integer, and 0 when nothing is left. NaN otherwise,
+   for inf and nan too. */
+static double js_number(const char* s) {
+  const char* p = s;
+  while (num_space(*p))
+    p++;
+  const char* e = p + strlen(p);
+  while (p < e && num_space(e[-1]))
+    e--;
+  if (p == e)
+    return 0.0;
+  char r = (char)(p[1] | 0x20);
+  size_t bits = '0' != p[0] || e - p < 3 ? 0 : 'x' == r ? 4 : 'o' == r ? 3 : 'b' == r ? 1 : 0;
+  if (0 < bits) {
+    for (const char* q = p + 2; q < e; q++) {
+      if ((1 << bits) <= num_digit_value(*q))
+        return NAN;
+    }
+    return 4 == bits ? voxgig_strtod(p, NULL) : num_radix(p + 2, e, bits);
+  }
+  const char* q = p;
+  bool neg = '-' == *q;
+  if ('+' == *q || '-' == *q)
+    q++;
+  if (8 == e - q && 0 == memcmp(q, "Infinity", 8))
+    return neg ? -INFINITY : INFINITY;
+  size_t nd = 0;
+  for (; q < e && '0' <= *q && *q <= '9'; q++)
+    nd++;
+  if (q < e && '.' == *q) {
+    for (q++; q < e && '0' <= *q && *q <= '9'; q++)
+      nd++;
+  }
+  if (0 == nd)
+    return NAN;
+  if (q < e && 'e' == (*q | 0x20)) {
+    q++;
+    if (q < e && ('+' == *q || '-' == *q))
+      q++;
+    const char* x = q;
+    while (q < e && '0' <= *q && *q <= '9')
+      q++;
+    if (x == q)
+      return NAN;
+  }
+  return q == e ? voxgig_strtod(p, NULL) : NAN;
+}
+
+/* n | 0: NaN and the infinities are 0, and the rest is truncated and wrapped to 32 bits. */
+static int32_t js_int32(double d) {
+  if (!isfinite(d))
+    return 0;
+  double m = fmod(trunc(d), 4294967296.0);
+  if (m < 0)
+    m += 4294967296.0;
+  uint32_t u = (uint32_t)m;
+  return u < 0x80000000u ? (int32_t)u : (int32_t)(u - 0x80000000u) - 0x7FFFFFFF - 1;
+}
+
 static voxgig_value* formatter_number(voxgig_value* k, voxgig_value* v, voxgig_value* parent,
                                       voxgig_value* path, void* ud) {
   (void)k;
@@ -867,17 +974,13 @@ static voxgig_value* formatter_number(voxgig_value* k, voxgig_value* v, voxgig_v
   if (voxgig_is_node(v))
     return v ? voxgig_retain(v) : voxgig_new_undef();
   if (voxgig_is_number(v))
-    return voxgig_retain(v);
-  if (voxgig_is_string(v)) {
-    char* end = NULL;
-    double d = voxgig_strtod(voxgig_as_string(v), &end);
-    if (end && *end == '\0') {
-      if (d == floor(d))
-        return voxgig_new_int((int64_t)d);
-      return voxgig_new_double(d);
-    }
-  }
-  return voxgig_new_int(0);
+    return isnan(voxgig_as_double(v)) ? voxgig_new_int(0) : voxgig_retain(v);
+  double d = voxgig_is_string(v) ? js_number(voxgig_as_string(v)) : 0.0;
+  if (isnan(d))
+    return voxgig_new_int(0);
+  if (d == floor(d) && -9223372036854775808.0 <= d && d < 9223372036854775808.0)
+    return voxgig_new_int((int64_t)d);
+  return voxgig_new_double(d);
 }
 static voxgig_value* formatter_integer(voxgig_value* k, voxgig_value* v, voxgig_value* parent,
                                        voxgig_value* path, void* ud) {
@@ -887,16 +990,10 @@ static voxgig_value* formatter_integer(voxgig_value* k, voxgig_value* v, voxgig_
   (void)ud;
   if (voxgig_is_node(v))
     return v ? voxgig_retain(v) : voxgig_new_undef();
-  int32_t i = 0;
-  if (voxgig_is_number(v))
-    i = (int32_t)voxgig_as_int(v);
-  else if (voxgig_is_string(v)) {
-    char* end = NULL;
-    double d = voxgig_strtod(voxgig_as_string(v), &end);
-    if (end && *end == '\0')
-      i = (int32_t)d;
-  }
-  return voxgig_new_int((int64_t)i);
+  double d = voxgig_is_number(v)   ? voxgig_as_double(v)
+             : voxgig_is_string(v) ? js_number(voxgig_as_string(v))
+                                   : 0.0;
+  return voxgig_new_int((int64_t)js_int32(d));
 }
 static voxgig_value* formatter_concat(voxgig_value* k, voxgig_value* v, voxgig_value* parent,
                                       voxgig_value* path, void* ud) {
@@ -1150,7 +1247,7 @@ static voxgig_value* va_TYPE(voxgig_injection* inj, voxgig_value* val, const cha
   if (cp >= sizeof(tname))
     cp = sizeof(tname) - 1;
   for (size_t i = 0; i < cp; i++)
-    tname[i] = (char)tolower((unsigned char)ref[1 + i]);
+    tname[i] = ascii_lower(ref[1 + i]);
   tname[cp] = '\0';
   int typev = typename_to_bit(tname);
   /* $NIL is absent or null. */
@@ -2835,7 +2932,7 @@ static voxgig_regex* R_CHECKER_NAME_re(void) {
 static char* _upper(const char* s) {
   char* out = xstrdup_t(s);
   for (char* c = out; *c; c++)
-    *c = (char)toupper((unsigned char)*c);
+    *c = ascii_upper(*c);
   return out;
 }
 

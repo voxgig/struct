@@ -9,6 +9,7 @@
 #define VOXGIG_STRUCT_VALUE_IO_HPP
 
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -213,7 +214,11 @@ inline Value parse_number(State& p) {
   }
   std::string tok = p.src.substr(start, p.pos - start);
   if (!has_dot && !has_exp) {
-    return Value(static_cast<int64_t>(std::strtoll(tok.c_str(), nullptr, 10)));
+    errno = 0;
+    long long ll = std::strtoll(tok.c_str(), nullptr, 10);
+    // strtoll clamps an integer outside int64, which reads as a double instead.
+    if (ERANGE != errno)
+      return Value(static_cast<int64_t>(ll));
   }
   return Value(_strtod_c(tok.c_str(), nullptr));
 }

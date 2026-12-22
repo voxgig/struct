@@ -22,23 +22,44 @@ using namespace voxgig::structlib;
     }                                                                                              \
   } while (0)
 
-// A locale whose decimal point is a comma: the system's de_DE.UTF-8, or one built by localedef
-// from glibc's locale sources into a temporary folder, named in dir for removal.
-static bool comma_locale(std::string& dir) {
-  if (!std::setlocale(LC_ALL, "de_DE.UTF-8") &&
-      0 == access("/usr/share/i18n/locales/de_DE", R_OK)) {
-    char tmp[] = "/tmp/voxgig-locale-XXXXXX";
-    if (!mkdtemp(tmp))
-      return false;
-    dir = tmp;
-    // localedef exits 1 when it has only warned, so setlocale decides.
-    if (std::system(
-            ("localedef -i de_DE -f UTF-8 " + dir + "/de_DE.UTF-8 >/dev/null 2>&1").c_str())) {
-    }
-    setenv("LOCPATH", dir.c_str(), 1);
-    std::setlocale(LC_ALL, "de_DE.UTF-8");
+// A locale, the system's or one built by localedef from glibc's locale sources into a
+// temporary folder, named in dir for removal.
+static bool use_locale(const std::string& name, const std::string& source,
+                       const std::string& charmap, std::string& dir) {
+  dir.clear();
+  if (std::setlocale(LC_ALL, name.c_str()))
+    return true;
+  if (0 != access(("/usr/share/i18n/locales/" + source).c_str(), R_OK))
+    return false;
+  char tmp[] = "/tmp/voxgig-locale-XXXXXX";
+  if (!mkdtemp(tmp))
+    return false;
+  dir = tmp;
+  // localedef exits 1 when it has only warned, so setlocale decides.
+  if (std::system(("localedef -i " + source + " -f " + charmap + " " + dir + "/" + name +
+                   " >/dev/null 2>&1")
+                      .c_str())) {
   }
-  return 0 == std::strcmp(",", std::localeconv()->decimal_point);
+  setenv("LOCPATH", dir.c_str(), 1);
+  return nullptr != std::setlocale(LC_ALL, name.c_str());
+}
+
+static void drop_locale(const std::string& dir) {
+  std::setlocale(LC_ALL, "C");
+  unsetenv("LOCPATH");
+  if (!dir.empty() && std::system(("rm -rf " + dir).c_str())) {
+  }
+}
+
+// A locale whose decimal point is a comma.
+static bool comma_locale(std::string& dir) {
+  return use_locale("de_DE.UTF-8", "de_DE", "UTF-8", dir) &&
+         0 == std::strcmp(",", std::localeconv()->decimal_point);
+}
+
+// $FORMAT name applied to one value.
+static Value format_one(const char* name, const Value& v) {
+  return transform(Value::undef(), jt({Value("`$FORMAT`"), Value(name), v}));
 }
 
 int main() {
@@ -60,9 +81,71 @@ int main() {
                             parse_json("[\"`$FORMAT`\",\"string\",[0.5,53.3498053,1.5e-7]]")),
                   0) == "[\"0.5\",\"53.3498053\",\"1.5e-7\"]");
   }
-  std::setlocale(LC_ALL, "C");
-  if (!locdir.empty() && std::system(("rm -rf " + locdir).c_str())) {
+  drop_locale(locdir);
+
+  // Case changes and escurl read ASCII only, whatever LC_CTYPE says of a byte above 0x7F.
+  if (!use_locale("de_DE.ISO-8859-1", "de_DE", "ISO-8859-1", locdir)) {
+    std::cout << "SKIP: ctype checks: no de_DE.ISO-8859-1 locale, and localedef could not build "
+                 "one\n";
+  } else {
+    CHECK(format_one("lower", Value("\303\204B")).as_string() == "\303\204b");
+    CHECK(format_one("upper", Value("\342\202\254b")).as_string() == "\342\202\254B");
+    CHECK(escurl(Value("\303\252")) == "%C3%AA");
   }
+  drop_locale(locdir);
+
+  // Text is read as Number() reads it, and an integer past int64 as the double JSON.parse gives.
+  struct Reading {
+    const char* text;
+    double number;
+    double integer;
+  };
+  const Reading readings[] = {
+      {"1,5", 0, 0},
+      {"7 ", 7, 7},
+      {"\t-2.5e1\n", -25, -25},
+      {"-1.9", -1.9, -1},
+      {"inf", 0, 0},
+      {"nan", 0, 0},
+      {"infinity", 0, 0},
+      {"Infinity", HUGE_VAL, 0},
+      {" -Infinity", -HUGE_VAL, 0},
+      {"1e400", HUGE_VAL, 0},
+      {"0x1F", 31, 31},
+      {"0o17", 15, 15},
+      {"0b101", 5, 5},
+      {"-0x10", 0, 0},
+      {"0x", 0, 0},
+      {"0b2", 0, 0},
+      {"0x1p3", 0, 0},
+      {"1e", 0, 0},
+      {"1_0", 0, 0},
+      {"", 0, 0},
+      {" ", 0, 0},
+      {".5", 0.5, 0},
+      {"5.", 5, 5},
+      {".", 0, 0},
+      {"2147483648", 2147483648.0, 2147483648.0},
+      {"1e19", 1e19, 1e19},
+      {"-1e19", -1e19, -1e19},
+  };
+  for (const auto& row : readings) {
+    const Value num = format_one("number", Value(row.text));
+    const Value whole = format_one("integer", Value(row.text));
+    if (!num.is_number() || row.number != num.as_double() || !whole.is_number() ||
+        row.integer != whole.as_double()) {
+      std::cerr << "FAIL: $FORMAT of \"" << row.text << "\": " << jsonify(num, 0) << ", "
+                << jsonify(whole, 0) << "\n";
+      ok = false;
+    }
+  }
+  CHECK(0 == format_one("integer", Value(HUGE_VAL)).as_int());
+  CHECK(0 == format_one("integer", Value(std::nan(""))).as_int());
+  CHECK(format_one("number", Value(std::nan(""))).is_int());
+  CHECK(jsonify(parse_json("[9223372036854775807,-9223372036854775808]"), 0) ==
+        "[9223372036854775807,-9223372036854775808]");
+  CHECK(jsonify(parse_json("[12345678901234567890,-9223372036854775809]"), 0) ==
+        "[12345678901234567000,-9223372036854776000]");
 
   // Sentinels.
   CHECK(SKIP() == SKIP());
