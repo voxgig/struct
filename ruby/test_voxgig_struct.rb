@@ -698,6 +698,16 @@ class TestVoxgigStruct < Minitest::Test
     end
   end
 
+  def test_inject_unclosed_backtick_is_linear
+    s = "`#{'1' * 64_000}"
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal s, VoxgigStruct.inject({ 'a' => s }, {})['a']
+    assert_equal s, VoxgigStruct.validate({ 'a' => s }, { 'a' => s })['a']
+    assert_equal '`', VoxgigStruct.inject({ 'a' => "#{s}``" }, {})['a']
+    ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000
+    assert ms < 1000, "#{ms.round}ms"
+  end
+
   # --- transform tests ---
 
   def test_transform_basic

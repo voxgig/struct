@@ -1422,9 +1422,16 @@ dynamic injectHandler(dynamic inj, dynamic val, dynamic ref, dynamic store) {
   return val;
 }
 
+// _R_INJECT_FULL backtracks quadratically on an unclosed string, so it runs
+// only where it matches: the second backtick is the last character.
+RegExpMatch? _injectfull(String val) =>
+    1 < val.length && S_BT == val[0] && val.length - 1 == val.indexOf(S_BT, 1)
+        ? _R_INJECT_FULL.firstMatch(val)
+        : null;
+
 dynamic _injectstr(String val, dynamic store, [Inj? inj]) {
   if (val == S_MT) return S_MT;
-  var m = _R_INJECT_FULL.firstMatch(val);
+  var m = _injectfull(val);
   if (m != null) {
     if (inj != null) inj.full = true;
     var pathref0 = m.group(1)!;
@@ -3071,7 +3078,7 @@ void _checknames(dynamic spec, dynamic store, List<dynamic> path, dynamic errs,
 // The name a whole-string reference gives, when it is a checker name in any
 // case.
 String? _refname(dynamic val) {
-  var m = val is String ? _R_INJECT_FULL.firstMatch(val) : null;
+  var m = val is String ? _injectfull(val) : null;
   return m != null && _R_CHECKER_NAME.hasMatch(m.group(1)!.toUpperCase())
       ? m.group(1)
       : null;

@@ -1068,11 +1068,8 @@ private func _checknames(
 // The name a whole-string reference gives, when it is a checker name in any
 // case.
 private func _refname(_ val: Value) -> String? {
-  guard case .string(let s) = val else { return nil }
-  let ns = s as NSString
-  let r = NSRange(location: 0, length: ns.length)
-  guard let m = R_INJECTION_FULL.firstMatch(in: s, range: r), m.range == r else { return nil }
-  let name = ns.substring(with: m.range(at: 1))
+  guard case .string(let s) = val, let m = _injectfull(s) else { return nil }
+  let name = (s as NSString).substring(with: m.range(at: 1))
   let upper = name.uppercased()
   let ur = NSRange(location: 0, length: (upper as NSString).length)
   guard let c = R_CHECKER_NAME.firstMatch(in: upper, range: ur), c.range == ur else { return nil }

@@ -912,6 +912,27 @@ public class StructTests
             }, flags: Omni.Nulls);
     }
 
+    [Fact]
+    public void InjectUnclosedBacktickIsLinear()
+    {
+        string s = "`" + new string('1', 64000);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var injected = StructUtils.Inject(new Dictionary<string, object?> { ["a"] = s }, new Dictionary<string, object?>());
+        Assert.Equal(s, (injected as Dictionary<string, object?>)?["a"]);
+        var valid = StructUtils.Validate(new Dictionary<string, object?> { ["a"] = s }, new Dictionary<string, object?> { ["a"] = s });
+        Assert.Equal(s, (valid as Dictionary<string, object?>)?["a"]);
+        var stray = StructUtils.Inject(new Dictionary<string, object?> { ["a"] = s + "``" }, new Dictionary<string, object?>());
+        Assert.Equal("`", (stray as Dictionary<string, object?>)?["a"]);
+        Assert.True(watch.ElapsedMilliseconds < 1000, watch.ElapsedMilliseconds + "ms");
+    }
+
+    [Fact]
+    public void InjectFullExcludesFinalNewline()
+    {
+        var res = StructUtils.Inject(new Dictionary<string, object?> { ["x"] = "`a`\n" }, new Dictionary<string, object?> { ["a"] = 1L });
+        Assert.Equal("1\n", (res as Dictionary<string, object?>)?["x"]);
+    }
+
 
     // ========================================================================
     // Transform tests

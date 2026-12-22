@@ -1407,8 +1407,8 @@ object Struct {
         inj: Injection?,
     ): Any? {
         if (value.isNullOrEmpty()) return ""
-        val full = R_INJECT_FULL.matcher(value)
-        if (full.matches()) {
+        val full = _injectfull(value)
+        if (null != full) {
             inj?.full = true
             val pathref = unescapeInjectRef(full.group(1))
             return getpath(store, pathref, inj)
@@ -3098,8 +3098,19 @@ object Struct {
 
     // The name a whole-string reference gives, when it is a checker name in any case.
     private fun _refname(value: Any?): String? {
-        val m = if (value is String) R_INJECT_FULL.matcher(value) else null
-        return if (null != m && m.matches() && R_CHECKER_NAME.matcher(m.group(1).uppercase(Locale.ROOT)).matches()) m.group(1) else null
+        val m = if (value is String) _injectfull(value) else null
+        return if (null != m && R_CHECKER_NAME.matcher(m.group(1).uppercase(Locale.ROOT)).matches()) m.group(1) else null
+    }
+
+    // R_INJECT_FULL backtracks quadratically on an unclosed string, so it runs
+    // only where it matches: the second backtick is the last character.
+    private fun _injectfull(value: String): Matcher? {
+        val n = value.length
+        if (1 < n && '`' == value[0] && n - 1 == value.indexOf('`', 1)) {
+            val m = R_INJECT_FULL.matcher(value)
+            if (m.matches()) return m
+        }
+        return null
     }
 
     // Unknown: undefined and upper case, or a defined name in another case. Null disables a name.

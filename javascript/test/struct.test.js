@@ -785,6 +785,16 @@ describe('struct', async () => {
     await runset(spec.inject.deep, (vin) => struct.inject(vin.val, vin.store))
   })
 
+  test('inject-unclosed-backtick-is-linear', () => {
+    const s = '`' + '1'.repeat(64000)
+    const start = Date.now()
+    equal(struct.inject({ a: s }, {}).a, s)
+    equal(struct.validate({ a: s }, { a: s }).a, s)
+    equal(struct.inject({ a: s + '``' }, {}).a, '`')
+    const ms = Date.now() - start
+    assert(ms < 1000, ms + 'ms')
+  })
+
   // transform tests
   // ===============
 

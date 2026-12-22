@@ -1809,9 +1809,9 @@ namespace Voxgig.Struct
                 return S_MT;
             }
 
-            var m = R_INJECTION_FULL.Match(val);
+            var m = _InjectFull(val);
 
-            if (m.Success)
+            if (null != m)
             {
                 if (state != null)
                 {
@@ -4133,10 +4133,23 @@ namespace Voxgig.Struct
         // The name a whole-string reference gives, when it is a checker name in any case.
         private static string? _RefName(object? val)
         {
-            Match? m = val is string s ? R_INJECTION_FULL.Match(s) : null;
-            return null != m && m.Success && R_CHECKER_NAME.IsMatch(m.Groups[1].Value.ToUpperInvariant())
+            Match? m = val is string s ? _InjectFull(s) : null;
+            return null != m && R_CHECKER_NAME.IsMatch(m.Groups[1].Value.ToUpperInvariant())
                 ? m.Groups[1].Value
                 : null;
+        }
+
+        // R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+        // only where it matches: the second backtick is the last character.
+        private static Match? _InjectFull(string val)
+        {
+            int n = val.Length;
+            if (1 < n && '`' == val[0] && n - 1 == val.IndexOf('`', 1))
+            {
+                Match m = R_INJECTION_FULL.Match(val);
+                return m.Success ? m : null;
+            }
+            return null;
         }
 
         // Unknown: undefined and upper case, or a defined name in another case. Null disables a name.

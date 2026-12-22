@@ -1060,10 +1060,17 @@
       (and (= (ig inj :mode) S-MVAL) (ig inj :full)) (do (inj-setval inj val) val)
       :else val)))
 
+;; R-INJECT-FULL backtracks quadratically on an unclosed string, so it runs
+;; only where it matches: the second backtick is the last character.
+(defn- _injectfull [^String val]
+  (let [n (.length val)]
+    (when (and (< 1 n) (= \` (.charAt val 0)) (= (dec n) (.indexOf val "`" 1)))
+      (re_find R-INJECT-FULL val))))
+
 (defn- _injectstr [val store inj]
   (if (or (not (string? val)) (= val S-MT))
     S-MT
-    (let [m (re_find R-INJECT-FULL val)]
+    (let [m (_injectfull val)]
       (if m
         (do
           (when (inj? inj) (is! inj :full true))
@@ -2142,7 +2149,7 @@
 
 ;; The name a whole-string reference gives, when it is a checker name in any case.
 (defn- _refname [val]
-  (let [m (when (string? val) (re_find R-INJECT-FULL val))]
+  (let [m (when (string? val) (_injectfull val))]
     (when (and (some? m) (re_test R-CHECKER-NAME (.toUpperCase ^String (nth m 1) java.util.Locale/ROOT)))
       (nth m 1))))
 

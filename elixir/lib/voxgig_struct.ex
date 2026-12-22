@@ -1965,11 +1965,20 @@ defmodule Voxgig.Struct do
     end
   end
 
+  # @r_inject_full backtracks quadratically on an unclosed string, so it runs
+  # only where it matches: the second backtick is the last character.
+  defp injectfull(val) do
+    n = byte_size(val)
+
+    if n > 1 and :binary.first(val) == ?` and :binary.match(val, "`", scope: {1, n - 1}) == {n - 1, 1},
+      do: Regex.run(@r_inject_full, val)
+  end
+
   defp injectstr(val, store, inj) do
     if val == @s_mt do
       @s_mt
     else
-      case Regex.run(@r_inject_full, val) do
+      case injectfull(val) do
         [_, pathref0] ->
           if inj != nil, do: is_(inj, :full, true)
 
@@ -3440,7 +3449,7 @@ defmodule Voxgig.Struct do
 
   # The name a whole-string reference gives, when it is a checker name in any case.
   defp refname_(val) do
-    case if(is_binary(val), do: Regex.run(@r_inject_full, val), else: nil) do
+    case if(is_binary(val), do: injectfull(val), else: nil) do
       [_, name] -> if Regex.match?(@r_checker_name, String.upcase(name)), do: name, else: nil
       _ -> nil
     end

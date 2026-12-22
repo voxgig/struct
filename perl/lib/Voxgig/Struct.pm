@@ -1831,10 +1831,9 @@ sub _injectstr {
     return '' if $val eq '';
     # Full injection: pattern is `($NAME or [^`]*)[0-9]*`. The optional
     # trailing digits are part of the *match* but NOT part of m[1] —
-    # they're an ordering suffix on $NAME commands only. This matches
-    # canonical TS R_INJECTION_FULL exactly.
-    if ($val =~ /^`(\$[A-Z]+|[^`]*)[0-9]*`$/) {
-        my $pathref = $1;
+    # they're an ordering suffix on $NAME commands only.
+    my ($pathref) = _injectfull($val);
+    if (defined $pathref) {
         $inj->{full} = 1 if defined $inj;
         if (length($pathref) > 3) {
             $pathref =~ s/\$BT/`/g;
@@ -2535,9 +2534,18 @@ sub _checknames {
 # The name a whole-string reference gives, when it is a checker name in any case.
 sub _refname {
     my ($val) = @_;
-    return NONE() unless defined $val && !ref($val) && $val =~ $R_INJECTION_FULL;
-    my $name = $1;
-    return uc($name) =~ $R_CHECKER_NAME ? $name : NONE();
+    return NONE() unless defined $val && !ref($val);
+    my ($name) = _injectfull($val);
+    return defined $name && uc($name) =~ $R_CHECKER_NAME ? $name : NONE();
+}
+
+# R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+# only where it matches: the second backtick is the last character.
+sub _injectfull {
+    my ($val) = @_;
+    my $n = length $val;
+    return () unless $n > 1 && substr( $val, 0, 1 ) eq '`' && index( $val, '`', 1 ) == $n - 1;
+    return $val =~ $R_INJECTION_FULL ? ($1) : ();
 }
 
 # Unknown: undefined and upper case, or a defined name in another case. Null disables a name.

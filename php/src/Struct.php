@@ -1878,10 +1878,10 @@ class Struct
         $out = $val;
 
         // Pattern examples: "`a.b.c`", "`$NAME`", "`$NAME1`", "``"
-        $m = preg_match('/^`(\$[A-Z]+|[^`]*)[0-9]*`$/', $val, $matches);
+        $matches = self::_injectfull($val);
 
         // Full string of the val is an injection.
-        if ($m) {
+        if (null !== $matches) {
             if ($inj !== null) {
                 $inj->full = true;
             }
@@ -2796,12 +2796,29 @@ class Struct
      */
     private static function _refname(mixed $val): ?string
     {
-        if (
-            is_string($val)
-            && 1 === preg_match(self::R_INJECTION_FULL, $val, $m)
-            && 1 === preg_match(self::R_CHECKER_NAME, strtoupper($m[1]))
-        ) {
+        $m = is_string($val) ? self::_injectfull($val) : null;
+        if (null !== $m && 1 === preg_match(self::R_CHECKER_NAME, strtoupper($m[1]))) {
             return $m[1];
+        }
+        return null;
+    }
+
+    /**
+     * R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+     * only where it matches: the second backtick is the last character.
+     *
+     * @return array<int, string>|null
+     */
+    private static function _injectfull(string $val): ?array
+    {
+        $n = strlen($val);
+        if (
+            1 < $n
+            && self::S_BT === $val[0]
+            && $n - 1 === strpos($val, self::S_BT, 1)
+            && 1 === preg_match(self::R_INJECTION_FULL, $val, $m)
+        ) {
+            return $m;
         }
         return null;
     }

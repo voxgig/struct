@@ -4,6 +4,7 @@
 
 #include <iostream>
 #include <cassert>
+#include <chrono>
 #include <clocale>
 #include <cstdlib>
 #include <cstring>
@@ -437,6 +438,18 @@ int main() {
       std::cerr << "FAIL: " << text << " written " << jsonify(Value(num), 0) << "\n";
       ok = false;
     }
+  }
+
+  // A backtick and 8,000 digits is no injection, and is read in one pass. Other
+  // ports take 64,000: std::regex recurses once per character, and at that
+  // length overflows the stack in R_INJECTION_PARTIAL and R_META_PATH.
+  {
+    const std::string big = "`" + std::string(8000, '1');
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(getprop(inject(jm({"a", big}), jm({})), Value("a")) == Value(big));
+    CHECK(getprop(validate(jm({"a", big}), jm({"a", big})), Value("a")) == Value(big));
+    CHECK(getprop(inject(jm({"a", big + "``"}), jm({})), Value("a")) == Value("`"));
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
   }
 
   std::cout << (ok ? "smoke OK" : "smoke FAILED") << "\n";

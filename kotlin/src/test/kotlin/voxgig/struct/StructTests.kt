@@ -459,6 +459,20 @@ class StructTests {
     }
 
     @Test
+    fun injectUnclosedBacktickIsLinear() {
+        val s = "`" + "1".repeat(64000)
+        val start = System.nanoTime()
+        val injected = Struct.inject(linkedMapOf<String, Any?>("a" to s), linkedMapOf<String, Any?>()) as Map<String, Any?>
+        assertEquals(s, injected["a"])
+        val valid = Struct.validate(linkedMapOf<String, Any?>("a" to s), linkedMapOf<String, Any?>("a" to s)) as Map<String, Any?>
+        assertEquals(s, valid["a"])
+        val stray = Struct.inject(linkedMapOf<String, Any?>("a" to s + "``"), linkedMapOf<String, Any?>()) as Map<String, Any?>
+        assertEquals("`", stray["a"])
+        val ms = (System.nanoTime() - start) / 1_000_000
+        assertTrue(ms < 1000, "${ms}ms")
+    }
+
+    @Test
     fun validateNofIntegralDecimalCount() {
         // A count is the integer it holds, whatever the host number type.
         for (two in listOf<Any>(2, 2L, 2.0)) {

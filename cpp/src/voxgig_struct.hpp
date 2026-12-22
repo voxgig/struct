@@ -2383,12 +2383,19 @@ inline std::string placement(int mode) {
 inline Value injecthandler(Injection& inj, const Value& val, const std::string& ref,
                            const Value& store);
 
+// R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+// only where it matches: the second backtick is the last character.
+inline bool injectfull(const std::string& val, std::smatch& m) {
+  return 1 < val.size() && '`' == val[0] && val.size() - 1 == val.find('`', 1) &&
+         std::regex_match(val, m, R_INJECTION_FULL());
+}
+
 inline Value injectstr(const std::string& val, const Value& store, Injection* inj) {
   if (val.empty())
     return Value(std::string(""));
 
   std::smatch m;
-  if (std::regex_match(val, m, R_INJECTION_FULL())) {
+  if (injectfull(val, m)) {
     if (inj)
       inj->full = true;
     std::string pathref = m[1].str();
@@ -4407,7 +4414,7 @@ inline std::string refname(const Value& val) {
     return "";
   std::smatch m;
   const std::string& s = val.as_string();
-  if (!std::regex_match(s, m, R_INJECTION_FULL()))
+  if (!injectfull(s, m))
     return "";
   std::string name = m[1].str();
   return std::regex_match(upper(name), R_CHECKER_NAME()) ? name : "";

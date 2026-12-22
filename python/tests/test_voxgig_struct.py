@@ -2,6 +2,7 @@
 # RUN-SOME: python -m unittest discover -s tests -k getpath
 
 import json
+import time
 import unittest
 
 try:
@@ -745,6 +746,18 @@ class TestStruct(unittest.TestCase):
 
     def test_inject_deep(self):
         runset(spec['inject']['deep'], lambda vin: inject(vin.get('val'), vin.get('store')))
+
+    def test_inject_unclosed_backtick_is_linear(self):
+        s = '`' + '1' * 64000
+        start = time.monotonic()
+        self.assertEqual(inject({'a': s}, {})['a'], s)
+        self.assertEqual(validate({'a': s}, {'a': s})['a'], s)
+        self.assertEqual(inject({'a': s + '``'}, {})['a'], '`')
+        ms = (time.monotonic() - start) * 1000
+        self.assertLess(ms, 1000, f'{ms:.0f}ms')
+
+    def test_inject_full_excludes_final_newline(self):
+        self.assertEqual(inject({'x': '`a`\n'}, {'a': 1}), {'x': '1\n'})
 
     # -------------------------------------------------
     # transform tests

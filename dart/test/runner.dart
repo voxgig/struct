@@ -822,6 +822,29 @@ void runValidateLocal() {
 }
 
 // ---------------------------------------------------------------------------
+// inject: what the corpus cannot time
+// ---------------------------------------------------------------------------
+
+void runInjectLocal() {
+  dynamic m(List<dynamic> kv) => s.jm(kv);
+
+  checks('inject-unclosed-backtick-is-linear', () {
+    final big = '`${'1' * 64000}';
+    final watch = Stopwatch()..start();
+    final injected = s.getprop(s.inject(m(['a', big]), m([])), 'a');
+    final valid = s.getprop(s.validate(m(['a', big]), m(['a', big])), 'a');
+    final stray = s.getprop(s.inject(m(['a', '$big``']), m([])), 'a');
+    final ms = watch.elapsedMilliseconds;
+    return [
+      ['inject keeps it', injected == big],
+      ['validate keeps it', valid == big],
+      ['a stray pair resolves', stray == '`'],
+      ['${ms}ms', ms < 1000],
+    ];
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The client path
 // ---------------------------------------------------------------------------
 
@@ -877,6 +900,7 @@ void main(List<String> argv) {
   runAll(pack, pack.spec);
   runCondenseLocal();
   runValidateLocal();
+  runInjectLocal();
   runClient(testfile);
   for (final f in failures) {
     print(f);
