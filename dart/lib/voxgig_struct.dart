@@ -597,7 +597,7 @@ String jsonEncode(dynamic v, {bool sort = false, int? indent, String? func}) {
     } else if (v is bool) {
       b.write(v ? 'true' : 'false');
     } else if (v is num) {
-      b.write(numToString(v));
+      b.write(v.isFinite ? numToString(v) : 'null');
     } else if (v is String) {
       _escJson(v, b);
     } else if (v is Function && func != null) {

@@ -533,7 +533,7 @@ and json_encode ?(sort = false) ?indent ?func v =
     match v with
     | Noval | Null -> Buffer.add_string buf "null"
     | Bool b -> Buffer.add_string buf (if b then "true" else "false")
-    | Num n -> Buffer.add_string buf (num_to_string n)
+    | Num n -> Buffer.add_string buf (if Float.is_finite n then num_to_string n else "null")
     | Str s -> esc s
     | Func _ -> (match func with Some f -> esc f | None -> Buffer.add_string buf "null")
     | Sentinel _ -> Buffer.add_string buf "null"

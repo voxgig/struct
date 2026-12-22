@@ -742,6 +742,7 @@ class Struct
             if ($val instanceof ListRef) {
                 $val = self::cloneUnwrap($val);
             }
+            $val = self::jsonFinite($val);
             $indent = self::_getprop($flags, 'indent', 2);
             try {
                 if ($indent > 0) {
@@ -784,6 +785,29 @@ class Struct
         }
 
         return $str;
+    }
+
+    // json_encode fails on NaN and the infinities, which JSON.stringify writes as null.
+    private static function jsonFinite(mixed $val, int $depth = 0): mixed
+    {
+        if (is_float($val)) {
+            return is_finite($val) ? $val : null;
+        }
+        // Deeper than json_encode's own limit, the value fails to encode anyway.
+        if (512 < $depth) {
+            return $val;
+        }
+        if (is_array($val)) {
+            return array_map(fn ($v) => self::jsonFinite($v, $depth + 1), $val);
+        }
+        if ($val instanceof \stdClass && self::undef() !== $val) {
+            $out = new \stdClass();
+            foreach (get_object_vars($val) as $k => $v) {
+                $out->$k = self::jsonFinite($v, $depth + 1);
+            }
+            return $out;
+        }
+        return $val;
     }
 
     /**

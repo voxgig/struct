@@ -1690,6 +1690,18 @@ class StructTest extends TestCase
         }));
     }
 
+    public function testMinorEdgeJsonifyNonFinite(): void
+    {
+        $flat = (object) ['indent' => 0];
+        $this->assertSame('null', Struct::jsonify(NAN));
+        $this->assertSame('null', Struct::jsonify(INF));
+        $this->assertSame('null', Struct::jsonify(-INF, $flat));
+        $this->assertSame("[\n  1,\n  null\n]", Struct::jsonify([1, -INF]));
+        $this->assertSame('[1,null]', Struct::jsonify([1, -INF], $flat));
+        $this->assertSame("{\n  \"a\": null\n}", Struct::jsonify((object) ['a' => NAN]));
+        $this->assertSame('{"a":null}', Struct::jsonify((object) ['a' => NAN], $flat));
+    }
+
     public function testMinorEdgeKeysof(): void
     {
         $a0 = [11, 22, 33];

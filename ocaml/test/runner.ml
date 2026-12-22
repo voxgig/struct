@@ -319,6 +319,16 @@ let rec run_all spec =
     (arg1 (fun vin -> if vhas vin "val" then Str (stringify ~maxlen:(vget vin "max") (vget vin "val")) else Str (stringify Noval)));
   run_set "minor.jsonify" ~flags:["null", false] (mg "jsonify")
     (arg1 (fun vin -> Str (jsonify ~flags:(vget vin "flags") (vget vin "val"))));
+  (* JSON cannot hold NaN or an infinity, so the corpus cannot either. *)
+  run_local "minor.jsonify-nonfinite" (fun () ->
+      List.iter (fun (v, pretty, flat) ->
+          expect (jsonify v = pretty) (jsonify v);
+          expect (compact v = flat) (compact v))
+        [Num Float.nan, "null", "null";
+         Num Float.infinity, "null", "null";
+         Num Float.neg_infinity, "null", "null";
+         jt [Num 1.0; Num Float.neg_infinity], "[\n  1,\n  null\n]", "[1,null]";
+         jm [Str "a"; Num Float.nan], "{\n  \"a\": null\n}", "{\"a\":null}"]);
   run_set "minor.getelem" ~flags:["null", false] (mg "getelem")
     (arg1 (fun vin -> let alt = vget vin "alt" in
             if is_nullish alt then getelem (vget vin "val") (vget vin "key")

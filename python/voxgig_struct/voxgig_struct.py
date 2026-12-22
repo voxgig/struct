@@ -831,6 +831,7 @@ def jsonify(val: Any = UNDEF, flags: dict[str, Any] = UNDEF) -> str:
     indent = getprop(flags, 'indent', 2)
 
     try:
+        val = _json_finite(val)
         if indent and indent > 0:
             # JS-style pretty print: newlines, spaces, ": " between key/value.
             json_str = json.dumps(val, indent=indent, separators=(',', ': '))
@@ -850,6 +851,17 @@ def jsonify(val: Any = UNDEF, flags: dict[str, Any] = UNDEF) -> str:
         json_str = '{\n' + '\n'.join(padded)
 
     return json_str
+
+
+def _json_finite(val: Any) -> Any:
+    # json.dumps writes NaN and Infinity, where JSON.stringify writes null.
+    if isinstance(val, float):
+        return val if math.isfinite(val) else None
+    if isinstance(val, dict):
+        return {k: _json_finite(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_json_finite(v) for v in val]
+    return val
 
 
 def jm(*kv: Any) -> dict[str, Any]:

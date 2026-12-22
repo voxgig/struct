@@ -594,6 +594,7 @@ module VoxgigStruct
   def self._json_stringify(val, indent, depth)
     return 'null' if val.nil?
     return val.to_s if [true, false].include?(val)
+    return 'null' if val.is_a?(Float) && !val.finite?
     return val.to_s if val.is_a?(Numeric)
     return JSON.generate(val) if val.is_a?(String)
 

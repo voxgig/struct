@@ -1030,6 +1030,11 @@ namespace Voxgig.Struct
             {
                 return S_FUNCVIZ;
             }
+            // System.Text.Json refuses NaN and the infinities, which JSON.stringify writes as null.
+            if ((val is double d && !double.IsFinite(d)) || (val is float f && !float.IsFinite(f)))
+            {
+                return null;
+            }
             if (val is Dictionary<string, object?> map)
             {
                 var sorted = new Dictionary<string, object?>();

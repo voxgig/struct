@@ -248,6 +248,28 @@ void runAll(o.RunPack pack, dynamic spec) {
       false);
   rs('minor.jsonify', mg('jsonify'),
       arg1((vin) => s.jsonify(vget(vin, 'val'), vget(vin, 'flags'))), false);
+  // JSON cannot hold NaN or an infinity, so the corpus cannot either.
+  checks('minor.jsonify-nonfinite', () {
+    final rows = <List<dynamic>>[
+      ['NaN', double.nan, 'null', 'null'],
+      ['Infinity', double.infinity, 'null', 'null'],
+      ['-Infinity', double.negativeInfinity, 'null', 'null'],
+      [
+        '[1, -Infinity]',
+        [1, double.negativeInfinity],
+        '[\n  1,\n  null\n]',
+        '[1,null]'
+      ],
+      ['{a: NaN}', {'a': double.nan}, '{\n  "a": null\n}', '{"a":null}'],
+    ];
+    return [
+      for (final r in rows)
+        [
+          r[0],
+          s.jsonify(r[1]) == r[2] && s.jsonify(r[1], {'indent': 0}) == r[3]
+        ],
+    ];
+  });
   rs('minor.getelem', mg('getelem'), arg1((vin) {
     final alt = vget(vin, 'alt');
     return alt == null

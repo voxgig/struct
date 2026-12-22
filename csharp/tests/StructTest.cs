@@ -1202,6 +1202,21 @@ public class StructTests
             }, flags: Omni.NoNulls);
     }
 
+    // JSON cannot hold NaN or an infinity, so the corpus cannot either.
+    [Fact]
+    public void MinorJsonifyNonFinite()
+    {
+        Assert.Equal("null", StructUtils.Jsonify(double.NaN));
+        Assert.Equal("null", StructUtils.Jsonify(double.PositiveInfinity));
+        Assert.Equal("null", StructUtils.Jsonify(double.NegativeInfinity, 0));
+        var list = new List<object?> { 1L, double.NegativeInfinity };
+        Assert.Equal("[\n  1,\n  null\n]", StructUtils.Jsonify(list));
+        Assert.Equal("[1,null]", StructUtils.Jsonify(list, 0));
+        var map = new Dictionary<string, object?> { ["a"] = double.NaN };
+        Assert.Equal("{\n  \"a\": null\n}", StructUtils.Jsonify(map));
+        Assert.Equal("{\"a\":null}", StructUtils.Jsonify(map, 0));
+    }
+
     // ── transform.apply ──────────────────────────────────────────────────────
 
     [Fact]
