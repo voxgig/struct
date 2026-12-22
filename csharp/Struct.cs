@@ -1145,7 +1145,7 @@ namespace Voxgig.Struct
                 if (v is string sv)
                 {
                     var m = R_CLONE_REF.Match(sv);
-                    if (m.Success && int.TryParse(m.Groups[1].Value, out int idx))
+                    if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
                     {
                         return refs[idx];
                     }
@@ -2651,7 +2651,7 @@ namespace Voxgig.Struct
                             return (object?)li;
                         }
 
-                        return v is double di ? (object?)di : v is string sv ? double.TryParse(sv, out double d) ? (object?)d : 0 : (object?)0;
+                        return v is double di ? (object?)di : v is string sv ? double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? (object?)d : 0 : (object?)0;
                     }
                     ,
                     "integer" => (k, v, p, path) =>
@@ -2668,7 +2668,7 @@ namespace Voxgig.Struct
 
                         return v is double di
                             ? (object?)(long)di
-                            : v is string sv ? double.TryParse(sv, out double d) ? (object?)(long)d : (object?)0L : (object?)0L;
+                            : v is string sv ? double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? (object?)(long)d : (object?)0L : (object?)0L;
                     }
                     ,
                     "concat" => (k, v, p, path) =>
@@ -4554,7 +4554,7 @@ namespace Voxgig.Struct
                 : Items(children, n =>
                 {
                     object? idx = n[0];
-                    if (idx is string s && long.TryParse(s, out long li))
+                    if (idx is string s && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out long li))
                     {
                         SetProp(n[1], S_DKEY, (object?)li);
                     }

@@ -1028,6 +1028,35 @@ public class StructTests
     }
 
     [Fact]
+    public void TransformFormatNumberCulture()
+    {
+        static object? Fmt(string name, object? v) =>
+            (StructUtils.Transform(null, new Dictionary<string, object?>
+            {
+                ["x"] = new List<object?> { "`$FORMAT`", name, v },
+            }) as Dictionary<string, object?>)?["x"];
+
+        var saved = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (var culture in new[] { "de-DE", "en-US" })
+            {
+                System.Globalization.CultureInfo.CurrentCulture =
+                    new System.Globalization.CultureInfo(culture);
+                Assert.Equal((object)1.5, Fmt("number", "1.5"));
+                Assert.Equal((object)(-2500.25), Fmt("number", " -2.50025e3 "));
+                Assert.Equal((object)1L, Fmt("integer", "1.5"));
+                Assert.Equal((object)0, Fmt("number", "1,5"));
+                Assert.Equal((object)0L, Fmt("integer", "1,5"));
+            }
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = saved;
+        }
+    }
+
+    [Fact]
     public void TransformModify()
     {
         // Was hand-rolled: it reached into `set[0]` and returned early - silently
