@@ -601,6 +601,27 @@
                ["a list holding 1e21" (.startsWith ^String (js (olist 0.5 1e21)) "[0.5,1")]]))))
 
 ;; ---------------------------------------------------------------------------
+;; inject: what the corpus cannot time
+;; ---------------------------------------------------------------------------
+
+(defn run-inject-local []
+  (checks "inject-unclosed-backtick-is-linear"
+          (fn []
+            (let [big (str "`" (str/join (repeat 64000 "1")))
+                  start (System/nanoTime)
+                  injected (s/getprop (s/inject (omap "a" big) (omap)) "a")
+                  valid (s/getprop (s/validate (omap "a" big) (omap "a" big)) "a")
+                  stray (s/getprop (s/inject (omap "a" (str big "``")) (omap)) "a")
+                  ms (quot (- (System/nanoTime) start) 1000000)]
+              [["inject keeps it" (= big injected)]
+               ["validate keeps it" (= big valid)]
+               ["a stray pair resolves" (= "`" stray)]
+               [(str ms "ms") (< ms 1000)]])))
+  (checks "inject-full-excludes-final-newline"
+          (fn []
+            [["the newline stays" (= "1\n" (s/getprop (s/inject (omap "x" "`a`\n") (omap "a" 1)) "x"))]])))
+
+;; ---------------------------------------------------------------------------
 ;; The client path
 ;; ---------------------------------------------------------------------------
 
@@ -652,6 +673,7 @@
       (run-condense-local)
       (run-validate-local)
       (run-jsonify-local)
+      (run-inject-local)
       (run-client testfile)
       (let [r @*results*
             np (count (:pass r))

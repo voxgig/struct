@@ -912,6 +912,27 @@ public class StructTests
             }, flags: Omni.Nulls);
     }
 
+    [Fact]
+    public void InjectUnclosedBacktickIsLinear()
+    {
+        string s = "`" + new string('1', 64000);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var injected = StructUtils.Inject(new Dictionary<string, object?> { ["a"] = s }, new Dictionary<string, object?>());
+        Assert.Equal(s, (injected as Dictionary<string, object?>)?["a"]);
+        var valid = StructUtils.Validate(new Dictionary<string, object?> { ["a"] = s }, new Dictionary<string, object?> { ["a"] = s });
+        Assert.Equal(s, (valid as Dictionary<string, object?>)?["a"]);
+        var stray = StructUtils.Inject(new Dictionary<string, object?> { ["a"] = s + "``" }, new Dictionary<string, object?>());
+        Assert.Equal("`", (stray as Dictionary<string, object?>)?["a"]);
+        Assert.True(watch.ElapsedMilliseconds < 1000, watch.ElapsedMilliseconds + "ms");
+    }
+
+    [Fact]
+    public void InjectFullExcludesFinalNewline()
+    {
+        var res = StructUtils.Inject(new Dictionary<string, object?> { ["x"] = "`a`\n" }, new Dictionary<string, object?> { ["a"] = 1L });
+        Assert.Equal("1\n", (res as Dictionary<string, object?>)?["x"]);
+    }
+
 
     // ========================================================================
     // Transform tests
@@ -1025,6 +1046,35 @@ public class StructTests
             object? spec = m.TryGetValue("spec", out object? s) ? s : null;
             return StructUtils.Transform(data, spec);
         }, flags: Omni.NoNulls);
+    }
+
+    [Fact]
+    public void TransformFormatNumberCulture()
+    {
+        static object? Fmt(string name, object? v) =>
+            (StructUtils.Transform(null, new Dictionary<string, object?>
+            {
+                ["x"] = new List<object?> { "`$FORMAT`", name, v },
+            }) as Dictionary<string, object?>)?["x"];
+
+        var saved = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (var culture in new[] { "de-DE", "en-US" })
+            {
+                System.Globalization.CultureInfo.CurrentCulture =
+                    new System.Globalization.CultureInfo(culture);
+                Assert.Equal((object)1.5, Fmt("number", "1.5"));
+                Assert.Equal((object)(-2500.25), Fmt("number", " -2.50025e3 "));
+                Assert.Equal((object)1L, Fmt("integer", "1.5"));
+                Assert.Equal((object)0, Fmt("number", "1,5"));
+                Assert.Equal((object)0L, Fmt("integer", "1,5"));
+            }
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = saved;
+        }
     }
 
     [Fact]
@@ -1171,6 +1221,21 @@ public class StructTests
                 }
                 return StructUtils.Jsonify(val);
             }, flags: Omni.NoNulls);
+    }
+
+    // JSON cannot hold NaN or an infinity, so the corpus cannot either.
+    [Fact]
+    public void MinorJsonifyNonFinite()
+    {
+        Assert.Equal("null", StructUtils.Jsonify(double.NaN));
+        Assert.Equal("null", StructUtils.Jsonify(double.PositiveInfinity));
+        Assert.Equal("null", StructUtils.Jsonify(double.NegativeInfinity, 0));
+        var list = new List<object?> { 1L, double.NegativeInfinity };
+        Assert.Equal("[\n  1,\n  null\n]", StructUtils.Jsonify(list));
+        Assert.Equal("[1,null]", StructUtils.Jsonify(list, 0));
+        var map = new Dictionary<string, object?> { ["a"] = double.NaN };
+        Assert.Equal("{\n  \"a\": null\n}", StructUtils.Jsonify(map));
+        Assert.Equal("{\"a\":null}", StructUtils.Jsonify(map, 0));
     }
 
     // ── transform.apply ──────────────────────────────────────────────────────

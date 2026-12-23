@@ -267,6 +267,18 @@ runAll c pack spec = do
     if h then do val <- vget vin "val"; mx <- vget vin "max"; Str <$> stringifyMax val mx
     else Str <$> stringify VNoval))
   rsF "minor.jsonify" (mg "jsonify") (arg1 (\vin -> do val <- vget vin "val"; fl <- vget vin "flags"; Str <$> jsonify val fl))
+  -- JSON cannot hold NaN or an infinity, so the corpus cannot either.
+  runLocal c "minor.jsonify-nonfinite" $ do
+    let inf = 1 / 0 :: Double
+        nan = 0 / 0 :: Double
+    list <- jt [VNum 1, VNum (negate inf)]
+    obj <- jm [Str "a", VNum nan]
+    forM_ [ (VNum nan, "null", "null"), (VNum inf, "null", "null"), (VNum (negate inf), "null", "null")
+          , (list, "[\n  1,\n  null\n]", "[1,null]"), (obj, "{\n  \"a\": null\n}", "{\"a\":null}") ] $
+      \(v, pretty, flat) -> do
+        p <- jsonify v VNoval
+        f <- compact v
+        expect (p == pretty && f == flat) (p ++ " / " ++ f)
   rsF "minor.getelem" (mg "getelem") (arg1 (\vin -> do
     alt <- vget vin "alt"; val <- vget vin "val"; key <- vget vin "key"
     if isNullish alt then getelem val key else getelemAlt alt val key))

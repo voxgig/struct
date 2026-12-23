@@ -677,6 +677,17 @@ inline std::string re_escape(const std::string& s) {
   return std::regex_replace(s, R_ESCAPE_REGEXP(), "\\$&");
 }
 
+// Case changes and character classes touch ASCII only, so no locale can change a byte above 0x7F.
+inline char _ascii_upper(char c) {
+  return 'a' <= c && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+}
+inline char _ascii_lower(char c) {
+  return 'A' <= c && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+inline bool _ascii_alnum(unsigned char c) {
+  return ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z');
+}
+
 inline std::string escurl(const Value& v) {
   if (v.is_undef())
     return "";
@@ -686,7 +697,7 @@ inline std::string escurl(const Value& v) {
   out << std::hex;
   for (unsigned char c : s) {
     // The set encodeURIComponent keeps.
-    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '!' || c == '*' ||
+    if (_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '!' || c == '*' ||
         c == '\'' || c == '(' || c == ')') {
       out << c;
     } else {
@@ -941,16 +952,79 @@ inline double _strtod_c(const char* s, const char** end) {
   return std::strtod(text.c_str(), nullptr);
 }
 
-// std::stod, read as in the "C" locale.
-inline double _stod_c(const std::string& s) {
-  const char* end = nullptr;
-  errno = 0;
-  double d = _strtod_c(s.c_str(), &end);
-  if (end == s.c_str())
-    throw std::invalid_argument("stod");
-  if (ERANGE == errno)
-    throw std::out_of_range("stod");
-  return d;
+inline bool _num_space(char c) {
+  return ' ' == c || ('\t' <= c && c <= '\r');
+}
+
+inline int _num_digit_value(char c) {
+  if ('0' <= c && c <= '9')
+    return c - '0';
+  c = static_cast<char>(c | 0x20);
+  return 'a' <= c && c <= 'f' ? c - 'a' + 10 : 16;
+}
+
+// An unsigned integer in base 2 or 8, as the hexadecimal text strtod rounds correctly.
+inline double _num_radix(const char* p, const char* e, size_t bits) {
+  size_t nd = static_cast<size_t>(e - p);
+  size_t nbits = nd * bits;
+  std::string hex((nbits + 3) / 4, '0');
+  for (size_t bit = 0; bit < nbits; bit++) {
+    if (1 & ((p[nd - 1 - bit / bits] - '0') >> (bit % bits))) {
+      char& h = hex[hex.size() - 1 - bit / 4];
+      h = "0123456789abcdef"[_num_digit_value(h) | (1 << (bit % 4))];
+    }
+  }
+  return _strtod_c(("0x" + hex).c_str(), nullptr);
+}
+
+// Number(s) as JavaScript reads text: the whole of it, less ASCII whitespace, as a decimal,
+// Infinity, or an unsigned 0x, 0o or 0b integer, and 0 when nothing is left. NaN otherwise,
+// for inf and nan too.
+inline double _js_number(const std::string& s) {
+  const char* p = s.c_str();
+  const char* e = p + s.size();
+  while (p < e && _num_space(*p))
+    p++;
+  while (p < e && _num_space(e[-1]))
+    e--;
+  if (p == e)
+    return 0.0;
+  const double nan = std::nan("");
+  char r = static_cast<char>(p[1] | 0x20);
+  size_t bits = '0' != p[0] || e - p < 3 ? 0 : 'x' == r ? 4 : 'o' == r ? 3 : 'b' == r ? 1 : 0;
+  if (0 < bits) {
+    for (const char* q = p + 2; q < e; q++) {
+      if ((1 << bits) <= _num_digit_value(*q))
+        return nan;
+    }
+    return 4 == bits ? _strtod_c(p, nullptr) : _num_radix(p + 2, e, bits);
+  }
+  const char* q = p;
+  bool neg = '-' == *q;
+  if ('+' == *q || '-' == *q)
+    q++;
+  if (8 == e - q && 0 == std::string(q, e).compare("Infinity"))
+    return neg ? -HUGE_VAL : HUGE_VAL;
+  size_t nd = 0;
+  for (; q < e && '0' <= *q && *q <= '9'; q++)
+    nd++;
+  if (q < e && '.' == *q) {
+    for (q++; q < e && '0' <= *q && *q <= '9'; q++)
+      nd++;
+  }
+  if (0 == nd)
+    return nan;
+  if (q < e && 'e' == (*q | 0x20)) {
+    q++;
+    if (q < e && ('+' == *q || '-' == *q))
+      q++;
+    const char* x = q;
+    while (q < e && '0' <= *q && *q <= '9')
+      q++;
+    if (x == q)
+      return nan;
+  }
+  return q == e ? _strtod_c(p, nullptr) : nan;
 }
 
 // Pure-C++ JSON emitter — mirrors c/src/utility.c::jsonify_inner. Map keys
@@ -2309,12 +2383,19 @@ inline std::string placement(int mode) {
 inline Value injecthandler(Injection& inj, const Value& val, const std::string& ref,
                            const Value& store);
 
+// R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+// only where it matches: the second backtick is the last character.
+inline bool injectfull(const std::string& val, std::smatch& m) {
+  return 1 < val.size() && '`' == val[0] && val.size() - 1 == val.find('`', 1) &&
+         std::regex_match(val, m, R_INJECTION_FULL());
+}
+
 inline Value injectstr(const std::string& val, const Value& store, Injection* inj) {
   if (val.empty())
     return Value(std::string(""));
 
   std::smatch m;
-  if (std::regex_match(val, m, R_INJECTION_FULL())) {
+  if (injectfull(val, m)) {
     if (inj)
       inj->full = true;
     std::string pathref = m[1].str();
@@ -2701,7 +2782,7 @@ inline std::unordered_map<std::string, std::function<Value(const Value&)>>& form
           return x;
         std::string s = js_string(x);
         for (auto& c : s)
-          c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+          c = _ascii_upper(c);
         return Value(s);
       });
     };
@@ -2711,7 +2792,7 @@ inline std::unordered_map<std::string, std::function<Value(const Value&)>>& form
           return x;
         std::string s = js_string(x);
         for (auto& c : s)
-          c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          c = _ascii_lower(c);
         return Value(s);
       });
     };
@@ -2727,28 +2808,28 @@ inline std::unordered_map<std::string, std::function<Value(const Value&)>>& form
         if (isnode(x))
           return x;
         if (x.is_number())
-          return x;
-        try {
-          double d = _stod_c(js_string(x));
-          if (std::isnan(d))
-            return Value(int64_t(0));
-          if (std::floor(d) == d)
-            return Value(static_cast<int64_t>(d));
-          return Value(d);
-        } catch (...) {
+          return x.is_double() && std::isnan(x.as_double()) ? Value(int64_t(0)) : x;
+        double d = x.is_string() ? _js_number(x.as_string()) : 0.0;
+        if (std::isnan(d))
           return Value(int64_t(0));
-        }
+        if (std::floor(d) == d && -9223372036854775808.0 <= d && d < 9223372036854775808.0)
+          return Value(static_cast<int64_t>(d));
+        return Value(d);
       });
     };
+    // n | 0 is 0 for NaN and the infinities. This port truncates to int64 rather than
+    // wrapping to 32 bits, and past int64 keeps the whole double.
     F["integer"] = [deep_apply](const Value& v) {
       return deep_apply(v, [](const Value& x) -> Value {
-        if (isnode(x))
+        if (isnode(x) || x.is_int())
           return x;
-        try {
-          return Value(static_cast<int64_t>(_stod_c(js_string(x))));
-        } catch (...) {
+        double d = x.is_double() ? x.as_double() : x.is_string() ? _js_number(x.as_string()) : 0.0;
+        if (!std::isfinite(d))
           return Value(int64_t(0));
-        }
+        d = std::trunc(d);
+        if (-9223372036854775808.0 <= d && d < 9223372036854775808.0)
+          return Value(static_cast<int64_t>(d));
+        return Value(d);
       });
     };
     F["concat"] = [](const Value& v) -> Value {
@@ -3375,7 +3456,7 @@ inline Value STRING_FN(Injection& inj, const Value& val, const std::string& ref,
 inline Value TYPE_FN(Injection& inj, const Value& val, const std::string& ref, const Value& store) {
   std::string tname = ref.size() >= 2 ? ref.substr(1) : "";
   for (auto& c : tname)
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    c = _ascii_lower(c);
   int idx = -1;
   for (int i = 0; i < 26; i++) {
     if (typename_table(i) == tname) {
@@ -3538,7 +3619,7 @@ inline std::string describe_alternatives(const std::vector<Value>& tvals) {
     out.append(joined, last, static_cast<size_t>(m.position(0)) - last);
     std::string lower = m[1].str();
     for (auto& c : lower)
-      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      c = _ascii_lower(c);
     out += lower;
     last = static_cast<size_t>(m.position(0) + m.length(0));
   }
@@ -4322,7 +4403,7 @@ inline const std::regex& R_CHECKER_NAME() {
 
 inline std::string upper(std::string s) {
   for (auto& c : s)
-    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    c = _ascii_upper(c);
   return s;
 }
 
@@ -4333,7 +4414,7 @@ inline std::string refname(const Value& val) {
     return "";
   std::smatch m;
   const std::string& s = val.as_string();
-  if (!std::regex_match(s, m, R_INJECTION_FULL()))
+  if (!injectfull(s, m))
     return "";
   std::string name = m[1].str();
   return std::regex_match(upper(name), R_CHECKER_NAME()) ? name : "";

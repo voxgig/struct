@@ -831,6 +831,7 @@ def jsonify(val: Any = UNDEF, flags: dict[str, Any] = UNDEF) -> str:
     indent = getprop(flags, 'indent', 2)
 
     try:
+        val = _json_finite(val)
         if indent and indent > 0:
             # JS-style pretty print: newlines, spaces, ": " between key/value.
             json_str = json.dumps(val, indent=indent, separators=(',', ': '))
@@ -850,6 +851,17 @@ def jsonify(val: Any = UNDEF, flags: dict[str, Any] = UNDEF) -> str:
         json_str = '{\n' + '\n'.join(padded)
 
     return json_str
+
+
+def _json_finite(val: Any) -> Any:
+    # json.dumps writes NaN and Infinity, where JSON.stringify writes null.
+    if isinstance(val, float):
+        return val if math.isfinite(val) else None
+    if isinstance(val, dict):
+        return {k: _json_finite(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_json_finite(v) for v in val]
+    return val
 
 
 def jm(*kv: Any) -> dict[str, Any]:
@@ -3456,7 +3468,7 @@ def _injectstr(val, store, inj=UNDEF):
     out = val
 
     # Pattern examples: "`a.b.c`", "`$NAME`", "`$NAME1`"
-    m = R_INJECTION_FULL.match(val)
+    m = _injectfull(val)
 
     # Full string of the val is an injection.
     if m:
@@ -3584,8 +3596,16 @@ def _checknames(spec, store, path, errs, last=False):
 
 # The name a whole-string reference gives, when it is a checker name in any case.
 def _refname(val):
-    m = re_find(R_INJECTION_FULL, val) if isinstance(val, str) else None
+    m = _injectfull(val) if isinstance(val, str) else None
     return m[1] if m is not None and re_test(R_CHECKER_NAME, m[1].upper()) else UNDEF
+
+
+# R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+# only where it matches: the second backtick is the last character.
+def _injectfull(val):
+    if len(val) > 1 and val[0] == S_BT and val.find(S_BT, 1) == len(val) - 1:
+        return R_INJECTION_FULL.match(val)
+    return None
 
 
 # Unknown: undefined and upper case, or a defined name in another case. None disables a name.

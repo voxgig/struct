@@ -742,6 +742,7 @@ class Struct
             if ($val instanceof ListRef) {
                 $val = self::cloneUnwrap($val);
             }
+            $val = self::jsonFinite($val);
             $indent = self::_getprop($flags, 'indent', 2);
             try {
                 if ($indent > 0) {
@@ -784,6 +785,29 @@ class Struct
         }
 
         return $str;
+    }
+
+    // json_encode fails on NaN and the infinities, which JSON.stringify writes as null.
+    private static function jsonFinite(mixed $val, int $depth = 0): mixed
+    {
+        if (is_float($val)) {
+            return is_finite($val) ? $val : null;
+        }
+        // Deeper than json_encode's own limit, the value fails to encode anyway.
+        if (512 < $depth) {
+            return $val;
+        }
+        if (is_array($val)) {
+            return array_map(fn ($v) => self::jsonFinite($v, $depth + 1), $val);
+        }
+        if ($val instanceof \stdClass && self::undef() !== $val) {
+            $out = new \stdClass();
+            foreach (get_object_vars($val) as $k => $v) {
+                $out->$k = self::jsonFinite($v, $depth + 1);
+            }
+            return $out;
+        }
+        return $val;
     }
 
     /**
@@ -1854,10 +1878,10 @@ class Struct
         $out = $val;
 
         // Pattern examples: "`a.b.c`", "`$NAME`", "`$NAME1`", "``"
-        $m = preg_match('/^`(\$[A-Z]+|[^`]*)[0-9]*`$/', $val, $matches);
+        $matches = self::_injectfull($val);
 
         // Full string of the val is an injection.
-        if ($m) {
+        if (null !== $matches) {
             if ($inj !== null) {
                 $inj->full = true;
             }
@@ -2772,12 +2796,29 @@ class Struct
      */
     private static function _refname(mixed $val): ?string
     {
-        if (
-            is_string($val)
-            && 1 === preg_match(self::R_INJECTION_FULL, $val, $m)
-            && 1 === preg_match(self::R_CHECKER_NAME, strtoupper($m[1]))
-        ) {
+        $m = is_string($val) ? self::_injectfull($val) : null;
+        if (null !== $m && 1 === preg_match(self::R_CHECKER_NAME, strtoupper($m[1]))) {
             return $m[1];
+        }
+        return null;
+    }
+
+    /**
+     * R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+     * only where it matches: the second backtick is the last character.
+     *
+     * @return array<int, string>|null
+     */
+    private static function _injectfull(string $val): ?array
+    {
+        $n = strlen($val);
+        if (
+            1 < $n
+            && self::S_BT === $val[0]
+            && $n - 1 === strpos($val, self::S_BT, 1)
+            && 1 === preg_match(self::R_INJECTION_FULL, $val, $m)
+        ) {
+            return $m;
         }
         return null;
     }

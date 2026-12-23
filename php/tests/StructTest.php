@@ -1097,6 +1097,22 @@ class StructTest extends TestCase
         );
     }
 
+    public function testInjectUnclosedBacktickIsLinear(): void
+    {
+        $s = '`' . str_repeat('1', 64000);
+        $start = microtime(true);
+        $this->assertSame($s, Struct::inject((object) ['a' => $s], (object) [])->a);
+        $this->assertSame($s, Struct::getprop(Struct::validate((object) ['a' => $s], (object) ['a' => $s]), 'a'));
+        $this->assertSame('`', Struct::inject((object) ['a' => $s . '``'], (object) [])->a);
+        $ms = (microtime(true) - $start) * 1000;
+        $this->assertLessThan(1000, $ms, round($ms) . 'ms');
+    }
+
+    public function testInjectFullExcludesFinalNewline(): void
+    {
+        $this->assertSame("1\n", Struct::inject((object) ['x' => "`a`\n"], (object) ['a' => 1])->x);
+    }
+
     // ——— transform-basic ———
     public function testTransformBasic(): void
     {
@@ -1688,6 +1704,18 @@ class StructTest extends TestCase
         $this->assertEquals('null', Struct::jsonify(function () {
             return 1;
         }));
+    }
+
+    public function testMinorEdgeJsonifyNonFinite(): void
+    {
+        $flat = (object) ['indent' => 0];
+        $this->assertSame('null', Struct::jsonify(NAN));
+        $this->assertSame('null', Struct::jsonify(INF));
+        $this->assertSame('null', Struct::jsonify(-INF, $flat));
+        $this->assertSame("[\n  1,\n  null\n]", Struct::jsonify([1, -INF]));
+        $this->assertSame('[1,null]', Struct::jsonify([1, -INF], $flat));
+        $this->assertSame("{\n  \"a\": null\n}", Struct::jsonify((object) ['a' => NAN]));
+        $this->assertSame('{"a":null}', Struct::jsonify((object) ['a' => NAN], $flat));
     }
 
     public function testMinorEdgeKeysof(): void

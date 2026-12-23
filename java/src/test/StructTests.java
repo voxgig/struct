@@ -890,6 +890,17 @@ class StructTests {
   }
 
   @Test
+  void injectUnclosedBacktickIsLinear() {
+    String s = "`" + "1".repeat(64000);
+    long start = System.nanoTime();
+    assertEquals(s, ((Map) Struct.inject(new LinkedHashMap<>(Map.of("a", s)), new LinkedHashMap<>())).get("a"));
+    assertEquals(s, ((Map) Struct.validate(new LinkedHashMap<>(Map.of("a", s)), new LinkedHashMap<>(Map.of("a", s)))).get("a"));
+    assertEquals("`", ((Map) Struct.inject(new LinkedHashMap<>(Map.of("a", s + "``")), new LinkedHashMap<>())).get("a"));
+    long ms = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(ms < 1000, ms + "ms");
+  }
+
+  @Test
   void transformExists() {
     assertEquals("A", Struct.transform(Map.of(), "A"));
   }

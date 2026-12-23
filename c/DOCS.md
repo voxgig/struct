@@ -297,6 +297,21 @@ insertion-ordered (keys held in a vector plus an open-addressing hash
 index) because the inject machinery partitions keys by their `$`-suffix and
 needs stable order — never swap in an unordered map.
 
+### Text, numbers, and the locale
+
+Nothing the library reads or writes depends on the program's locale. It reads
+and writes JSON numbers with a `.` radix point whatever `LC_NUMERIC` says,
+and reads a JSON integer outside the `int64_t` range as a double, as
+`JSON.parse` does. `$FORMAT number` and `$FORMAT integer` read text as
+JavaScript's `Number()` does: the whole text, less surrounding ASCII
+whitespace, with `Infinity` but not `inf` or `nan`. `$FORMAT integer` then
+truncates and wraps to 32 bits, as `n | 0` does.
+
+Case changes affect ASCII letters only. `$FORMAT upper` and `$FORMAT lower`
+leave every other byte unchanged, so a non-ASCII letter keeps its case:
+`"äb"` becomes `"äB"`, where JavaScript gives `"ÄB"`. The regex `\b` reads
+the same ASCII word characters as `\w`.
+
 ### Regex
 
 The canonical regex layer is the uniform six-function API. In C the

@@ -368,6 +368,17 @@ object Runner {
     runSet("minor.escurl", mg("escurl"), arg1(escurl))
     runSet("minor.stringify", mg("stringify"), arg1(vin => if (vhas(vin, "val")) VStr(stringify(vget(vin, "val"), vget(vin, "max"))) else VStr(stringify(Noval))), false)
     runSet("minor.jsonify", mg("jsonify"), arg1(vin => VStr(jsonify(vget(vin, "val"), vget(vin, "flags")))), false)
+    // JSON cannot hold NaN or an infinity, so the corpus cannot either.
+    runLocal("minor.jsonify-nonfinite") {
+      val flat = jm(VStr("indent"), VNum(0))
+      Seq(
+        (VNum(Double.NaN), "null", "null"),
+        (VNum(Double.PositiveInfinity), "null", "null"),
+        (VNum(Double.NegativeInfinity), "null", "null"),
+        (jt(VNum(1), VNum(Double.NegativeInfinity)), "[\n  1,\n  null\n]", "[1,null]"),
+        (jm(VStr("a"), VNum(Double.NaN)), "{\n  \"a\": null\n}", "{\"a\":null}")
+      ).forall { case (v, pretty, compact) => jsonify(v) == pretty && jsonify(v, flat) == compact }
+    }
     runSet("minor.getelem", mg("getelem"), arg1(vin => { val alt = vget(vin, "alt"); if (isNullish(alt)) getelem(vget(vin, "val"), vget(vin, "key")) else getelem(vget(vin, "val"), vget(vin, "key"), alt) }), false)
     runSet("minor.delprop", mg("delprop"), arg1(vin => delprop(vget(vin, "parent"), vget(vin, "key"))))
     runSet("minor.size", mg("size"), arg1(v => vint(size(v))), false)

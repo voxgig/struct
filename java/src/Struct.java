@@ -1820,8 +1820,8 @@ public class Struct {
     if (val == null || val.isEmpty()) {
       return S_MT;
     }
-    Matcher full = R_INJECT_FULL.matcher(val);
-    if (full.matches()) {
+    Matcher full = _injectfull(val);
+    if (null != full) {
       if (inj != null) {
         inj.full = true;
       }
@@ -3645,10 +3645,23 @@ public class Struct {
 
   // The name a whole-string reference gives, when it is a checker name in any case.
   private static String _refname(Object val) {
-    Matcher m = val instanceof String s ? R_INJECT_FULL.matcher(s) : null;
-    return null != m && m.matches() && R_CHECKER_NAME.matcher(m.group(1).toUpperCase(Locale.ROOT)).matches()
+    Matcher m = val instanceof String s ? _injectfull(s) : null;
+    return null != m && R_CHECKER_NAME.matcher(m.group(1).toUpperCase(Locale.ROOT)).matches()
         ? m.group(1)
         : null;
+  }
+
+  // R_INJECT_FULL backtracks quadratically on an unclosed string, so it runs
+  // only where it matches: the second backtick is the last character.
+  private static Matcher _injectfull(String val) {
+    int n = val.length();
+    if (1 < n && '`' == val.charAt(0) && n - 1 == val.indexOf('`', 1)) {
+      Matcher m = R_INJECT_FULL.matcher(val);
+      if (m.matches()) {
+        return m;
+      }
+    }
+    return null;
   }
 
   // Unknown: undefined and upper case, or a defined name in another case. Null disables a name.

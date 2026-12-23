@@ -523,7 +523,7 @@ object struct {
     def enc(v: Value, level: Int): Unit = v match {
       case Noval | VNull => b.append("null")
       case VBool(x) => b.append(if (x) "true" else "false")
-      case VNum(n) => b.append(numToString(n))
+      case VNum(n) => b.append(if (n.isNaN || n.isInfinite) "null" else numToString(n))
       case VStr(s) => escJson(s, b)
       case VFunc(_) => enc(func, level)
       case VSentinel(_) => b.append("null")

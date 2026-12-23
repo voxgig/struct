@@ -319,6 +319,23 @@ in-tree helpers: the `OrderedMap`, the hand-written JSON parser in
 `nlohmann/json` is a **test-harness-only** build requirement (corpus
 loading); the shipped headers never include it.
 
+### Text, numbers, and the locale
+
+Nothing the library reads or writes depends on the program's C locale. It
+reads and writes JSON numbers with a `.` radix point whatever `LC_NUMERIC`
+says, and reads a JSON integer outside the `int64_t` range as a double, as
+`JSON.parse` does. `$FORMAT number` and `$FORMAT integer` read text as
+JavaScript's `Number()` does: the whole text, less surrounding ASCII
+whitespace, with `Infinity` but not `inf` or `nan`. `$FORMAT integer` then
+truncates to `int64_t` rather than wrapping to 32 bits as `n | 0` does, and
+keeps a whole double past that range.
+
+Case changes affect ASCII letters only. `$FORMAT upper` and `$FORMAT lower`
+leave every other byte unchanged, so a non-ASCII letter keeps its case:
+`"äb"` becomes `"äB"`, where JavaScript gives `"ÄB"`. `escurl` keeps the
+ASCII letters and digits and percent-encodes every other byte, as
+`encodeURIComponent` does.
+
 ### Regex
 
 The regex layer wraps the C++ standard `<regex>` (ECMAScript dialect)

@@ -23,14 +23,25 @@ public func _injecthandler(_ inj: Injection, _ val: Value, _ ref: String, _ stor
   return val
 }
 
+// R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+// only where it matches: the second backtick is the last character.
+func _injectfull(_ s: String) -> NSTextCheckingResult? {
+  let u = s.utf16
+  let bt = UInt16(UInt8(ascii: "`"))
+  guard 1 < u.count, bt == u.first, u.index(before: u.endIndex) == u.dropFirst().firstIndex(of: bt)
+  else { return nil }
+  let r = NSRange(location: 0, length: u.count)
+  guard let m = R_INJECTION_FULL.firstMatch(in: s, range: r), m.range == r else { return nil }
+  return m
+}
+
 // MARK: - _injectstr — full or partial backtick injection
 
 public func _injectstr(_ raw: String, _ store: Value, _ inj: Injection?) -> Value {
   if raw.isEmpty { return .string("") }
   let nsRaw = raw as NSString
   // Full pattern: ^`($NAME|[^`]*)[0-9]*`$
-  let r = NSRange(location: 0, length: nsRaw.length)
-  if let m = R_INJECTION_FULL.firstMatch(in: raw, range: r), m.range == r {
+  if let m = _injectfull(raw) {
     var pathref = nsRaw.substring(with: m.range(at: 1))
     if pathref.count > 3 {
       pathref =

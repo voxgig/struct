@@ -345,6 +345,19 @@ class TestVoxgigStruct < Minitest::Test
     })
   end
 
+  def test_minor_edge_jsonify_nonfinite
+    nan = Float::NAN
+    inf = Float::INFINITY
+    compact = { 'indent' => 0 }
+    assert_equal 'null', VoxgigStruct.jsonify(nan)
+    assert_equal 'null', VoxgigStruct.jsonify(inf)
+    assert_equal 'null', VoxgigStruct.jsonify(-inf, compact)
+    assert_equal "[\n  1,\n  null\n]", VoxgigStruct.jsonify([1, -inf])
+    assert_equal '[1,null]', VoxgigStruct.jsonify([1, -inf], compact)
+    assert_equal "{\n  \"a\": null\n}", VoxgigStruct.jsonify({ 'a' => nan })
+    assert_equal '{"a":null}', VoxgigStruct.jsonify({ 'a' => nan }, compact)
+  end
+
   def test_minor_flatten
     @runsetflags.call(@minor_spec['flatten'], {}, lambda { |vin|
       VoxgigStruct.flatten(vin['val'], vin['depth'])
@@ -683,6 +696,16 @@ class TestVoxgigStruct < Minitest::Test
       assert deep_equal(result, expected),
              "Inject deep: expected #{expected.inspect}, got #{result.inspect}"
     end
+  end
+
+  def test_inject_unclosed_backtick_is_linear
+    s = "`#{'1' * 64_000}"
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal s, VoxgigStruct.inject({ 'a' => s }, {})['a']
+    assert_equal s, VoxgigStruct.validate({ 'a' => s }, { 'a' => s })['a']
+    assert_equal '`', VoxgigStruct.inject({ 'a' => "#{s}``" }, {})['a']
+    ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000
+    assert ms < 1000, "#{ms.round}ms"
   end
 
   # --- transform tests ---

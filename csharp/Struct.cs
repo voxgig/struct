@@ -1030,6 +1030,11 @@ namespace Voxgig.Struct
             {
                 return S_FUNCVIZ;
             }
+            // System.Text.Json refuses NaN and the infinities, which JSON.stringify writes as null.
+            if ((val is double d && !double.IsFinite(d)) || (val is float f && !float.IsFinite(f)))
+            {
+                return null;
+            }
             if (val is Dictionary<string, object?> map)
             {
                 var sorted = new Dictionary<string, object?>();
@@ -1145,7 +1150,7 @@ namespace Voxgig.Struct
                 if (v is string sv)
                 {
                     var m = R_CLONE_REF.Match(sv);
-                    if (m.Success && int.TryParse(m.Groups[1].Value, out int idx))
+                    if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
                     {
                         return refs[idx];
                     }
@@ -1804,9 +1809,9 @@ namespace Voxgig.Struct
                 return S_MT;
             }
 
-            var m = R_INJECTION_FULL.Match(val);
+            var m = _InjectFull(val);
 
-            if (m.Success)
+            if (null != m)
             {
                 if (state != null)
                 {
@@ -2651,7 +2656,7 @@ namespace Voxgig.Struct
                             return (object?)li;
                         }
 
-                        return v is double di ? (object?)di : v is string sv ? double.TryParse(sv, out double d) ? (object?)d : 0 : (object?)0;
+                        return v is double di ? (object?)di : v is string sv ? double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? (object?)d : 0 : (object?)0;
                     }
                     ,
                     "integer" => (k, v, p, path) =>
@@ -2668,7 +2673,7 @@ namespace Voxgig.Struct
 
                         return v is double di
                             ? (object?)(long)di
-                            : v is string sv ? double.TryParse(sv, out double d) ? (object?)(long)d : (object?)0L : (object?)0L;
+                            : v is string sv ? double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? (object?)(long)d : (object?)0L : (object?)0L;
                     }
                     ,
                     "concat" => (k, v, p, path) =>
@@ -4128,10 +4133,23 @@ namespace Voxgig.Struct
         // The name a whole-string reference gives, when it is a checker name in any case.
         private static string? _RefName(object? val)
         {
-            Match? m = val is string s ? R_INJECTION_FULL.Match(s) : null;
-            return null != m && m.Success && R_CHECKER_NAME.IsMatch(m.Groups[1].Value.ToUpperInvariant())
+            Match? m = val is string s ? _InjectFull(s) : null;
+            return null != m && R_CHECKER_NAME.IsMatch(m.Groups[1].Value.ToUpperInvariant())
                 ? m.Groups[1].Value
                 : null;
+        }
+
+        // R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+        // only where it matches: the second backtick is the last character.
+        private static Match? _InjectFull(string val)
+        {
+            int n = val.Length;
+            if (1 < n && '`' == val[0] && n - 1 == val.IndexOf('`', 1))
+            {
+                Match m = R_INJECTION_FULL.Match(val);
+                return m.Success ? m : null;
+            }
+            return null;
         }
 
         // Unknown: undefined and upper case, or a defined name in another case. Null disables a name.
@@ -4554,7 +4572,7 @@ namespace Voxgig.Struct
                 : Items(children, n =>
                 {
                     object? idx = n[0];
-                    if (idx is string s && long.TryParse(s, out long li))
+                    if (idx is string s && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out long li))
                     {
                         SetProp(n[1], S_DKEY, (object?)li);
                     }

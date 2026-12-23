@@ -248,6 +248,28 @@ void runAll(o.RunPack pack, dynamic spec) {
       false);
   rs('minor.jsonify', mg('jsonify'),
       arg1((vin) => s.jsonify(vget(vin, 'val'), vget(vin, 'flags'))), false);
+  // JSON cannot hold NaN or an infinity, so the corpus cannot either.
+  checks('minor.jsonify-nonfinite', () {
+    final rows = <List<dynamic>>[
+      ['NaN', double.nan, 'null', 'null'],
+      ['Infinity', double.infinity, 'null', 'null'],
+      ['-Infinity', double.negativeInfinity, 'null', 'null'],
+      [
+        '[1, -Infinity]',
+        [1, double.negativeInfinity],
+        '[\n  1,\n  null\n]',
+        '[1,null]'
+      ],
+      ['{a: NaN}', {'a': double.nan}, '{\n  "a": null\n}', '{"a":null}'],
+    ];
+    return [
+      for (final r in rows)
+        [
+          r[0],
+          s.jsonify(r[1]) == r[2] && s.jsonify(r[1], {'indent': 0}) == r[3]
+        ],
+    ];
+  });
   rs('minor.getelem', mg('getelem'), arg1((vin) {
     final alt = vget(vin, 'alt');
     return alt == null
@@ -800,6 +822,29 @@ void runValidateLocal() {
 }
 
 // ---------------------------------------------------------------------------
+// inject: what the corpus cannot time
+// ---------------------------------------------------------------------------
+
+void runInjectLocal() {
+  dynamic m(List<dynamic> kv) => s.jm(kv);
+
+  checks('inject-unclosed-backtick-is-linear', () {
+    final big = '`${'1' * 64000}';
+    final watch = Stopwatch()..start();
+    final injected = s.getprop(s.inject(m(['a', big]), m([])), 'a');
+    final valid = s.getprop(s.validate(m(['a', big]), m(['a', big])), 'a');
+    final stray = s.getprop(s.inject(m(['a', '$big``']), m([])), 'a');
+    final ms = watch.elapsedMilliseconds;
+    return [
+      ['inject keeps it', injected == big],
+      ['validate keeps it', valid == big],
+      ['a stray pair resolves', stray == '`'],
+      ['${ms}ms', ms < 1000],
+    ];
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The client path
 // ---------------------------------------------------------------------------
 
@@ -855,6 +900,7 @@ void main(List<String> argv) {
   runAll(pack, pack.spec);
   runCondenseLocal();
   runValidateLocal();
+  runInjectLocal();
   runClient(testfile);
   for (final f in failures) {
     print(f);

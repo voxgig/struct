@@ -1625,6 +1625,86 @@ test "jsonify-numbers" {
     }
 }
 
+fn formatOf(a: Allocator, name: []const u8, v: JsonValue) !JsonValue {
+    const spec = try parseValue(a, "{\"x\":[\"`$FORMAT`\",\"\",0]}");
+    const cmd = spec.object.get("x").?.array.data.items;
+    cmd[1] = .{ .string = name };
+    cmd[2] = v;
+    const res = try voxgig_struct.transform(a, .null, spec);
+    return res.out.object.get("x").?;
+}
+
+// Floats past an i64, the infinities and NaN, which a cast to i64 cannot take.
+test "float-text" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const inf = std.math.inf(f64);
+    const nan = std.math.nan(f64);
+
+    try testing.expectEqual(@as(i64, std.math.maxInt(i64)), voxgig_struct.size(.{ .float = 1e19 }));
+    try testing.expectEqual(@as(i64, std.math.minInt(i64)), voxgig_struct.size(.{ .float = -inf }));
+    try testing.expectEqual(@as(i64, 0), voxgig_struct.size(.{ .float = nan }));
+    try testing.expectEqual(@as(i64, -3), voxgig_struct.size(.{ .float = -2.5 }));
+
+    const keys = [_]struct { f64, []const u8 }{
+        .{ 1e19, "10000000000000000000" },
+        .{ inf, "Infinity" },
+        .{ -inf, "-Infinity" },
+        .{ nan, "" },
+        .{ -2.5, "-3" },
+    };
+    for (keys) |row| {
+        try testing.expectEqualStrings(row[1], try voxgig_struct.strkey(a, .{ .float = row[0] }));
+    }
+
+    // Past an i64: no exponent, and the text reads back as the same double.
+    for ([_]f64{ 1e21, -1e300 }) |f| {
+        const texts = [_][]const u8{
+            try voxgig_struct.strkey(a, .{ .float = f }),
+            try voxgig_struct.stringify(a, .{ .float = f }, null),
+            try voxgig_struct.pathify(a, .{ .float = f }, 0, 0),
+            (try formatOf(a, "string", .{ .float = f })).string,
+        };
+        for (texts) |t| try testing.expectEqual(f, try std.fmt.parseFloat(f64, t));
+    }
+
+    const list = try parseValue(a, "[0,0,0,0]");
+    const items = list.array.data.items;
+    items[0] = .{ .float = 1e19 };
+    items[1] = .{ .float = -inf };
+    items[2] = .{ .float = nan };
+    items[3] = .{ .float = 2.5 };
+    try testing.expectEqualStrings("[10000000000000000000,null,null,2.5]", try voxgig_struct.stringify(a, list, null));
+    const pretty = try voxgig_struct.stringifyPretty(a, list, null, true);
+    try testing.expect(null != std.mem.indexOf(u8, pretty, "10000000000000000000,null,null,2.5"));
+    try testing.expectEqualStrings("10000000000000000000.-Infinity.NaN.2", try voxgig_struct.pathify(a, list, 0, 0));
+    try testing.expectEqualStrings("Infinity", try voxgig_struct.pathify(a, .{ .float = inf }, 0, 0));
+    try testing.expectEqualStrings("10000000000000000000", try voxgig_struct.pathify(a, .{ .float = 1e19 }, 0, 0));
+
+    var map = try parseValue(a, "{\"\":0,\"2\":1,\"2.5\":2}");
+    map = try voxgig_struct.delprop(a, map, .{ .float = 1e19 });
+    map = try voxgig_struct.delprop(a, map, .{ .float = 2.5 });
+    map = try voxgig_struct.delprop(a, map, .{ .float = nan });
+    try testing.expectEqualStrings("{\"2.5\":2}", try voxgig_struct.jsonifyCompact(a, map));
+
+    try testing.expectEqual(@as(f64, 1e19), (try voxgig_struct.slice(a, .{ .float = 1e19 }, null, null)).float);
+    try testing.expectEqual(@as(i64, 9), (try voxgig_struct.slice(a, .{ .float = inf }, 0, 10)).integer);
+    try testing.expect(std.math.isNan((try voxgig_struct.slice(a, .{ .float = nan }, null, null)).float));
+
+    try testing.expectEqual(@as(f64, 1e19), (try formatOf(a, "number", .{ .string = "1e19" })).float);
+    try testing.expectEqual(inf, (try formatOf(a, "number", .{ .string = "Infinity" })).float);
+    try testing.expectEqual(@as(i64, 0), (try formatOf(a, "number", .{ .string = "NaN" })).integer);
+    for ([_]JsonValue{ .{ .string = "1e19" }, .{ .float = -1e21 } }) |v| {
+        const n = try formatOf(a, "integer", v);
+        try testing.expect(n == .integer or n == .float);
+    }
+    try testing.expectEqual(@as(i64, 0), (try formatOf(a, "integer", .{ .string = "-Infinity" })).integer);
+    try testing.expectEqual(@as(i64, 0), (try formatOf(a, "integer", .{ .float = nan })).integer);
+    try testing.expectEqualStrings("Infinity", (try formatOf(a, "string", .{ .float = inf })).string);
+    try testing.expectEqualStrings("NAN", (try formatOf(a, "upper", .{ .float = nan })).string);
+}
+
 // Control characters whose escape some ports spell differently, so the corpus leaves them out.
 test "jsonify-escapes" {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);

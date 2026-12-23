@@ -358,25 +358,138 @@ static void number_checks(void) {
   }
 }
 
-/* A locale whose decimal point is a comma: the system's de_DE.UTF-8, or one built by localedef
-   from glibc's locale sources into a temporary folder, named in dir for removal. */
-static bool comma_locale(char* dir, size_t cap) {
+/* $FORMAT name applied to one value, which it takes. */
+static voxgig_value* format_one(const char* name, voxgig_value* v) {
+  voxgig_value* spec = hold(voxgig_new_list());
+  voxgig_list_push(voxgig_as_list(spec), voxgig_new_string("`$FORMAT`"));
+  voxgig_list_push(voxgig_as_list(spec), voxgig_new_string(name));
+  voxgig_list_push(voxgig_as_list(spec), v);
+  return hold(voxgig_transform(NULL, spec, NULL));
+}
+
+/* Text is read as Number() reads it, and an integer past int64 as the double JSON.parse gives. */
+static void reading_checks(void) {
+  struct {
+    const char* text;
+    double number;
+    double integer;
+  } rows[] = {
+      {"1,5", 0, 0},
+      {"7 ", 7, 7},
+      {"\t-2.5e1\n", -25, -25},
+      {"-1.9", -1.9, -1},
+      {"inf", 0, 0},
+      {"nan", 0, 0},
+      {"infinity", 0, 0},
+      {"Infinity", INFINITY, 0},
+      {" -Infinity", -INFINITY, 0},
+      {"1e400", INFINITY, 0},
+      {"0x1F", 31, 31},
+      {"0o17", 15, 15},
+      {"0b101", 5, 5},
+      {"-0x10", 0, 0},
+      {"0x", 0, 0},
+      {"0b2", 0, 0},
+      {"0x1p3", 0, 0},
+      {"1e", 0, 0},
+      {"1_0", 0, 0},
+      {"", 0, 0},
+      {" ", 0, 0},
+      {".5", 0.5, 0},
+      {"5.", 5, 5},
+      {".", 0, 0},
+      {"2147483648", 2147483648.0, -2147483648.0},
+      {"4294967297", 4294967297.0, 1},
+      {"1e19", 1e19, -1981284352},
+      {"-1e19", -1e19, 1981284352},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    voxgig_value* n = format_one("number", voxgig_new_string(rows[i].text));
+    voxgig_value* in = format_one("integer", voxgig_new_string(rows[i].text));
+    CHECK(voxgig_is_number(n) && rows[i].number == voxgig_as_double(n), rows[i].text);
+    CHECK(voxgig_is_int(in) && rows[i].integer == (double)voxgig_as_int(in), rows[i].text);
+  }
+  CHECK(0 == voxgig_as_int(format_one("integer", voxgig_new_double(INFINITY))), "integer inf");
+  CHECK(0 == voxgig_as_int(format_one("integer", voxgig_new_double(NAN))), "integer nan");
+  CHECK(-1981284352 == voxgig_as_int(format_one("integer", voxgig_new_double(1e19))),
+        "integer 1e19");
+  CHECK(1 == voxgig_as_int(format_one("integer", voxgig_new_int(4294967297))), "integer int");
+  voxgig_value* nan = format_one("number", voxgig_new_double(NAN));
+  CHECK(voxgig_is_int(nan) && 0 == voxgig_as_int(nan), "number nan");
+
+  const char* ints[][2] = {
+      {"[9223372036854775807,-9223372036854775808]", "[9223372036854775807,-9223372036854775808]"},
+      {"[12345678901234567890,-9223372036854775809]",
+       "[12345678901234567000,-9223372036854776000]"},
+  };
+  for (size_t i = 0; i < sizeof(ints) / sizeof(ints[0]); i++) {
+    char* js = voxgig_to_json(J(ints[i][0]));
+    CHECK(js && 0 == strcmp(js, ints[i][1]), ints[i][1]);
+    if (js && 0 != strcmp(js, ints[i][1]))
+      fprintf(stderr, "  got: %s\n", js);
+    free(js);
+  }
+  release_held();
+}
+
+/* A locale, the system's or one built by localedef from glibc's locale sources into a temporary
+   folder, named in dir for removal. */
+static bool use_locale(const char* name, const char* source, const char* charmap, char* dir,
+                       size_t cap) {
   dir[0] = '\0';
-  if (!setlocale(LC_ALL, "de_DE.UTF-8") && 0 == access("/usr/share/i18n/locales/de_DE", R_OK)) {
-    snprintf(dir, cap, "%s", "/tmp/voxgig-locale-XXXXXX");
-    if (!mkdtemp(dir)) {
-      dir[0] = '\0';
-      return false;
-    }
-    char cmd[256];
-    snprintf(cmd, sizeof cmd, "localedef -i de_DE -f UTF-8 %s/de_DE.UTF-8 >/dev/null 2>&1", dir);
-    /* localedef exits 1 when it has only warned, so setlocale decides. */
+  if (setlocale(LC_ALL, name))
+    return true;
+  char src[128];
+  snprintf(src, sizeof src, "/usr/share/i18n/locales/%s", source);
+  if (0 != access(src, R_OK))
+    return false;
+  snprintf(dir, cap, "%s", "/tmp/voxgig-locale-XXXXXX");
+  if (!mkdtemp(dir)) {
+    dir[0] = '\0';
+    return false;
+  }
+  char cmd[256];
+  snprintf(cmd, sizeof cmd, "localedef -i %s -f %s %s/%s >/dev/null 2>&1", source, charmap, dir,
+           name);
+  /* localedef exits 1 when it has only warned, so setlocale decides. */
+  if (system(cmd)) {
+  }
+  setenv("LOCPATH", dir, 1);
+  return NULL != setlocale(LC_ALL, name);
+}
+
+static void drop_locale(char* dir) {
+  setlocale(LC_ALL, "C");
+  unsetenv("LOCPATH");
+  if (dir[0]) {
+    char cmd[128];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     if (system(cmd)) {
     }
-    setenv("LOCPATH", dir, 1);
-    setlocale(LC_ALL, "de_DE.UTF-8");
   }
-  return 0 == strcmp(",", localeconv()->decimal_point);
+}
+
+/* A locale whose decimal point is a comma. */
+static bool comma_locale(char* dir, size_t cap) {
+  return use_locale("de_DE.UTF-8", "de_DE", "UTF-8", dir, cap) &&
+         0 == strcmp(",", localeconv()->decimal_point);
+}
+
+/* Case changes and \b read ASCII only, whatever LC_CTYPE says of a byte above 0x7F. */
+static void ctype_checks(void) {
+  char dir[64];
+  if (!use_locale("de_DE.ISO-8859-1", "de_DE", "ISO-8859-1", dir, sizeof dir)) {
+    printf("SKIP: ctype checks: no de_DE.ISO-8859-1 locale, and localedef could not build one\n");
+  } else {
+    voxgig_value* lower = format_one("lower", voxgig_new_string("\303\204B"));
+    CHECK(0 == strcmp("\303\204b", voxgig_as_string(lower)), "single-byte locale: lower");
+    voxgig_value* upper = format_one("upper", voxgig_new_string("\342\202\254b"));
+    CHECK(0 == strcmp("\342\202\254B", voxgig_as_string(upper)), "single-byte locale: upper");
+    CHECK(voxgig_re_test("\\bx", "\303\252x"), "single-byte locale: \\b");
+    CHECK(!voxgig_re_test("\\Bx", "\303\252x"), "single-byte locale: \\B");
+    release_held();
+  }
+  drop_locale(dir);
 }
 
 /* JSON numbers are read and written the same under a decimal comma. */
@@ -402,13 +515,7 @@ static void locale_checks(void) {
     out = hold(voxgig_transform(NULL, spec, NULL));
     CHECK(same_json(out, J("[\"0.5\",\"53.3498053\",\"1.5e-7\"]")), "comma locale: $FORMAT string");
   }
-  setlocale(LC_ALL, "C");
-  if (dir[0]) {
-    char cmd[128];
-    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
-    if (system(cmd)) {
-    }
-  }
+  drop_locale(dir);
 }
 
 int main(void) {
@@ -534,7 +641,9 @@ int main(void) {
   }
 
   number_checks();
+  reading_checks();
   locale_checks();
+  ctype_checks();
   condense_checks();
   validate_checks();
   function_checks();

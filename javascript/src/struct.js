@@ -2883,8 +2883,15 @@ function _checknames(spec, store, path, errs, last) {
 }
 // The name a whole-string reference gives, when it is a checker name in any case.
 function _refname(val) {
-  const m = S_string === typeof val ? re_find(R_INJECTION_FULL, val) : null
+  const m = S_string === typeof val ? _injectfull(val) : null
   return null != m && re_test(R_CHECKER_NAME, m[1].toUpperCase()) ? m[1] : NONE
+}
+// R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
+// only where it matches: the second backtick is the last character.
+function _injectfull(val) {
+  return 1 < val.length && S_BT === val[0] && val.length - 1 === val.indexOf(S_BT, 1)
+    ? re_find(R_INJECTION_FULL, val)
+    : null
 }
 // Unknown: undefined and upper case, or a defined name in another case. Null disables a name.
 function _unknownname(name, store) {
@@ -3054,7 +3061,7 @@ function _injectstr(val, store, inj) {
   }
   let out = val
   // Pattern examples: "`a.b.c`", "`$NAME`", "`$NAME1`"
-  const m = val.match(R_INJECTION_FULL)
+  const m = _injectfull(val)
   // Full string of the val is an injection.
   if (m) {
     if (null != inj) {

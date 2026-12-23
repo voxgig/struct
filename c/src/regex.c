@@ -123,6 +123,10 @@ static void cc_set_range(voxgig_charclass* cc, int lo, int hi) {
   for (int c = lo; c <= hi; c++)
     cc_set(cc, c);
 }
+/* A \w byte, as \b reads one: ASCII only, whatever the locale. */
+static bool word_byte(char c) {
+  return ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || '_' == c;
+}
 static bool cc_has(const voxgig_charclass* cc, int ch) {
   ch &= 0xFF;
   return (cc->bits[ch >> 3] >> (ch & 7)) & 1u;
@@ -769,10 +773,8 @@ static thread_t* tl_add(threadlist* tl, int pc, const int* slots, int nslots, in
     return tl_add(tl, pc + 1, slots, nslots, sp, re, input, ilen);
   }
   if (in->op == OP_WB || in->op == OP_NWB) {
-    bool left =
-        sp > 0 && (isalnum((unsigned char)input[sp - 1]) || (unsigned char)input[sp - 1] == '_');
-    bool right =
-        (size_t)sp < ilen && (isalnum((unsigned char)input[sp]) || (unsigned char)input[sp] == '_');
+    bool left = sp > 0 && word_byte(input[sp - 1]);
+    bool right = (size_t)sp < ilen && word_byte(input[sp]);
     bool at_boundary = left != right;
     bool want = in->op == OP_WB;
     if (at_boundary != want)

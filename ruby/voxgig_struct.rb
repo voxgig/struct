@@ -594,6 +594,7 @@ module VoxgigStruct
   def self._json_stringify(val, indent, depth)
     return 'null' if val.nil?
     return val.to_s if [true, false].include?(val)
+    return 'null' if val.is_a?(Float) && !val.finite?
     return val.to_s if val.is_a?(Numeric)
     return JSON.generate(val) if val.is_a?(String)
 
@@ -1045,7 +1046,7 @@ module VoxgigStruct
     return S_MT unless val.is_a?(String) && val != S_MT
 
     out = val
-    m = R_FULL_INJECT.match(val)
+    m = _injectfull(val)
 
     # Full string injection: "`path.ref`" or "`$CMD`"
     if m
@@ -1785,8 +1786,16 @@ module VoxgigStruct
 
   # The name a whole-string reference gives, when it is a checker name in any case.
   def self._refname(val)
-    m = val.is_a?(String) ? R_FULL_INJECT.match(val) : nil
+    m = val.is_a?(String) ? _injectfull(val) : nil
     !m.nil? && R_CHECKER_NAME.match?(m[1].upcase) ? m[1] : nil
+  end
+
+  # R_FULL_INJECT backtracks quadratically on an unclosed string, so it runs
+  # only where it matches: the second backtick is the last character.
+  def self._injectfull(val)
+    return nil unless val.length > 1 && val[0] == S_BT && val.index(S_BT, 1) == val.length - 1
+
+    R_FULL_INJECT.match(val)
   end
 
   # Unknown: undefined and upper case, or a defined name in another case. Null disables a name.

@@ -628,6 +628,15 @@ const { equal, deepEqual, throws } = node_assert_1.default;
     (0, node_test_1.test)('inject-deep', async () => {
         await runset(spec.inject.deep, (vin) => struct.inject(vin.val, vin.store));
     });
+    (0, node_test_1.test)('inject-unclosed-backtick-is-linear', () => {
+        const s = '`' + '1'.repeat(64000);
+        const start = Date.now();
+        equal(struct.inject({ a: s }, {}).a, s);
+        equal(struct.validate({ a: s }, { a: s }).a, s);
+        equal(struct.inject({ a: s + '``' }, {}).a, '`');
+        const ms = Date.now() - start;
+        (0, node_assert_1.default)(ms < 1000, ms + 'ms');
+    });
     // transform tests
     // ===============
     (0, node_test_1.test)('transform-basic', async () => {

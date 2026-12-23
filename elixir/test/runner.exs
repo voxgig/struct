@@ -616,6 +616,7 @@ defmodule Runner do
     run_condense_local()
     run_validate_local()
     run_scope_local()
+    run_inject_local()
 
     run_client(testfile)
 
@@ -1315,6 +1316,34 @@ defmodule Runner do
         {"min 1.0 and max 2.0 count as 1 and 2",
          errsof.("x", nof.(m.(["min", 1.0, "max", 2.0]))) == ["Expected 1 to 2 of number, integer, but found string: x."]}
       ]
+    end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # inject: what the corpus cannot time
+  # ---------------------------------------------------------------------------
+
+  defp run_inject_local do
+    m = &S.jm/1
+
+    checks("inject-unclosed-backtick-is-linear", fn ->
+      big = "`" <> String.duplicate("1", 64_000)
+      start = System.monotonic_time(:millisecond)
+      injected = S.getprop(S.inject(m.(["a", big]), m.([])), "a")
+      valid = S.getprop(S.validate(m.(["a", big]), m.(["a", big])), "a")
+      stray = S.getprop(S.inject(m.(["a", big <> "``"]), m.([])), "a")
+      ms = System.monotonic_time(:millisecond) - start
+
+      [
+        {"inject keeps it", injected == big},
+        {"validate keeps it", valid == big},
+        {"a stray pair resolves", stray == "`"},
+        {"#{ms}ms", ms < 1000}
+      ]
+    end)
+
+    checks("inject-full-excludes-final-newline", fn ->
+      [{"the newline stays", S.getprop(S.inject(m.(["x", "`a`\n"]), m.(["a", 1])), "x") == "1\n"}]
     end)
   end
 
