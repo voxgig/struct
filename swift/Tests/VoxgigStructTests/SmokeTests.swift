@@ -23,6 +23,14 @@ final class SmokeTests: XCTestCase {
     XCTAssertLessThan(ms, 1000, "\(ms)ms")
   }
 
+  func testParseJoinsAnEscapedSurrogatePair() throws {
+    XCTAssertEqual(try JSON.parse(#""\ud83d\ude00""#), .string("\u{1F600}"))
+    XCTAssertEqual(try JSON.parse(#""\u00e9\u2603A""#), .string("\u{E9}\u{2603}A"))
+    XCTAssertEqual(
+      try JSON.parse(#""\ud83d \ude00 \ud83d\u0041""#), .string("\u{FFFD} \u{FFFD} \u{FFFD}A"))
+    XCTAssertThrowsError(try JSON.parse(#""\ud83d\u00""#))
+  }
+
   func testGetpath() throws {
     let store = try JSON.parse(#"{"a":{"b":{"c":42}}}"#)
     XCTAssertEqual(getpath(store, .string("a.b.c")), .int(42))

@@ -161,15 +161,7 @@ public enum JSON {
             out.append(0x09)
             pos += 2
           case UInt8(ascii: "u"):
-            guard pos + 5 < bytes.count else { throw JSONParseError.unterminated(pos) }
-            let hex = String(decoding: bytes[(pos + 2)..<(pos + 6)], as: UTF8.self)
-            guard let code = UInt32(hex, radix: 16),
-              let scalar = Unicode.Scalar(code)
-            else {
-              throw JSONParseError.unexpected("bad \\u escape", pos)
-            }
-            out.append(contentsOf: String(scalar).utf8)
-            pos += 6
+            out.append(contentsOf: String(try parseUnicode()).utf8)
           default:
             out.append(e)
             pos += 2
@@ -180,6 +172,32 @@ public enum JSON {
         }
       }
       throw JSONParseError.unterminated(pos)
+    }
+
+    // A high surrogate joins the low one escaped after it; a lone half is
+    // U+FFFD, since it is no scalar.
+    mutating func parseUnicode() throws -> Unicode.Scalar {
+      var code = try codeUnit(pos)
+      pos += 6
+      if 0xD800 <= code, code < 0xDC00, pos + 1 < bytes.count,
+        bytes[pos] == UInt8(ascii: "\\"), bytes[pos + 1] == UInt8(ascii: "u")
+      {
+        let low = try codeUnit(pos)
+        if 0xDC00 <= low, low <= 0xDFFF {
+          code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+          pos += 6
+        }
+      }
+      return Unicode.Scalar(code) ?? "\u{FFFD}"
+    }
+
+    func codeUnit(_ at: Int) throws -> UInt32 {
+      guard at + 5 < bytes.count else { throw JSONParseError.unterminated(at) }
+      let hex = String(decoding: bytes[(at + 2)..<(at + 6)], as: UTF8.self)
+      guard let unit = UInt32(hex, radix: 16) else {
+        throw JSONParseError.unexpected("bad \\u escape", at)
+      }
+      return unit
     }
 
     mutating func parseKeyword() throws -> Value {
