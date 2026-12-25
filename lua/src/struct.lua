@@ -116,7 +116,6 @@ local S_null = "null"
 -- represents an absent/undefined value (the canonical TS `undefined`/NONE).
 local NULLMARK = "__NULL__"
 local S_number = "number"
-local S_object = "object"
 local S_string = "string"
 local S_decimal = "decimal"
 local S_integer = "integer"
@@ -504,6 +503,58 @@ local function typify(value)
   return T_any
 end
 
+-- string.lower, string.upper and `<` on two strings follow the C library's locale. A name's
+-- case and a key's order are those of its bytes, as the C locale gives them.
+local clocale = {}
+do
+  local LOWER, UPPER = {}, {}
+  for b = 65, 90 do
+    LOWER[string.char(b)] = string.char(b + 32)
+    UPPER[string.char(b + 32)] = string.char(b)
+  end
+
+  function clocale.lower(s)
+    return (s:gsub("[A-Z]", LOWER))
+  end
+
+  function clocale.upper(s)
+    return (s:gsub("[a-z]", UPPER))
+  end
+
+  local byte = string.byte
+  local function lt(a, b)
+    if S_string ~= type(a) or S_string ~= type(b) then
+      return a < b
+    end
+    local alen, blen = #a, #b
+    for i = 1, alen < blen and alen or blen do
+      local x, y = byte(a, i), byte(b, i)
+      if x ~= y then
+        return x < y
+      end
+    end
+    return alen < blen
+  end
+  clocale.lt = lt
+
+  function clocale.le(a, b)
+    if S_string ~= type(a) or S_string ~= type(b) then
+      return a <= b
+    end
+    return a == b or lt(a, b)
+  end
+
+  -- In the C locale `<` already orders by byte, and table.sort is quicker without a function.
+  function clocale.sort(keys)
+    local collate = os and os.setlocale and os.setlocale(nil, "collate")
+    if "C" == collate or "POSIX" == collate then
+      table.sort(keys)
+    else
+      table.sort(keys, lt)
+    end
+  end
+end
+
 -- A value as JavaScript's '' + v writes it, and a number as String(n) does, or with json as
 -- JSON.stringify does: the shortest digits that read back as it, laid out as Number::toString
 -- lays them out, with no radix character from the locale. An integer keeps its own digits.
@@ -725,7 +776,7 @@ local function keysof(val)
     for k, _ in pairs(val) do
       table.insert(keys, k)
     end
-    table.sort(keys)
+    clocale.sort(keys)
     return keys
   else
     -- For lists, create array of stringified indices (0-based to match JS/Go)
@@ -767,7 +818,7 @@ local function items(val)
     for k in pairs(val) do
       table.insert(keys, k)
     end
-    table.sort(keys)
+    clocale.sort(keys)
 
     for _, k in ipairs(keys) do
       table.insert(result, { k, val[k] })
@@ -807,8 +858,8 @@ end
 -- @return (string) The URL-encoded string
 local function escurl(s)
   s = s or S_MT
-  -- Match encodeURIComponent: preserve A-Za-z0-9 - _ . ~ ! ' ( ) *
-  local result, _ = s:gsub("([^%w%-_%.~!'%(%)%*])", function(c)
+  -- Match encodeURIComponent: preserve A-Za-z0-9 - _ . ~ ! ' ( ) *. %w follows the locale.
+  local result, _ = s:gsub("([^A-Za-z0-9%-_%.~!'%(%)%*])", function(c)
     return string.format("%%%02X", string.byte(c))
   end)
   return result
@@ -1121,7 +1172,7 @@ stringify = function(val, maxlen, pretty)
       for k in pairs(t) do
         table.insert(keys, k)
       end
-      table.sort(keys)
+      clocale.sort(keys)
       return keys
     end
 
@@ -2119,8 +2170,8 @@ local function inject(val, store, injdef)
           table.insert(regular_keys, k)
         end
       end
-      table.sort(regular_keys)
-      table.sort(ds_keys)
+      clocale.sort(regular_keys)
+      clocale.sort(ds_keys)
       nodekeys = flatten({ regular_keys, ds_keys })
       inj.named = 0 < #regular_keys
     else
@@ -2698,7 +2749,7 @@ local function jsnumber(v)
   end
   local base, digits = s:match("^0([xXoObB])([0-9A-Fa-f]+)$")
   if nil ~= base then
-    base = base:lower()
+    base = clocale.lower(base)
     if "o" == base and digits:find("[^0-7]") or "b" == base and digits:find("[^01]") then
       return nil
     elseif "o" == base then
@@ -2744,10 +2795,10 @@ local FORMATTER = {
     return v
   end,
   upper = function(_k, v)
-    return isnode(v) and v or string.upper(numstr(v))
+    return isnode(v) and v or clocale.upper(numstr(v))
   end,
   lower = function(_k, v)
-    return isnode(v) and v or string.lower(numstr(v))
+    return isnode(v) and v or clocale.lower(numstr(v))
   end,
   string = function(_k, v)
     return isnode(v) and v or numstr(v)
@@ -2961,7 +3012,7 @@ end
 
 -- A generic type validator. Ref is used to determine which type to check.
 local function validate_TYPE(inj, _val, ref)
-  local tname = slice(ref, 1):lower()
+  local tname = clocale.lower(slice(ref, 1))
 
   -- Find type index in TYPENAME
   local typev = 0
@@ -3145,7 +3196,7 @@ local function describeAlternatives(tvals)
   for _, v in ipairs(tvals) do
     table.insert(valdesc, stringify(v))
   end
-  local out = table.concat(valdesc, ", "):gsub("`%$([A-Z]+)`", string.lower)
+  local out = table.concat(valdesc, ", "):gsub("`%$([A-Z]+)`", clocale.lower)
   return out
 end
 
@@ -3480,7 +3531,7 @@ local function _validatebound(inj, store, name)
   local ctype = typify(cval)
 
   if 2 == nargs and not _admits(cval, getprop(parent, 2), inj, store) then
-    local specdesc = stringify(getprop(parent, 2)):gsub("`%$([A-Z]+)`", string.lower)
+    local specdesc = stringify(getprop(parent, 2)):gsub("`%$([A-Z]+)`", clocale.lower)
     table.insert(inj.errs, _invalidTypeMsg(inj.path, specdesc, ctype, cval, "V0410"))
     return SKIP
   end
@@ -3655,7 +3706,7 @@ do
 
   -- A spec as an error message shows it.
   local function _specdesc(spec)
-    return (stringify(spec):gsub("`%$([A-Z]+)`", string.lower))
+    return (stringify(spec):gsub("`%$([A-Z]+)`", clocale.lower))
   end
 
   -- Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
@@ -4195,13 +4246,13 @@ local function select_CMP(inj, val, ref, store)
 
     local pass = false
 
-    if "$GT" == ref and point > term then
+    if "$GT" == ref and clocale.lt(term, point) then
       pass = true
-    elseif "$LT" == ref and point < term then
+    elseif "$LT" == ref and clocale.lt(point, term) then
       pass = true
-    elseif "$GTE" == ref and point >= term then
+    elseif "$GTE" == ref and clocale.le(term, point) then
       pass = true
-    elseif "$LTE" == ref and point <= term then
+    elseif "$LTE" == ref and clocale.le(point, term) then
       pass = true
     elseif "$LIKE" == ref then
       if re_test then
@@ -4410,7 +4461,7 @@ _refname = function(val)
   local ref = type(val) == S_string and val:match("^`([^`]*)`$") or NONE
   if NONE ~= ref then
     ref = ref:match("^(%$[A-Z]+)%d+$") or ref
-    if ref:upper():match("^%$[A-Z]+$") then
+    if clocale.upper(ref):match("^%$[A-Z]+$") then
       return ref
     end
   end
@@ -4429,7 +4480,7 @@ _unknownname = function(name, store)
     local found = getprop(store, n)
     return NONE ~= found and false ~= found
   end
-  local upper = name:upper()
+  local upper = clocale.upper(name)
   return not known(name) and (upper == name or known(upper))
 end
 
@@ -4738,7 +4789,7 @@ local function condense(val)
   for s in pairs(symset) do
     table.insert(sym, s)
   end
-  table.sort(sym)
+  clocale.sort(sym)
   local symid = {}
   for i, s in ipairs(sym) do
     symid[s] = i - 1
@@ -4838,7 +4889,7 @@ local function condenseSymId(cond, key)
     local s = condenseStr(sym[mid + 1])
     if s == key then
       return mid
-    elseif s < key then
+    elseif clocale.lt(s, key) then
       lo = mid + 1
     else
       hi = mid - 1
