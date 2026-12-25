@@ -18,6 +18,7 @@ php/
 ├── tests/StructTest.php    # corpus-driven tests (loads ../build/test/)
 ├── tests/Runner.php        # shared corpus runner helper
 ├── tests/RegexPathologicalTest.php   # regex edge-case panel
+├── tests/NulNameTest.php   # names that begin with a zero byte, as arrays and as objects
 ├── tests/ClientTest.php · tests/SDK.php   # SDK/integration tests
 ├── tests/WalkBench.php     # walk micro-benchmark (make bench)
 ├── phpunit.xml             # test suite config (bootstrap: vendor/autoload.php)
@@ -76,6 +77,17 @@ make inspect     # PHP + project version
   null as no-value; value-processors preserve it. Internal Group B reads use
   `_getprop`, not the null-normalising public `getprop`. Re-read the Group A/B
   rule before touching any read/merge/clone path.
+- **`$obj->$name` raises PHP's `Error` for a name that begins with a zero
+  byte**, and `property_exists` answers false for one that is there. JSON can
+  spell such a name and `(object) $array` makes it a property, so copy a map by
+  building an array and casting it, never by `$copy->$k = ...`. Read one with
+  `get_object_vars`. Write one in place with `_setnulfield`, which goes through
+  an `ArrayObject`: PHP 8.5 deprecates an object as its storage, PHP has no
+  other way to add or remove such a property in place, and the `@` there
+  silences the notice. `json_encode` leaves such a property out of an object
+  and keeps the key of an array, so `jsonFinite` hands it an array for a map
+  that has one. `foreach` over the object gives the name wrongly, with a
+  notice. `tests/NulNameTest.php` holds the answers the canonical gives.
 - **`validate` throws `\Exception`** (not a subclass) when no `errs` collector is
   supplied; `re_compile` throws `\InvalidArgumentException` on a bad pattern.
 - **The `$path` in `walk` callbacks is reused** from a shared per-depth pool —

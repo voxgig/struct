@@ -396,13 +396,13 @@ class Struct
     public static function jm(mixed ...$kv): object
     {
         $kvsize = count($kv);
-        $o = new \stdClass();
+        $o = [];
         for ($i = 0; $i < $kvsize; $i += 2) {
             $k = $kv[$i] ?? ('$KEY' . $i);
             $k = is_string($k) ? $k : self::stringify($k);
-            $o->$k = $kv[$i + 1] ?? null;
+            $o[$k] = $kv[$i + 1] ?? null;
         }
-        return $o;
+        return (object) $o;
     }
 
     /**
@@ -464,6 +464,8 @@ class Struct
             $prop = is_string($key) ? $key : self::_mapkey($key);
             if (property_exists($val, $prop)) {
                 $out = $val->$prop;
+            } elseif (str_starts_with($prop, "\0")) {
+                $out = self::_nulfield($val, $prop, $alt);
             } else {
                 $out = $alt;
             }
@@ -508,6 +510,35 @@ class Struct
     private static function _mapkey(mixed $key): string
     {
         return is_string($key) ? $key : self::_condenseStr($key);
+    }
+
+    /**
+     * JSON can spell a member name that begins with U+0000. An array takes it
+     * as a key and `(object)` makes it a property, but `$obj->$name` raises an
+     * Error for it and property_exists answers false.
+     */
+    private static function _nulname(mixed $name): bool
+    {
+        return is_string($name) && str_starts_with($name, "\0");
+    }
+
+    private static function _nulfield(object $obj, string $name, mixed $alt): mixed
+    {
+        $fields = get_object_vars($obj);
+        return array_key_exists($name, $fields) ? $fields[$name] : $alt;
+    }
+
+    /** Sets such a property on the object itself, or removes it when $val is the no-value. */
+    private static function _setnulfield(object $obj, string $name, mixed $val): void
+    {
+        // An ArrayObject over an object writes that object's own properties, and nothing else
+        // writes such a name in place. PHP 8.5 deprecates it, which the @ silences.
+        $fields = @new \ArrayObject($obj);
+        if (self::undef() !== $val) {
+            $fields[$name] = $val;
+        } elseif ($fields->offsetExists($name)) {
+            unset($fields[$name]);
+        }
     }
 
     /**
@@ -801,11 +832,14 @@ class Struct
             return array_map(fn ($v) => self::jsonFinite($v, $depth + 1), $val);
         }
         if ($val instanceof \stdClass && self::undef() !== $val) {
-            $out = new \stdClass();
+            $out = [];
+            $nulnamed = false;
             foreach (get_object_vars($val) as $k => $v) {
-                $out->$k = self::jsonFinite($v, $depth + 1);
+                $nulnamed = $nulnamed || (is_string($k) && str_starts_with($k, "\0"));
+                $out[$k] = self::jsonFinite($v, $depth + 1);
             }
-            return $out;
+            // json_encode leaves such a property out of an object, and writes it from an array.
+            return $nulnamed ? $out : (object) $out;
         }
         return $val;
     }
@@ -1118,12 +1152,11 @@ class Struct
                 }
                 return $result;
             } elseif (is_object($v)) {
-                $objVars = get_object_vars($v);
-                $result = new \stdClass();
-                foreach ($objVars as $k => $item) {
-                    $result->$k = $replacer($item);
+                $result = [];
+                foreach (get_object_vars($v) as $k => $item) {
+                    $result[$k] = $replacer($item);
                 }
-                return $result;
+                return (object) $result;
             } else {
                 return $v;
             }
@@ -1155,12 +1188,11 @@ class Struct
                 }
                 return $result;
             } elseif (is_object($v)) {
-                $objVars = get_object_vars($v);
-                $result = new \stdClass();
-                foreach ($objVars as $k => $item) {
-                    $result->$k = $reviver($item);
+                $result = [];
+                foreach (get_object_vars($v) as $k => $item) {
+                    $result[$k] = $reviver($item);
                 }
-                return $result;
+                return (object) $result;
             } else {
                 return $v;
             }
@@ -1196,18 +1228,18 @@ class Struct
                 return new ListRef($newList);
             }
             // Assoc array (map-array) - clone as stdClass
-            $result = new \stdClass();
+            $result = [];
             foreach ($val as $k => $v) {
-                $result->$k = self::cloneWrap($v);
+                $result[$k] = self::cloneWrap($v);
             }
-            return $result;
+            return (object) $result;
         }
         if ($val instanceof \stdClass) {
-            $result = new \stdClass();
+            $result = [];
             foreach (get_object_vars($val) as $k => $v) {
-                $result->$k = self::cloneWrap($v);
+                $result[$k] = self::cloneWrap($v);
             }
-            return $result;
+            return (object) $result;
         }
         // Class instances and scalars returned as-is
         return $val;
@@ -1239,11 +1271,11 @@ class Struct
             return $result;
         }
         if ($val instanceof \stdClass) {
-            $result = new \stdClass();
+            $result = [];
             foreach (get_object_vars($val) as $k => $v) {
-                $result->$k = self::cloneUnwrap($v, $depth + 1);
+                $result[$k] = self::cloneUnwrap($v, $depth + 1);
             }
-            return $result;
+            return (object) $result;
         }
         if (is_array($val)) {
             $result = [];
@@ -1302,7 +1334,9 @@ class Struct
         // ─── OBJECT (map) ───────────────────────────────────────────
         if (is_object($parent)) {
             $keyStr = self::_mapkey($key);
-            if ($val === self::undef()) {
+            if (str_starts_with($keyStr, "\0")) {
+                self::_setnulfield($parent, $keyStr, $val);
+            } elseif ($val === self::undef()) {
                 unset($parent->$keyStr);
             } else {
                 $parent->$keyStr = $val;
@@ -1428,7 +1462,12 @@ class Struct
                 );
                 if (self::ismap($out)) {
                     if (is_object($out)) {
-                        $out->{self::strkey($childKey)} = $result;
+                        $outKey = self::strkey($childKey);
+                        if (str_starts_with($outKey, "\0")) {
+                            self::_setnulfield($out, $outKey, $result);
+                        } else {
+                            $out->$outKey = $result;
+                        }
                     } else {
                         $out[self::strkey($childKey)] = $result;
                     }
@@ -4110,7 +4149,8 @@ class Struct
                 foreach ($ckeys as $ckey) {
                     $k = (string) $ckey;
                     $present = (is_array($pval) && array_key_exists($k, $pval))
-                        || (is_object($pval) && property_exists($pval, $k));
+                        || (is_object($pval) && (property_exists($pval, $k)
+                            || (self::_nulname($k) && array_key_exists($k, get_object_vars($pval)))));
                     if (!$present) {
                         $badkeys[] = $ckey;
                     }
@@ -4377,7 +4417,11 @@ class Struct
         } elseif ($q instanceof \stdClass && $q !== self::undef()) {
             $q->{'`$OPEN`'} = self::getprop($q, '`$OPEN`', true);
             foreach (get_object_vars($q) as $key => $val) {
-                $q->$key = self::_openholder($key, $val);
+                if (self::_nulname($key)) {
+                    self::_setnulfield($q, $key, self::_openholder($key, $val));
+                } else {
+                    $q->$key = self::_openholder($key, $val);
+                }
             }
         } elseif (self::islist($q)) {
             $head = $q[0] ?? null;
@@ -4624,6 +4668,8 @@ class Struct
             // argument untouched.
             if (is_array($parent)) {
                 unset($parent[$key]);
+            } elseif (self::_nulname($key)) {
+                self::_setnulfield($parent, $key, self::undef());
             } else {
                 unset($parent->$key);
             }
@@ -4708,6 +4754,17 @@ class Struct
             $prop = self::strkey($key);
             if (property_exists($parent, $prop)) {
                 return $parent->$prop;
+            }
+            if (self::_nulname($prop)) {
+                // The slots of an object come in the order get_object_vars gives their names.
+                $at = array_search($prop, array_keys(get_object_vars($parent)), true);
+                if (false !== $at) {
+                    foreach ($parent as &$slot) {
+                        if (0 === $at--) {
+                            return $slot;
+                        }
+                    }
+                }
             }
         } elseif (is_array($parent)) {
             if (self::islist($parent)) {
@@ -5067,15 +5124,15 @@ class Struct
             }
             $kind = self::_condenseKind($enc);
             if (self::CONDENSE_MAP === $kind) {
-                $out = new \stdClass();
+                $out = [];
                 for ($j = 1; $j + 1 < count($enc); $j += 2) {
                     $key = self::_condenseSym($sym, $enc[$j]);
                     $child = $rebuild($enc[$j + 1]);
                     if (self::undef() !== $key && self::undef() !== $child) {
-                        $out->{self::_condenseStr($key)} = $child;
+                        $out[self::_condenseStr($key)] = $child;
                     }
                 }
-                return $out;
+                return (object) $out;
             }
             if (self::CONDENSE_LIST === $kind) {
                 $out = [];

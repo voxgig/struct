@@ -706,6 +706,19 @@ numerically indexed ("list").  `struct` distinguishes them with
 `Struct::ismap` / `Struct::islist`.  An array with non-sequential
 numeric keys is treated as a map.
 
+### A name that begins with a zero byte
+
+JSON can spell a member name that begins with U+0000, as in
+`{"\u0000a": 1}`, and `json_decode($text, true)` gives an array with that
+key. PHP has no property of that name: `$map->{"\0a"}` raises an `Error`.
+Every function takes such a map, as an array or as an object made by
+`(object)`, and treats the name as it treats any other. Read it from an
+object in a result with `get_object_vars($map)` or `(array) $map`.
+
+`setprop`, `delprop` and the functions built on them write such a name to an
+object through an `ArrayObject`, since nothing else in PHP does. PHP 8.5
+deprecates that use of `ArrayObject`, and the port silences the notice.
+
 ### Method casing
 
 PHP method names match canonical lowercase: `getpath`, `setpath`,
@@ -722,7 +735,7 @@ PHP method names match canonical lowercase: `getpath`, `setpath`,
 
 ### Test status
 
-123 tests and 397 assertions pass, apart from two tests marked incomplete
+236 tests and 1,090 assertions pass, apart from two tests marked incomplete
 because no corpus group covers them.
 
 
