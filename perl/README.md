@@ -84,6 +84,10 @@ preceding type rules (in particular, `Voxgig::Struct::OrderedHash`-tied maps and
 flag-marked numbers). `Cpanel::JSON::XS` / `JSON::PP` are not used
 because they don't preserve insertion order.
 
+It reads the texts JavaScript's `JSON.parse` reads, and dies on any other
+with a message that gives the position. An escaped surrogate pair becomes
+one character.
+
 ### What's wired
 
 - All 29 **minor utilities**: `isnode`, `ismap`, `islist`, `iskey`,

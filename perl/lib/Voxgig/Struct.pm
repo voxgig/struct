@@ -1208,168 +1208,129 @@ sub setprop {
 # ============================================================================
 # Insertion-order-preserving JSON parser.
 # Needed because Cpanel::JSON::XS / JSON::PP return plain Perl hashes whose
-# key order is randomised. We hand-roll a minimal recursive-descent parser
-# that builds Tie::IxHash maps. Numbers stay as Perl scalars; booleans
-# become $JTRUE / $JFALSE; null becomes $JNULL; strings stay scalar.
+# key order is randomised. Reads the texts JavaScript's JSON.parse reads.
 # ============================================================================
 
 package Voxgig::Struct::JsonParser;
 use strict;
 use warnings;
-use Scalar::Util qw();
+no warnings 'recursion';
 
+my %ESCAPE = (
+    '"' => '"',    '\\' => '\\',   '/' => '/',    'b' => "\x08",
+    'f' => "\x0C", 'n'  => "\x0A", 'r' => "\x0D", 't' => "\x09",
+);
+
+# Every match is anchored at \G and consumes at least one character. Reading
+# by substr, or by pos(), costs time in the offset when the text is UTF-8.
 sub parse {
     my ($text) = @_;
-    my $self = bless { text => $text, pos => 0, len => length($text) }, __PACKAGE__;
-    $self->_skip_ws;
-    my $v = $self->_parse_value;
-    $self->_skip_ws;
-    die "JSON: trailing data at pos $self->{pos}" if $self->{pos} < $self->{len};
+    $text = '' unless defined $text;
+    pos($text) = 0;
+    my $v = _value(\$text);
+    $text =~ /\G[ \t\n\r]+/gc;
+    _fail(\$text, 'trailing data') if pos($text) < length($text);
     return $v;
 }
 
-sub _skip_ws {
-    my ($self) = @_;
-    while ($self->{pos} < $self->{len}) {
-        my $c = substr($self->{text}, $self->{pos}, 1);
-        last unless $c eq ' ' || $c eq "\t" || $c eq "\n" || $c eq "\r";
-        $self->{pos}++;
+sub _fail {
+    my ($r, $what) = @_;
+    my $at = pos($$r) // 0;
+    die "JSON: $what at pos $at";
+}
+
+sub _value {
+    my ($r) = @_;
+    $$r =~ /\G[ \t\n\r]+/gc;
+    return _string($r) if $$r =~ /\G"/gc;
+    return _object($r) if $$r =~ /\G\{/gc;
+    return _array($r)  if $$r =~ /\G\[/gc;
+    if ($$r =~ /\G(-?(?:0|[1-9][0-9]*))((?:\.[0-9]+)?(?:[eE][+\-]?[0-9]+)?)/gc) {
+        return _number($1, $2);
     }
+    return $Voxgig::Struct::JTRUE  if $$r =~ /\Gtrue/gc;
+    return $Voxgig::Struct::JFALSE if $$r =~ /\Gfalse/gc;
+    return $Voxgig::Struct::JNULL  if $$r =~ /\Gnull/gc;
+    _fail($r, (pos($$r) // 0) < length($$r) ? 'unexpected character' : 'unexpected end of text');
 }
 
-sub _peek {
-    my ($self) = @_;
-    return $self->{pos} < $self->{len} ? substr($self->{text}, $self->{pos}, 1) : '';
-}
-
-sub _parse_value {
-    my ($self) = @_;
-    $self->_skip_ws;
-    my $c = $self->_peek;
-    return $self->_parse_object if $c eq '{';
-    return $self->_parse_array  if $c eq '[';
-    return $self->_parse_string if $c eq '"';
-    return $self->_parse_keyword if $c eq 't' || $c eq 'f' || $c eq 'n';
-    return $self->_parse_number;
-}
-
-sub _parse_object {
-    my ($self) = @_;
-    $self->{pos}++;  # consume {
+sub _object {
+    my ($r) = @_;
     my %h;
     tie %h, 'Voxgig::Struct::OrderedHash';
-    $self->_skip_ws;
-    if ($self->_peek eq '}') { $self->{pos}++; return \%h }
+    $$r =~ /\G[ \t\n\r]+/gc;
+    return \%h if $$r =~ /\G\}/gc;
     while (1) {
-        $self->_skip_ws;
-        die "JSON: expected string key at pos $self->{pos}" unless $self->_peek eq '"';
-        my $k = $self->_parse_string;
-        $self->_skip_ws;
-        die "JSON: expected : at pos $self->{pos}" unless $self->_peek eq ':';
-        $self->{pos}++;
-        my $v = $self->_parse_value;
+        $$r =~ /\G[ \t\n\r]+/gc;
+        _fail($r, 'expected string key') unless $$r =~ /\G"/gc;
+        my $k = _string($r);
+        $$r =~ /\G[ \t\n\r]+/gc;
+        _fail($r, 'expected :') unless $$r =~ /\G:/gc;
+        my $v = _value($r);
         $h{$k} = $v;
-        $self->_skip_ws;
-        my $c = $self->_peek;
-        if ($c eq ',') { $self->{pos}++; next }
-        if ($c eq '}') { $self->{pos}++; last }
-        die "JSON: expected , or } at pos $self->{pos}";
+        $$r =~ /\G[ \t\n\r]+/gc;
+        next if $$r =~ /\G,/gc;
+        last if $$r =~ /\G\}/gc;
+        _fail($r, 'expected , or }');
     }
     return \%h;
 }
 
-sub _parse_array {
-    my ($self) = @_;
-    $self->{pos}++;  # consume [
+sub _array {
+    my ($r) = @_;
     my @a;
-    $self->_skip_ws;
-    if ($self->_peek eq ']') { $self->{pos}++; return \@a }
+    $$r =~ /\G[ \t\n\r]+/gc;
+    return \@a if $$r =~ /\G\]/gc;
     while (1) {
-        my $v = $self->_parse_value;
+        my $v = _value($r);
         push @a, $v;
-        $self->_skip_ws;
-        my $c = $self->_peek;
-        if ($c eq ',') { $self->{pos}++; next }
-        if ($c eq ']') { $self->{pos}++; last }
-        die "JSON: expected , or ] at pos $self->{pos}";
+        $$r =~ /\G[ \t\n\r]+/gc;
+        next if $$r =~ /\G,/gc;
+        last if $$r =~ /\G\]/gc;
+        _fail($r, 'expected , or ]');
     }
     return \@a;
 }
 
-sub _parse_string {
-    my ($self) = @_;
-    $self->{pos}++;  # consume "
+sub _string {
+    my ($r) = @_;
+    if ($$r =~ /\G([^"\\\x00-\x1f]*+)"/gc) {
+        my $plain = $1;
+        return $plain;
+    }
     my $out = '';
-    while ($self->{pos} < $self->{len}) {
-        my $c = substr($self->{text}, $self->{pos}, 1);
-        if ($c eq '"') { $self->{pos}++; return $out }
-        if ($c eq '\\') {
-            my $esc = substr($self->{text}, $self->{pos} + 1, 1);
-            if    ($esc eq '"')  { $out .= '"';  $self->{pos} += 2 }
-            elsif ($esc eq '\\') { $out .= '\\'; $self->{pos} += 2 }
-            elsif ($esc eq '/')  { $out .= '/';  $self->{pos} += 2 }
-            elsif ($esc eq 'b')  { $out .= "\x08"; $self->{pos} += 2 }
-            elsif ($esc eq 'f')  { $out .= "\x0C"; $self->{pos} += 2 }
-            elsif ($esc eq 'n')  { $out .= "\x0A"; $self->{pos} += 2 }
-            elsif ($esc eq 'r')  { $out .= "\x0D"; $self->{pos} += 2 }
-            elsif ($esc eq 't')  { $out .= "\x09"; $self->{pos} += 2 }
-            elsif ($esc eq 'u') {
-                my $hex = substr($self->{text}, $self->{pos} + 2, 4);
-                $out .= chr(hex($hex));
-                $self->{pos} += 6;
-            }
-            else {
-                $out .= $esc;
-                $self->{pos} += 2;
-            }
+    while (1) {
+        $out .= $1 if $$r =~ /\G([^"\\\x00-\x1f]+)/gc;
+        return $out if $$r =~ /\G"/gc;
+        if ($$r =~ /\G\\(["\\\/bfnrt])/gc) {
+            $out .= $ESCAPE{$1};
+            next;
         }
-        else {
-            $out .= $c;
-            $self->{pos}++;
+        if ($$r =~ /\G\\u([0-9a-fA-F]{4})/gc) {
+            my $unit = hex($1);
+            if ($unit >= 0xD800 && $unit <= 0xDBFF && $$r =~ /\G\\u([dD][c-fC-F][0-9a-fA-F]{2})/gc) {
+                $unit = 0x10000 + (($unit - 0xD800) << 10) + (hex($1) - 0xDC00);
+            }
+            $out .= chr($unit);
+            next;
         }
+        my $at = pos($$r) // 0;
+        _fail($r, 'unterminated string') if $at >= length($$r);
+        _fail($r, substr($$r, $at, 1) eq '\\' ? 'bad escape' : 'control character in string');
     }
-    die "JSON: unterminated string";
 }
 
-sub _parse_keyword {
-    my ($self) = @_;
-    if (substr($self->{text}, $self->{pos}, 4) eq 'true') {
-        $self->{pos} += 4;
-        return $Voxgig::Struct::JTRUE;
-    }
-    if (substr($self->{text}, $self->{pos}, 5) eq 'false') {
-        $self->{pos} += 5;
-        return $Voxgig::Struct::JFALSE;
-    }
-    if (substr($self->{text}, $self->{pos}, 4) eq 'null') {
-        $self->{pos} += 4;
-        return $Voxgig::Struct::JNULL;
-    }
-    die "JSON: invalid keyword at pos $self->{pos}";
-}
-
-sub _parse_number {
-    my ($self) = @_;
-    my $start = $self->{pos};
-    my $c = $self->_peek;
-    $self->{pos}++ if $c eq '-';
-    while ($self->{pos} < $self->{len}) {
-        my $d = substr($self->{text}, $self->{pos}, 1);
-        last unless $d =~ /[0-9.eE+\-]/;
-        $self->{pos}++;
-    }
-    my $s = substr($self->{text}, $start, $self->{pos} - $start);
-    # Force the SV to be IOK or NOK so callers can distinguish from a string.
-    if ($s =~ /[.eE]/) {
-        my $n = 0 + $s;
-        $n += 0;  # ensure NOK
+# Force the SV to be IOK or NOK so callers can distinguish from a string.
+sub _number {
+    my ($whole, $rest) = @_;
+    if ($rest ne '') {
+        my $n = 0 + ($whole . $rest);
+        $n += 0;
         return $n;
     }
-    else {
-        my $n = int($s);
-        $n += 0;  # ensure IOK
-        return $n;
-    }
+    my $n = int($whole);
+    $n += 0;
+    return $n;
 }
 
 package Voxgig::Struct;
