@@ -1000,7 +1000,7 @@ object struct {
       if (s.charAt(i) == '`' && i + 1 < n && s.charAt(i + 1) == '$') {
         var j = i + 2; while (j < n && s.charAt(j) >= 'A' && s.charAt(j) <= 'Z') j += 1
         if (j < n && s.charAt(j) == '`' && j > i + 2) {
-          b.append(s.substring(i + 2, j).toLowerCase); i = j + 1
+          b.append(s.substring(i + 2, j).toLowerCase(java.util.Locale.ROOT)); i = j + 1
         } else { b.append(s.charAt(i)); i += 1 }
       } else { b.append(s.charAt(i)); i += 1 }
     }
@@ -1402,8 +1402,8 @@ object struct {
 
   private val formatterTbl: Seq[(String, (Value, Value) => Value)] = Seq(
     "identity" -> ((_k, v) => v),
-    "upper" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v).toUpperCase)),
-    "lower" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v).toLowerCase)),
+    "upper" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v).toUpperCase(java.util.Locale.ROOT))),
+    "lower" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v).toLowerCase(java.util.Locale.ROOT))),
     "string" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v))),
     "number" -> ((_k, v) => if (isnode(v)) v else { val n = try jsstr(v).toDouble catch { case _: Throwable => 0.0 }; VNum(if (n.isNaN) 0.0 else n) }),
     "integer" -> ((_k, v) => if (isnode(v)) v else { val n = try jsstr(v).toDouble catch { case _: Throwable => 0.0 }; VNum((if (n.isNaN) 0.0 else n).toInt.toDouble) }),
@@ -1570,7 +1570,7 @@ object struct {
   }
 
   private val validateType: Injector = (inj, _v, refstr, _s) => {
-    val tname = if (refstr.length > 1) refstr.substring(1).toLowerCase else "any"
+    val tname = if (refstr.length > 1) refstr.substring(1).toLowerCase(java.util.Locale.ROOT) else "any"
     val idx = TYPENAME.indexOf(tname)
     val typev0 = if (idx >= 0) 1 << (31 - idx) else 0
     val typev = if (tname == S_nil) typev0 | T_null else typev0

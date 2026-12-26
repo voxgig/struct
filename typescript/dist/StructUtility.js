@@ -614,7 +614,11 @@ function join(arr, sep, url) {
             if (i < sarr - 1 || !url) {
                 s = re_replace(re_compile(sepre + '+$'), s, S_MT);
             }
-            s = re_replace(re_compile('([^' + sepre + '])' + sepre + '+([^' + sepre + '])'), s, '$1' + sepdef + '$2');
+            // A match uses up the character after its run, which hides a run right
+            // behind that character, so the pattern runs twice.
+            const runre = re_compile('([^' + sepre + ']' + sepre + ')' + sepre + '+([^' + sepre + '])');
+            s = re_replace(runre, s, '$1$2');
+            s = re_replace(runre, s, '$1$2');
         }
         return s;
     }), (n) => S_MT !== n[1]).join(sepdef);

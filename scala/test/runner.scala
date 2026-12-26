@@ -340,6 +340,32 @@ object Runner {
     }
   }
 
+  // ---------------- case mapping: the default locale must not reach it ----------------
+
+  def runLocaleLocal(): Unit = {
+    runLocal("case-ignores-the-default-locale") {
+      def errs(data: Value, spec: Value): Value = {
+        val d = new InjDef
+        d.dErrs = emptyList()
+        validate(data, spec, IDef(d))
+        d.dErrs
+      }
+      def cased(name: String, text: String): Value =
+        transform(jm(VStr("a"), VStr(text)), jt(VStr("`$FORMAT`"), VStr(name), VStr("`a`")))
+      val saved = java.util.Locale.getDefault()
+      try {
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+        "I".toLowerCase() == "\u0131" &&
+          size(errs(jm(VStr("n"), VNum(1), VStr("s"), VStr("x"), VStr("l"), jt(VNum(1))),
+            jm(VStr("n"), VStr("`$INTEGER`"), VStr("s"), VStr("`$STRING`"), VStr("l"), VStr("`$LIST`")))) == 0 &&
+          errs(VStr("x"), VStr("`$INTEGER`")) == jt(VStr("Expected integer, but found string: x.")) &&
+          errs(VNum(1), jt(VStr("`$EXACT`"), VStr("`$LIST`"))) ==
+            jt(VStr("Expected value exactly equal to list, but found integer: 1.")) &&
+          Seq("title", "TITLE").forall(t => cased("upper", t) == VStr("TITLE") && cased("lower", t) == VStr("title"))
+      } finally java.util.Locale.setDefault(saved)
+    }
+  }
+
   // ---------------- groups ----------------
 
   def runAll(spec: Value): Unit = {
@@ -481,6 +507,7 @@ object Runner {
       runSet("validate." + gn, getprop(validates, VStr(gn)), arg1(vin => validate(vget(vin, "data"), vget(vin, "spec"))), false)
     }
     runValidateLocal()
+    runLocaleLocal()
 
     Seq("basic", "operators", "edge", "alts").foreach { gn =>
       runSet("select." + gn, getprop(selects, VStr(gn)), arg1(vin => select(vget(vin, "obj"), vget(vin, "query"))))

@@ -420,8 +420,8 @@ char* esc = voxgig_escurl(s);                    /* "hello%20world%3F" */
 
 <!-- => "hello%20world%3F" -->
 
-`voxgig_join_v` joins a list with a separator (the optional `url` flag
-collapses slashes):
+`voxgig_join_v` joins a list with a separator, and merges repeats of a
+one-character one (the optional `url` flag keeps the `//` of the first part):
 
 <!-- example: minor/join#sep -->
 ```c

@@ -698,23 +698,25 @@ object Struct {
         val sepDef = if (sep == null || sep === UNDEF) "," else sep.toString()
         val urlMode = url == true
         val parts = arr.filterIsInstance<String>().filter { it.isNotEmpty() }.toMutableList()
-        val sepre = Regex(escre(sepDef))
+        val sepre = escre(sepDef)
         val clean = mutableListOf<String>()
         for (i in parts.indices) {
             var s = parts[i]
             if (sepDef.length == 1 && sepDef.isNotEmpty()) {
-                if (urlMode && i == 0) s = s.replace(Regex("${sepre.pattern}+$"), "")
-                if (i > 0) s = s.replace(Regex("^${sepre.pattern}+"), "")
-                if (i < parts.size - 1 || !urlMode) s = s.replace(Regex("${sepre.pattern}+$"), "")
+                if (urlMode && i == 0) {
+                    s = s.replace(Regex("$sepre+$"), "")
+                } else {
+                    if (i > 0) s = s.replace(Regex("^$sepre+"), "")
+                    if (i < parts.size - 1 || !urlMode) s = s.replace(Regex("$sepre+$"), "")
+                    // A match uses up the character after its run, which hides a run
+                    // right behind that character, so the pattern runs twice.
+                    val runre = Regex("([^$sepre]$sepre)$sepre+([^$sepre])")
+                    s = s.replace(runre, "$1$2").replace(runre, "$1$2")
+                }
             }
-            clean.add(s)
+            if (s.isNotEmpty()) clean.add(s)
         }
-        var out = clean.joinToString(sepDef)
-        if (!urlMode && sepDef.length == 1 && sepDef.isNotEmpty()) {
-            val cc = Regex.escape(sepDef)
-            out = out.replace(Regex("([^$cc])$cc+([^$cc])"), "$1$sepDef$2")
-        }
-        return out
+        return clean.joinToString(sepDef)
     }
 
     fun slice(

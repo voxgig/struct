@@ -339,6 +339,10 @@ class TestVoxgigStruct < Minitest::Test
     })
   end
 
+  def test_minor_joinurl
+    assert_equal 'http://h/v1/a/b/c/d', VoxgigStruct.joinurl(['http://h/', '/v1//a//b///c//', 'd'])
+  end
+
   def test_minor_jsonify
     @runsetflags.call(@minor_spec['jsonify'], { 'null' => false }, lambda { |vin|
       VoxgigStruct.jsonify(vin['val'], vin['flags'])

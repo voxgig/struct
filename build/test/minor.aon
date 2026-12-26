@@ -586,6 +586,38 @@ join: {
       out: 'https://www.example.com/a/b/c/d' }
     { in: { val: ['https://www.example.com/','e/'], sep:'/', url: true }
       out: 'https://www.example.com/e/' }
+
+    # Each run of the separator inside a part becomes one, however close the next run is.
+    { in: { val: ['http://h','/v1//a'], sep:'/', url: true } out: 'http://h/v1/a' }
+    { in: { val: ['http://h','/v1//a//b//c'], sep:'/', url: true } out: 'http://h/v1/a/b/c' }
+    { in: { val: ['http://h','/v1//a//b///c','d////e//f//'], sep:'/', url: true }
+      out: 'http://h/v1/a/b/c/d/e/f//' }
+    { in: { val: ['/v1//a//b//c'], sep:'/' } out: '/v1/a/b/c' }
+    { in: { val: ['a///b//c','//d//e/f///g//'], sep:'/' } out: 'a/b/c/d/e/f/g' }
+    { in: { val: ['a,,b,,c'] } out: 'a,b,c' }
+    { in: { val: ['é//b//é','//é//'], sep:'/' } out: 'é/b/é/é' }
+    { in: { val: ['a||b||c||d','|e'], sep:'|' } out: 'a|b|c|d|e' }
+    { in: { val: ['h||','a||b||c'], sep:'|', url: true } out: 'h|a|b|c' }
+    { in: { val: ['a..b..c'], sep:'.' } out: 'a.b.c' }
+    { in: { val: ['a^^b^^c'], sep:'^' } out: 'a^b^c' }
+    { in: { val: ['a]]b]]c'], sep:']' } out: 'a]b]c' }
+    { in: { val: ['a--b--c'], sep:'-' } out: 'a-b-c' }
+    { in: { val: ['a$$b$$c'], sep:'$' } out: 'a$b$c' }
+    { in: { val: ['a\\\\b\\\\c'], sep:'\\' } out: 'a\\b\\c' }
+
+    # A run that opens the join or closes a URL stays, as does one inside a URL's first part.
+    { in: { val: ['//a//b'], sep:'/' } out: '//a/b' }
+    { in: { val: ['///a','b//'], sep:'/' } out: '///a/b' }
+    { in: { val: ['http://h','a//b//'], sep:'/', url: true } out: 'http://h/a/b//' }
+    { in: { val: ['http://h//x//y//','a'], sep:'/', url: true } out: 'http://h//x//y/a' }
+
+    # A part of separators alone adds nothing.
+    { in: { val: ['a','//','b'], sep:'/' } out: 'a/b' }
+    { in: { val: ['http://h','/','b'], sep:'/', url: true } out: 'http://h/b' }
+
+    # A separator that is not one character long merges nothing.
+    { in: { val: ['a::::b','::c'], sep:'::' } out: 'a::::b::::c' }
+    { in: { val: ['a//b','/c'], sep:'' } out: 'a//b/c' }
   ]
 }
 

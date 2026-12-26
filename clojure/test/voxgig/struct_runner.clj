@@ -17,7 +17,7 @@
             [voxgig.omni.runner :as omni]
             [voxgig.omni.util :as ou]
             [clojure.string :as str])
-  (:import [java.util LinkedHashMap ArrayList List Map]))
+  (:import [java.util LinkedHashMap ArrayList List Locale Map]))
 
 (def NULLMARK "__NULL__")
 
@@ -584,6 +584,44 @@
                      (errsof "x" (nof (m "min" 1.0 "max" 2.0))))]])))))
 
 ;; ---------------------------------------------------------------------------
+;; Case mapping: the default locale must not reach it
+;; ---------------------------------------------------------------------------
+
+(defn run-locale-local []
+  (checks "case-ignores-the-default-locale"
+          (fn []
+            (let [saved (Locale/getDefault)
+                  l olist
+                  errsof (fn [data spec]
+                           (let [errs (ArrayList.)]
+                             (s/validate data spec (omap "errs" errs))
+                             (vec errs)))
+                  cased (fn [name] (mapv #(s/transform (omap "a" %) (l "`$FORMAT`" name "`a`")) ["title" "TITLE"]))]
+              (try
+                (Locale/setDefault (Locale/forLanguageTag "tr-TR"))
+                [["the default locale is Turkish" (= "\u0131" (str/lower-case "I"))]
+                 ["an integer, a string and a list are admitted"
+                  (empty? (errsof (omap "n" 1 "s" "x" "l" (l 1))
+                                  (omap "n" "`$INTEGER`" "s" "`$STRING`" "l" "`$LIST`")))]
+                 ["a type's name"
+                  (= ["Expected integer, but found string: x."] (errsof "x" "`$INTEGER`"))]
+                 ["the names of $NOF"
+                  (= ["Expected exactly 1 of list, string, but found integer: 1."]
+                     (errsof 1 (l "`$NOF`" 1 "`$LIST`" "`$STRING`")))]
+                 ["the names of $EXACT"
+                  (= ["Expected value exactly equal to list, but found integer: 1."]
+                     (errsof 1 (l "`$EXACT`" "`$LIST`")))]
+                 ["the name in $RANGE"
+                  (= ["Expected integer, but found string: x."]
+                     (errsof "x" (l "`$RANGE`" (omap "min" 1) "`$INTEGER`")))]
+                 ["the name in $CONTAINS"
+                  (= ["Expected a list containing at least 1 of string, but found list: [1,2]."]
+                     (errsof (l 1 2) (l "`$CONTAINS`" (omap "min" 1) "`$STRING`")))]
+                 ["upper" (= ["TITLE" "TITLE"] (cased "upper"))]
+                 ["lower" (= ["title" "title"] (cased "lower"))]]
+                (finally (Locale/setDefault saved)))))))
+
+;; ---------------------------------------------------------------------------
 ;; jsonify: numbers the corpus cannot carry
 ;; ---------------------------------------------------------------------------
 
@@ -672,6 +710,7 @@
       (run-all runpack (tostruct (:spec runpack)))
       (run-condense-local)
       (run-validate-local)
+      (run-locale-local)
       (run-jsonify-local)
       (run-inject-local)
       (run-client testfile)

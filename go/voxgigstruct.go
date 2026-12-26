@@ -1167,7 +1167,10 @@ func Join(arr []any, args ...any) string {
 		if sepre != "" && sepre != S_MT {
 			reTrailing := regexp.MustCompile(sepre + `+$`)
 			reLeading := regexp.MustCompile(`^` + sepre + `+`)
-			reInternal := regexp.MustCompile(`([^` + sepre + `])` + sepre + `+([^` + sepre + `])`)
+			// A match uses up the character after its run, which hides a run right
+			// behind that character, so the pattern runs twice.
+			reInternal := regexp.MustCompile(
+				`([^` + sepre + `]` + sepre + `)` + sepre + `+([^` + sepre + `])`)
 
 			if urlMode && idx == 0 {
 				s = reTrailing.ReplaceAllString(s, S_MT)
@@ -1180,7 +1183,8 @@ func Join(arr []any, args ...any) string {
 					s = reTrailing.ReplaceAllString(s, S_MT)
 				}
 
-				s = reInternal.ReplaceAllString(s, "${1}"+sep+"${2}")
+				s = reInternal.ReplaceAllString(s, "$1$2")
+				s = reInternal.ReplaceAllString(s, "$1$2")
 			}
 		}
 

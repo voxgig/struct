@@ -1412,21 +1412,18 @@ char* voxgig_join_v(voxgig_value* arr, voxgig_value* sep, voxgig_value* url) {
         }
       }
       if (!early_return) {
-        /* Collapse "X<sep>+Y" -> "X<sep>Y" — only the FIRST match per the TS
-         * regex which is unanchored and not /g. */
+        /* Merge each run of the separator between two other characters. */
         size_t sl = strlen(s);
         char* tmp = (char*)malloc(sl + 1);
         size_t w = 0;
-        bool replaced = false;
         for (size_t p = 0; p < sl; p++) {
-          if (!replaced && p > 0 && p < sl - 1 && s[p] == sc && s[p - 1] != sc) {
+          if (p > 0 && p < sl - 1 && s[p] == sc && s[p - 1] != sc) {
             size_t q = p + 1;
             while (q < sl && s[q] == sc)
               q++;
             if (q < sl && q > p + 1 && s[q] != sc) {
               tmp[w++] = sc;
               p = q - 1;
-              replaced = true;
               continue;
             }
           }
