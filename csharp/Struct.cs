@@ -715,6 +715,17 @@ namespace Voxgig.Struct
             return S_MT;
         }
 
+        // A value's text, the same in every culture. ToString alone writes the double 1e15 as 1E+15.
+        private static string TextOf(object? val)
+        {
+            if (val is double d)
+            {
+                return CondenseNumStr(d);
+            }
+
+            return Convert.ToString(val, CultureInfo.InvariantCulture) ?? S_MT;
+        }
+
         // Sorted keys of a map (strings) or list (index strings).
         public static List<string> KeysOf(object? val)
         {
@@ -2415,12 +2426,12 @@ namespace Voxgig.Struct
                     // inject keypath with srcItem as $TOP
                     var ks = new Dictionary<string, object?>(store is Dictionary<string, object?> sd ? sd : []) { [S_DTOP] = srcItem };
                     var kr = Inject(kpStr, ks);
-                    return kr?.ToString() ?? "";
+                    return TextOf(kr);
                 }
                 else
                 {
                     var kval = GetPath(srcItem, kpStr, null, inj);
-                    return kval?.ToString() ?? "";
+                    return TextOf(kval);
                 }
             }
 
@@ -2633,7 +2644,7 @@ namespace Voxgig.Struct
                 {
                     null => "null",
                     bool b => b ? "true" : "false",
-                    _ => v.ToString() ?? "null",
+                    _ => TextOf(v),
                 };
             }
 
@@ -4383,7 +4394,7 @@ namespace Voxgig.Struct
                 long l => l,
                 double d => d,
                 float f => f,
-                _ => double.TryParse(v?.ToString(), NumberStyles.Any,
+                _ => double.TryParse(TextOf(v), NumberStyles.Any,
                     CultureInfo.InvariantCulture, out double x)
                     ? x : double.NaN,
             };
@@ -4532,7 +4543,7 @@ namespace Voxgig.Struct
 
             if (!pass && refStr == "$LIKE")
             {
-                string pattern = term?.ToString() ?? "";
+                string pattern = TextOf(term);
                 string subject2 = Stringify(point);
                 try
                 {
