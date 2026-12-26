@@ -107,10 +107,11 @@ defmodule Voxgig.Struct do
     end
   end
 
-  # A row is {id, contents, owner}: owner is the ref of the scope that frees it,
-  # or nil for a row kept for good. The index lists each scope's rows as
-  # {{ref, id}}, written before the row, so a process killed between the two
-  # leaves an entry with no row rather than a row no scope will free.
+  # A row is {id, contents, owner, stamp}: owner is the ref of the scope that
+  # frees it, or nil for a row kept for good, and each write gives a new stamp.
+  # The index lists each scope's rows as {{ref, id}}, written before the row, so
+  # a process killed between the two leaves an entry with no row rather than a
+  # row no scope will free.
   defp alloc(contents) do
     ensure_heap()
     id = :erlang.unique_integer([:positive, :monotonic])
@@ -118,11 +119,11 @@ defmodule Voxgig.Struct do
     case Process.get(@scope_key) do
       [ref | _] = stack ->
         :ets.insert(@index, {{ref, id}})
-        :ets.insert(@heap, {id, contents, ref})
+        :ets.insert(@heap, {id, contents, ref, nil})
         reown(contents, ref, stack)
 
       _ ->
-        :ets.insert(@heap, {id, contents, nil})
+        :ets.insert(@heap, {id, contents, nil, nil})
 
         if :counters.get(:persistent_term.get(@open_key), 1) > 0,
           do: reown(contents, nil, [])
@@ -139,7 +140,7 @@ defmodule Voxgig.Struct do
     ensure_heap()
 
     case :ets.lookup(@heap, id) do
-      [{_, c, _}] -> c
+      [{_, c, _, _}] -> c
       _ -> nil
     end
   end
@@ -161,15 +162,24 @@ defmodule Voxgig.Struct do
           write(id, contents, added, [])
         else
           # With no scope open anywhere, every row is kept for good.
-          :ets.insert(@heap, {id, contents, nil})
+          :ets.insert(@heap, {id, contents, nil, :erlang.unique_integer()})
         end
     end
   end
 
+  # Read without the contents, which a read of the whole row would copy.
+  defp stamp(id) do
+    :ets.lookup_element(@heap, id, 4)
+  rescue
+    ArgumentError -> nil
+  end
+
   # A write to a freed row keeps what it writes rather than losing it.
   defp hput(id, contents) do
-    :ets.update_element(@heap, id, {2, contents}) or
-      :ets.insert(@heap, {id, contents, nil})
+    stamp = :erlang.unique_integer()
+
+    :ets.update_element(@heap, id, [{2, contents}, {4, stamp}]) or
+      :ets.insert(@heap, {id, contents, nil, stamp})
   end
 
   # ---------------------------------------------------------------------------
@@ -236,7 +246,7 @@ defmodule Voxgig.Struct do
     reown_from(value, ref, List.first(outer))
 
     for {{_, id}} <- :ets.match_object(@index, {{ref, :_}}) do
-      :ets.select_delete(@heap, [{{id, :_, ref}, [], [true]}])
+      :ets.select_delete(@heap, [{{id, :_, ref, :_}, [], [true]}])
     end
 
     :ets.match_delete(@index, {{ref, :_}})
@@ -381,7 +391,10 @@ defmodule Voxgig.Struct do
     if new != nil, do: :ets.insert(@index, {{new, id}})
 
     swapped =
-      1 == :ets.select_replace(@heap, [{{id, :"$1", old}, guard, [{{id, :"$1", {:const, new}}}]}])
+      1 ==
+        :ets.select_replace(@heap, [
+          {{id, :"$1", old, :"$2"}, guard, [{{id, :"$1", {:const, new}, :"$2"}}]}
+        ])
 
     if swapped and old != nil, do: :ets.delete(@index, {old, id})
     swapped
@@ -784,8 +797,16 @@ defmodule Voxgig.Struct do
   end
 
   defp items_pairs(v) do
-    if not isnode(v), do: [], else: Enum.map(keysof(v), fn k -> {k, getprop_raw(v, k)} end)
+    cond do
+      ismap(v) -> List.keysort(map_pairs(v), 0)
+      islist(v) -> Enum.with_index(list_items(v), fn x, i -> {Integer.to_string(i), x} end)
+      true -> []
+    end
   end
+
+  # The elements of a list as an Elixir list, in one read of the node: a loop
+  # of getelem reads all of it for each element.
+  def elements(v), do: if(islist(v), do: list_items(v), else: [])
 
   def items(v \\ nil) do
     vlist_new(Enum.map(items_pairs(v), fn {k, x} -> vlist_new([k, x]) end))
@@ -797,22 +818,16 @@ defmodule Voxgig.Struct do
     if not islist(l) do
       l
     else
-      out =
-        Enum.reduce(list_items(l), [], fn item, acc ->
-          if islist(item) and depth > 0 do
-            acc ++ list_items(flatten(item, depth - 1))
-          else
-            acc ++ [item]
-          end
+      vlist_new(
+        Enum.flat_map(list_items(l), fn item ->
+          if islist(item) and depth > 0, do: list_items(flatten(item, depth - 1)), else: [item]
         end)
-
-      vlist_new(out)
+      )
     end
   end
 
   def filter(val, check) do
-    out = Enum.reduce(items_pairs(val), [], fn {k, x}, acc -> if check.({k, x}), do: acc ++ [x], else: acc end)
-    vlist_new(out)
+    vlist_new(for {k, x} <- items_pairs(val), check.({k, x}), do: x)
   end
 
   def setprop(parent, key, val) do
@@ -1404,15 +1419,27 @@ defmodule Voxgig.Struct do
       out
     else
       if isnode(out) do
+        {_, id} = out
         prefix = list_items(path)
+        # Its write back raises, as every write to a condensed map does.
+        condensed = iscondensed(out)
 
-        Enum.each(items_pairs(out), fn {ckey, child} ->
+        # A read copies all a node holds and a write puts it back, so only a
+        # child that its visit replaced is written back. Once a visit has written
+        # to the node, from any process, each later child is read anew and
+        # written back, as the canonical does.
+        walked = stamp(id)
+
+        Enum.reduce(items_pairs(out), walked, fn {ckey, held}, walked ->
+          child = if walked == stamp(id), do: held, else: getprop_raw(out, ckey)
           childpath = vlist_new(prefix ++ [ckey])
 
           result =
             walk(child, before: before, after: aft, maxdepth: md, key: ckey, parent: out, path: childpath)
 
-          setprop(out, ckey, result)
+          own = walked == stamp(id)
+          if not own or condensed or result !== child, do: setprop(out, ckey, result)
+          if own, do: stamp(id), else: walked
         end)
       end
 
