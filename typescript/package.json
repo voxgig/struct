@@ -1,6 +1,6 @@
 {
   "name": "@voxgig/struct",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "JSON data structure manipulations",
   "main": "dist/StructUtility.js",
   "type": "commonjs",
