@@ -68,7 +68,7 @@ JSON values, with two refinements:
 | array     | `ARRAY` ref.                               |
 | string    | plain scalar with `SVf_POK` only.          |
 | number    | plain scalar with `SVf_IOK` or `SVf_NOK` set. The in-tree JSON parser sets this so `getpath` can distinguish `"0.0"` (string path) from `0.0` (numeric path), matching TS's `typeof path` branch. |
-| true / false | `$Voxgig::Struct::JTRUE` / `$Voxgig::Struct::JFALSE` — blessed scalar singletons that overload booleans, `0+`, and `""` so they behave correctly in arithmetic, comparison, and stringification. |
+| true / false | `$Voxgig::Struct::JTRUE` / `$Voxgig::Struct::JFALSE` — blessed scalar singletons that overload booleans, `0+`, and `""` so they behave correctly in arithmetic, comparison, and stringification. A boolean that `JSON::PP`, `Cpanel::JSON::XS` or `JSON::XS` made is one too, and results keep the object you passed. |
 | null      | `$Voxgig::Struct::JNULL` — distinct from Perl `undef` (which represents "absent"). |
 
 ### Sentinels

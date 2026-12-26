@@ -16,6 +16,8 @@ perl/
 ├── lib/Voxgig/Struct.pm   # the whole port: implementation + OrderedHash + JSON parser
 ├── t/OmniBridge.pm        # resolves the voxgig/omni checkout, and converts both value models
 ├── t/struct.t             # the shared corpus, run on the shared runner
+├── t/struct_json_boolean.t # the corpus again, its booleans left as JSON::PP's
+├── t/json_boolean.t       # a JSON library's boolean in every function
 ├── t/client.t             # the client path (DEF.client, client options, contextify)
 ├── t/regex_pathological.t # regex edge-case panel
 ├── t/00-load.t            # load + sanity check

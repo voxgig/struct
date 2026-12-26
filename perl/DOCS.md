@@ -213,6 +213,9 @@ Perl-specific points the signatures don't show:
 - **Booleans, null, absence are singletons.** JSON `true`/`false` are
   `$Voxgig::Struct::JTRUE` / `$JFALSE` (blessed, overload `bool`/`0+`/`""`);
   JSON `null` is `$JNULL`; "absent" is `$NONE` (predicate `is_none`).
+- **A boolean of `JSON::PP`, `Cpanel::JSON::XS` or `JSON::XS` is a boolean
+  too.** `typify` gives `T_boolean`, `jsonify` writes `true` or `false`, and
+  results keep the object you passed. A plain `1` or `0` is a number.
 - **`merge` keeps a blessed hash as a class instance.** One that wins is
   kept as it is, one over another merges into it, and a plain map that wins
   over one is copied, as in TypeScript. A blessed array is a list, so one

@@ -232,8 +232,11 @@ our $JTRUE  = bless \(my $jt_dummy = 1), 'Voxgig::Struct::Bool';
 our $JFALSE = bless \(my $jf_dummy = 0), 'Voxgig::Struct::Bool';
 sub JTRUE  { return $JTRUE }
 sub JFALSE { return $JFALSE }
-sub is_jbool { return defined $_[0] && blessed($_[0]) && blessed($_[0]) eq 'Voxgig::Struct::Bool' }
 sub jbool { return $_[0] ? $JTRUE : $JFALSE }
+
+# The classes that JSON::PP, Cpanel::JSON::XS and JSON::XS give their booleans, and this port's.
+our %BOOL_CLASS = map { $_ => 1 } qw(Voxgig::Struct::Bool JSON::PP::Boolean Types::Serialiser::Boolean);
+sub is_jbool { return defined $_[0] && blessed($_[0]) && exists $BOOL_CLASS{ blessed($_[0]) } }
 
 # Bool overloading so $JTRUE/$JFALSE evaluate sanely in boolean context.
 package Voxgig::Struct::Bool;
@@ -777,11 +780,17 @@ sub filter {
     return \@out;
 }
 
+# A scalar's text. In a string a JSON library's boolean is 1 or 0, not true or false.
+sub _text {
+    my ($val) = @_;
+    return '' unless defined $val;
+    return is_jbool($val) ? ($$val ? 'true' : 'false') : "$val";
+}
+
 # Escape a string for use as a literal pattern in a regular expression.
 sub escre {
     my ($s) = @_;
-    return '' unless defined $s;
-    $s = "$s";
+    $s = _text($s);
     $s =~ s/([.*+?^\${}()|\[\]\\])/\\$1/g;
     return $s;
 }
@@ -790,8 +799,7 @@ sub escre {
 # Keeps what encodeURIComponent keeps.
 sub escurl {
     my ($s) = @_;
-    return '' unless defined $s;
-    $s = "$s";
+    $s = _text($s);
     $s =~ s/([^A-Za-z0-9\-_.~!*'()])/sprintf('%%%02X', ord($1))/ge;
     return $s;
 }
@@ -2319,29 +2327,29 @@ our %FORMATTER = (
     upper    => sub {
         my (undef, $v) = @_;
         return $v if isnode($v);
-        my $s = defined $v ? "$v" : '';
-        return uc $s;
+        return uc _text($v);
     },
     lower    => sub {
         my (undef, $v) = @_;
         return $v if isnode($v);
-        my $s = defined $v ? "$v" : '';
-        return lc $s;
+        return lc _text($v);
     },
     string   => sub {
         my (undef, $v) = @_;
         return $v if isnode($v);
-        return defined $v ? "$v" : '';
+        return _text($v);
     },
     number   => sub {
         my (undef, $v) = @_;
         return $v if isnode($v);
+        $v = $$v if is_jbool($v);
         my $n = defined $v && looks_like_number($v) ? 0 + $v : 0;
         return $n;
     },
     integer  => sub {
         my (undef, $v) = @_;
         return $v if isnode($v);
+        $v = $$v if is_jbool($v);
         my $n = defined $v && looks_like_number($v) ? int(0 + $v) : 0;
         return $n;
     },
@@ -2350,7 +2358,7 @@ our %FORMATTER = (
         if (!defined $k && islist($v)) {
             my $out = '';
             for my $e (@$v) {
-                $out .= isnode($e) ? '' : (defined $e ? "$e" : '');
+                $out .= isnode($e) ? '' : _text($e);
             }
             return $out;
         }
@@ -2373,7 +2381,7 @@ sub transform_FORMAT {
     my $resolved = $cinj->{val};
     my $formatter = (typify($name) & T_function) ? $name : $FORMATTER{$name // ''};
     if (!defined $formatter) {
-        push @{ $inj->{errs} }, '$FORMAT: unknown format: ' . (defined $name ? $name : '') . '.';
+        push @{ $inj->{errs} }, '$FORMAT: unknown format: ' . _text($name) . '.';
         return NONE();
     }
     my $out = walk($resolved, $formatter);
@@ -3775,19 +3783,19 @@ sub select_CMP {
         && looks_like_number($pc) && looks_like_number($tc);
     if ($ref eq '$GT') {
         $pass = $both_num ? ((0 + $pc) > (0 + $tc))
-              : (defined $point && defined $term && "$point" gt "$term");
+              : (defined $point && defined $term && _text($point) gt _text($term));
     }
     elsif ($ref eq '$LT') {
         $pass = $both_num ? ((0 + $pc) < (0 + $tc))
-              : (defined $point && defined $term && "$point" lt "$term");
+              : (defined $point && defined $term && _text($point) lt _text($term));
     }
     elsif ($ref eq '$GTE') {
         $pass = $both_num ? ((0 + $pc) >= (0 + $tc))
-              : (defined $point && defined $term && "$point" ge "$term");
+              : (defined $point && defined $term && _text($point) ge _text($term));
     }
     elsif ($ref eq '$LTE') {
         $pass = $both_num ? ((0 + $pc) <= (0 + $tc))
-              : (defined $point && defined $term && "$point" le "$term");
+              : (defined $point && defined $term && _text($point) le _text($term));
     }
     elsif ($ref eq '$LIKE') {
         my $s = stringify($point);
