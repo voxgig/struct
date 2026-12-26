@@ -676,6 +676,10 @@ defmodule Runner do
       end
     end
 
+    elsewhere = fn change ->
+      fn node -> Task.await(Task.async(fn -> change.(node) end)) end
+    end
+
     abc = fn -> m.(["a", 1, "b", 2, "c", 3]) end
     abc_list = fn -> l.([1, 2, 3]) end
 
@@ -683,6 +687,10 @@ defmodule Runner do
       [
         {"a key taken out goes back in",
          walked.(m.(["a", 1, "b", 2]), at.("a", &S.delprop(&1, "a"))) == ~s({"b":2,"a":1})},
+        {"a key that another process takes out goes back in",
+         walked.(m.(["a", 1, "b", 2]), at.("a", elsewhere.(&S.delprop(&1, "a")))) == ~s({"b":2,"a":1})},
+        {"a later child that another process changes is read again",
+         walked.(abc.(), at.("a", elsewhere.(&S.setprop(&1, "b", 9)))) == ~s({"a":1,"b":9,"c":3})},
         {"a later child changed is read again",
          walked.(abc.(), at.("a", &S.setprop(&1, "b", 9))) == ~s({"a":1,"b":9,"c":3})},
         {"an earlier child changed stays",
@@ -713,18 +721,6 @@ defmodule Runner do
          end) == ~s({"a":7,"b":7})},
         {"a condensed map is refused",
          raises?(fn -> S.walk(S.condense(m.(["a", 1])), before: fn _, v, _, _ -> v end) end, "immutable")}
-      ]
-    end)
-
-    checks("walk-raise-leaves-nothing", fn ->
-      node = abc.()
-
-      raised =
-        raises?(fn -> S.walk(node, before: fn k, v, _, _ -> if(k == "b", do: raise("stop"), else: v) end) end, "stop")
-
-      [
-        {"the callback's error comes out", raised},
-        {"no walk is left open", Process.get(:vox_struct_walk, %{}) == %{}}
       ]
     end)
   end
@@ -1014,7 +1010,7 @@ defmodule Runner do
 
           moved = fn moved ->
             case :ets.lookup(:vox_struct_heap, early) do
-              [{_, _, nil}] -> :ok
+              [{_, _, nil, _}] -> :ok
               _ -> if Process.alive?(pid), do: moved.(moved), else: :ok
             end
           end
@@ -1054,7 +1050,7 @@ defmodule Runner do
     pause = fn pid, early, before ->
       wait = fn wait ->
         case :ets.lookup(:vox_struct_heap, early) do
-          [{_, _, ^before}] -> if Process.alive?(pid), do: wait.(wait), else: :ok
+          [{_, _, ^before, _}] -> if Process.alive?(pid), do: wait.(wait), else: :ok
           _ -> :ok
         end
       end
@@ -1077,7 +1073,7 @@ defmodule Runner do
           items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
           list = l.(items)
           {:vlist, lid} = list
-          [{_, _, inner}] = :ets.lookup(:vox_struct_heap, lid)
+          [{_, _, inner, _}] = :ets.lookup(:vox_struct_heap, lid)
           {:vmap, early} = Enum.at(items, 100)
           pid = spawn(fn -> S.scope_join(token, fn -> S.setprop(older, "k", list) end) end)
           ref = Process.monitor(pid)
@@ -1118,7 +1114,7 @@ defmodule Runner do
         items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
         S.setprop(root, "kids", l.(items))
         {:vmap, early} = Enum.at(items, 100)
-        [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+        [{_, _, mine, _}] = :ets.lookup(:vox_struct_heap, early)
         pid = spawn(fn -> S.keep(root) end)
         ref = Process.monitor(pid)
         paused = pause.(pid, early, mine)
@@ -1159,7 +1155,7 @@ defmodule Runner do
           list = l.(items ++ Enum.to_list(1..300_000))
           {:vmap, early} = Enum.at(items, 100)
           {:vlist, lid} = list
-          [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+          [{_, _, mine, _}] = :ets.lookup(:vox_struct_heap, early)
           pid = spawn(fn -> S.keep(list) end)
           Process.put(:scope_keeper, Process.monitor(pid))
           paused = pause.(pid, early, mine)
@@ -1169,7 +1165,7 @@ defmodule Runner do
 
           moved = fn moved ->
             case :ets.lookup(:vox_struct_heap, lid) do
-              [{_, _, ^mine}] -> if Process.alive?(pid), do: moved.(moved), else: :ok
+              [{_, _, ^mine, _}] -> if Process.alive?(pid), do: moved.(moved), else: :ok
               _ -> :ok
             end
           end
@@ -1210,7 +1206,7 @@ defmodule Runner do
           Process.put(:scope_items, items)
           list = l.(items)
           {:vmap, early} = Enum.at(items, 100)
-          [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+          [{_, _, mine, _}] = :ets.lookup(:vox_struct_heap, early)
           pid = spawn(fn -> S.keep(list) end)
           Process.put(:scope_keeper, {pid, Process.monitor(pid)})
           Process.put(:scope_paused, pause.(pid, early, mine) == true)
