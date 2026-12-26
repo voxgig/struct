@@ -1312,6 +1312,10 @@
 (defn- jsstr [v]
   (cond (nil? v) "null" (jbool? v) (if v "true" "false") :else (str v)))
 
+;; clojure.string's case functions follow the default locale, and Turkish lowers I to a dotless i.
+(defn- _upper [^String text] (.toUpperCase text java.util.Locale/ROOT))
+(defn- _lower [^String text] (.toLowerCase text java.util.Locale/ROOT))
+
 (defn- fmt-number [_k v & _]
   (if (isnode v) v
       (let [n (try (double (if (string? v) (Double/parseDouble v) v)) (catch Exception _ 0.0))
@@ -1326,8 +1330,8 @@
 
 (def FORMATTER
   {"identity" (fn [_k v & _] v)
-   "upper" (fn [_k v & _] (if (isnode v) v (clojure.string/upper-case (jsstr v))))
-   "lower" (fn [_k v & _] (if (isnode v) v (clojure.string/lower-case (jsstr v))))
+   "upper" (fn [_k v & _] (if (isnode v) v (_upper (jsstr v))))
+   "lower" (fn [_k v & _] (if (isnode v) v (_lower (jsstr v))))
    "string" (fn [_k v & _] (if (isnode v) v (jsstr v)))
    "number" fmt-number
    "integer" fmt-integer
@@ -1489,7 +1493,7 @@
       :else out)))
 
 (defn- validate_TYPE [inj _val ref _store]
-  (let [tname (if (and (string? ref) (> (count ref) 1)) (clojure.string/lower-case (slice ref 1)) S-any)
+  (let [tname (if (and (string? ref) (> (count ref) 1)) (_lower (slice ref 1)) S-any)
         idx (.indexOf ^java.util.List (vec TYPENAME) tname)
         typev0 (if (>= idx 0) (bit-shift-left 1 (- 31 idx)) 0)
         typev (if (= tname S-nil) (bit-or typev0 T_null) typev0)
@@ -1732,7 +1736,7 @@
                                                        (inc admitted) admitted)))))]
                   (when (or (< admitted lo) (< hi admitted))
                     (let [valdesc (clojure.string/join ", " (map #(stringify (nth % 1)) (items tvals)))
-                          valdesc (re_replace R-TRANSFORM-NAME valdesc (fn [g] (clojure.string/lower-case (nth g 1))))]
+                          valdesc (re_replace R-TRANSFORM-NAME valdesc (fn [g] (_lower (nth g 1))))]
                       (.add ^List (ig inj :errs)
                             (_invalidTypeMsg (ig inj :path) (str countdesc " of " valdesc) (typify cval) cval "V0310"))))))))
           SKIP)))))
@@ -1758,7 +1762,7 @@
 
               :else
               (let [valdesc (clojure.string/join ", " (map #(stringify (nth % 1)) (items tvals)))
-                    valdesc (re_replace R-TRANSFORM-NAME valdesc (fn [g] (clojure.string/lower-case (nth g 1))))]
+                    valdesc (re_replace R-TRANSFORM-NAME valdesc (fn [g] (_lower (nth g 1))))]
                 (.add ^List (ig inj :errs)
                       (_invalidTypeMsg (ig inj :path)
                                        (str (if (> (size (ig inj :path)) 1) "" "value ")
@@ -1860,7 +1864,7 @@
 
                 (and (= 2 nargs) (not (_admits cval held (_lookup parent 2) inj store)))
                 (let [specdesc (re_replace R-TRANSFORM-NAME (stringify (_lookup parent 2))
-                                           (fn [g] (clojure.string/lower-case (nth g 1))))]
+                                           (fn [g] (_lower (nth g 1))))]
                   (.add ^List (ig inj :errs) (_invalidTypeMsg (ig inj :path) specdesc ctype cval "V0410")))
 
                 (zero? (bit-and (cond islen (bit-or T_string T_list T_map) islike T_string :else T_number) ctype))
@@ -1954,7 +1958,7 @@
 
 ;; A spec as an error message shows it.
 (defn- _specdesc [spec]
-  (re_replace R-TRANSFORM-NAME (stringify spec) (fn [g] (clojure.string/lower-case (nth g 1)))))
+  (re_replace R-TRANSFORM-NAME (stringify spec) (fn [g] (_lower (nth g 1)))))
 
 ;; The list directives that read a list's items.
 (defn- _validateitems [inj store name]
@@ -2150,13 +2154,13 @@
 ;; The name a whole-string reference gives, when it is a checker name in any case.
 (defn- _refname [val]
   (let [m (when (string? val) (_injectfull val))]
-    (when (and (some? m) (re_test R-CHECKER-NAME (.toUpperCase ^String (nth m 1) java.util.Locale/ROOT)))
+    (when (and (some? m) (re_test R-CHECKER-NAME (_upper (nth m 1))))
       (nth m 1))))
 
 ;; Unknown: undefined and upper case, or a defined name in another case. Null disables a name.
 (defn- _unknownname [name store]
   (let [known (fn [n] (or (contains? VALIDATE-NAMES n) (some? (_lookup store n))))
-        upper (.toUpperCase ^String name java.util.Locale/ROOT)]
+        upper (_upper name)]
     (and (not (known name)) (or (= upper name) (known upper)))))
 
 ;; Report each checker the spec names that validate lacks, and each misplaced
