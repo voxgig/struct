@@ -1077,11 +1077,11 @@ local function join(arr, sep, url)
           s = s:gsub(seppat .. "+$", S_MT)
         end
 
-        -- Collapse multiple seps between non-sep chars
-        s = s:gsub(
-          "([^" .. seppat .. "])" .. seppat .. "+([^" .. seppat .. "])",
-          "%1" .. sepdef .. "%2"
-        )
+        -- A match uses up the character after its run, which hides a run right
+        -- behind that character, so the pattern runs twice.
+        local run = "([^" .. seppat .. "]" .. seppat .. ")" .. seppat .. "+([^" .. seppat .. "])"
+        s = s:gsub(run, "%1%2")
+        s = s:gsub(run, "%1%2")
       end
     end
 

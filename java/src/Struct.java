@@ -792,29 +792,31 @@ public class Struct {
     }
 
     String sepre = escre(sepDef);
+    String runre = "([^" + sepre + "]" + sepre + ")" + sepre + "+([^" + sepre + "])";
     List<String> clean = new ArrayList<>();
     for (int i = 0; i < parts.size(); i++) {
       String s = parts.get(i);
       if (sepDef.length() == 1 && !sepDef.isEmpty()) {
         if (urlMode && i == 0) {
           s = s.replaceAll(sepre + "+$", "");
-        }
-        if (i > 0) {
-          s = s.replaceAll("^" + sepre + "+", "");
-        }
-        if (i < parts.size() - 1 || !urlMode) {
-          s = s.replaceAll(sepre + "+$", "");
+        } else {
+          if (i > 0) {
+            s = s.replaceAll("^" + sepre + "+", "");
+          }
+          if (i < parts.size() - 1 || !urlMode) {
+            s = s.replaceAll(sepre + "+$", "");
+          }
+          // A match uses up the character after its run, which hides a run right
+          // behind that character, so the pattern runs twice.
+          s = s.replaceAll(runre, "$1$2").replaceAll(runre, "$1$2");
         }
       }
-      clean.add(s);
+      if (!s.isEmpty()) {
+        clean.add(s);
+      }
     }
 
-    String out = String.join(sepDef, clean);
-    if (!urlMode && sepDef.length() == 1 && !sepDef.isEmpty()) {
-      String cc = Pattern.quote(sepDef);
-      out = out.replaceAll("([^" + cc + "])" + cc + "+([^" + cc + "])", "$1" + sepDef + "$2");
-    }
-    return out;
+    return String.join(sepDef, clean);
   }
 
   public static Object slice(Object val, Object startObj, Object endObj) {

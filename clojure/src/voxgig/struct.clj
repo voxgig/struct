@@ -654,9 +654,12 @@
                                s0)
                            s (if (or (< idx (dec sarr)) (not url))
                                (re_replace (Pattern/compile (str sepre "+$")) s (fn [_] S-MT))
-                               s)]
-                       (re_replace (Pattern/compile (str "([^" sepre "])" sepre "+([^" sepre "])"))
-                                   s (fn [g] (str (nth g 1) sepdef (nth g 2))))))
+                               s)
+                           ;; A match uses up the character after its run, which hides a run
+                           ;; right behind that character, so the pattern runs twice.
+                           runre (Pattern/compile
+                                  (str "([^" sepre "]" sepre ")" sepre "+([^" sepre "])"))]
+                       (re_replace runre (re_replace runre s "$1$2") "$1$2")))
                    s0)]
            (when (not= s S-MT) (.add result s))))
        (clojure.string/join sepdef (vec result))))))

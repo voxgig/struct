@@ -825,11 +825,10 @@ sub join {
             if ($i < $sarr - 1 || !$url) {
                 $s = re_replace($sepre . '+$', $s, S_MT);
             }
-            $s = re_replace(
-                '([^' . $sepre . '])' . $sepre . '+([^' . $sepre . '])',
-                $s,
-                sub { $_[0][1] . $sepdef . $_[0][2] },
-            );
+            # A match uses up the character after its run, which hides a run right
+            # behind that character, so the pattern runs twice.
+            my $runre = re_compile('([^' . $sepre . ']' . $sepre . ')' . $sepre . '+([^' . $sepre . '])');
+            $s =~ s/$runre/$1$2/g for 1 .. 2;
         }
         return $s;
     });

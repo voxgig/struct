@@ -514,8 +514,8 @@ join(['a', 'b', 'c'], '/')              // 'a/b/c'
 <!-- => "a/b/c" -->
 
 ```ts
-join(['http:', '/foo/', '/bar'], '/', true)
-                                        // 'http:/foo/bar'  (URL-mode collapses)
+join(['http://h/', '/foo//bar'], '/', true)
+                                        // 'http://h/foo/bar'  (URL mode)
 ```
 
 `jsonify` pretty-prints by default (indent 2); pass `{ indent: 0 }` for the

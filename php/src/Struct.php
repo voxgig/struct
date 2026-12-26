@@ -699,7 +699,7 @@ class Struct
         });
 
         $mapped = self::filter(
-            self::items($filtered, function ($n) use ($sepre, $sepdef, $url, $sarr) {
+            self::items($filtered, function ($n) use ($sepre, $url, $sarr) {
                 $i = (int) $n[0];
                 $s = $n[1];
 
@@ -717,11 +717,11 @@ class Struct
                         $s = preg_replace('/' . $sepre . '+$/', self::S_MT, $s);
                     }
 
-                    $s = preg_replace(
-                        '/([^' . $sepre . '])' . $sepre . '+([^' . $sepre . '])/',
-                        '$1' . $sepdef . '$2',
-                        $s
-                    );
+                    // A match uses up the character after its run, which hides a run right
+                    // behind that character, so the pattern runs twice.
+                    $runre = '/([^' . $sepre . ']' . $sepre . ')' . $sepre . '+([^' . $sepre . '])/';
+                    $s = preg_replace($runre, '$1$2', $s);
+                    $s = preg_replace($runre, '$1$2', $s);
                 }
 
                 return $s;

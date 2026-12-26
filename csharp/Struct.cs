@@ -912,8 +912,11 @@ namespace Voxgig.Struct
                         s = Regex.Replace(s, sepre + @"+$", S_MT);
                     }
 
-                    s = Regex.Replace(s, @"([^" + sepre + @"])" + sepre + @"+([^" + sepre + @"])",
-                        "$1" + sepdef + "$2");
+                    // A match uses up the character after its run, which hides a run right
+                    // behind that character, so the pattern runs twice.
+                    string runre = @"([^" + sepre + @"]" + sepre + @")" + sepre + @"+([^" + sepre + @"])";
+                    s = Regex.Replace(s, runre, "$1$2");
+                    s = Regex.Replace(s, runre, "$1$2");
                 }
 
                 return s;

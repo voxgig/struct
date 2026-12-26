@@ -28,7 +28,7 @@ The library uses regular expressions in two places:
    | `^\`(\$[A-Z]+|[^\`]*)[0-9]*\`$` | full-string injection | yes |
    | `\$BT` / `\$DS` | backtick / dollar escapes | yes |
    | `\`([^\`]+)\`` | partial-string injection | yes |
-   | `/+$` / `^/+` / `([^/])/+([^/])` | URL joiner internals | yes |
+   | `/+$` / `^/+` / `([^/]/)/+([^/])` | URL joiner internals | yes |
 
 2. **User-facing**: `$LIKE`, in two forms. `select`'s key-form operator,
    `{name: {'$LIKE': pattern}}`, matches the value's text. `validate`'s
