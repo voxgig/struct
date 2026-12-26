@@ -29,6 +29,7 @@ defmodule Voxgig.Struct do
   @heap_owner :vox_struct_heap_owner
   @index :vox_struct_scope_index
   @scope_key :vox_struct_scope
+  @walk_key :vox_struct_walk
   @open_key {__MODULE__, :open_scopes}
 
   # A named ETS table is owned by the process that created it and dies with
@@ -151,6 +152,7 @@ defmodule Voxgig.Struct do
   # rest already obeys the row's owner, so only it is checked.
   defp hset(id, contents, added) do
     ensure_heap()
+    touch(id)
 
     case Process.get(@scope_key) do
       [_ | _] = stack ->
@@ -165,6 +167,29 @@ defmodule Voxgig.Struct do
         end
     end
   end
+
+  # Every read copies all a row holds and every write puts it back, so `walk`
+  # writes back only a child that a visit replaced. Where a visit writes to
+  # the node being walked, the walk goes on as the canonical does: it reads
+  # each later child anew and writes each one back. The process dictionary
+  # holds the nodes being walked, and whether a visit wrote to them. A walk of
+  # a node inside a walk of it leaves the mark for the outer one.
+  defp watch(id, fun) do
+    outer = not Map.has_key?(Process.get(@walk_key, %{}), id)
+    if outer, do: mark(id, false)
+
+    try do
+      fun.(outer)
+    after
+      if outer, do: Process.put(@walk_key, Map.delete(Process.get(@walk_key), id))
+    end
+  end
+
+  defp mark(id, wrote), do: Process.put(@walk_key, Map.put(Process.get(@walk_key, %{}), id, wrote))
+
+  defp touch(id), do: if(Map.has_key?(Process.get(@walk_key, %{}), id), do: mark(id, true))
+
+  defp touched(id), do: Map.fetch!(Process.get(@walk_key), id)
 
   # A write to a freed row keeps what it writes rather than losing it.
   defp hput(id, contents) do
@@ -784,8 +809,16 @@ defmodule Voxgig.Struct do
   end
 
   defp items_pairs(v) do
-    if not isnode(v), do: [], else: Enum.map(keysof(v), fn k -> {k, getprop_raw(v, k)} end)
+    cond do
+      ismap(v) -> List.keysort(map_pairs(v), 0)
+      islist(v) -> Enum.with_index(list_items(v), fn x, i -> {Integer.to_string(i), x} end)
+      true -> []
+    end
   end
+
+  # The elements of a list as an Elixir list, in one read of the node: a loop
+  # of getelem reads all of it for each element.
+  def elements(v), do: if(islist(v), do: list_items(v), else: [])
 
   def items(v \\ nil) do
     vlist_new(Enum.map(items_pairs(v), fn {k, x} -> vlist_new([k, x]) end))
@@ -797,22 +830,16 @@ defmodule Voxgig.Struct do
     if not islist(l) do
       l
     else
-      out =
-        Enum.reduce(list_items(l), [], fn item, acc ->
-          if islist(item) and depth > 0 do
-            acc ++ list_items(flatten(item, depth - 1))
-          else
-            acc ++ [item]
-          end
+      vlist_new(
+        Enum.flat_map(list_items(l), fn item ->
+          if islist(item) and depth > 0, do: list_items(flatten(item, depth - 1)), else: [item]
         end)
-
-      vlist_new(out)
+      )
     end
   end
 
   def filter(val, check) do
-    out = Enum.reduce(items_pairs(val), [], fn {k, x}, acc -> if check.({k, x}), do: acc ++ [x], else: acc end)
-    vlist_new(out)
+    vlist_new(for {k, x} <- items_pairs(val), check.({k, x}), do: x)
   end
 
   def setprop(parent, key, val) do
@@ -1404,15 +1431,26 @@ defmodule Voxgig.Struct do
       out
     else
       if isnode(out) do
+        {_, id} = out
         prefix = list_items(path)
+        # Its write back raises, as every write to a condensed map does.
+        condensed = iscondensed(out)
 
-        Enum.each(items_pairs(out), fn {ckey, child} ->
-          childpath = vlist_new(prefix ++ [ckey])
+        watch(id, fn outer ->
+          Enum.each(items_pairs(out), fn {ckey, held} ->
+            child = if touched(id), do: getprop_raw(out, ckey), else: held
+            childpath = vlist_new(prefix ++ [ckey])
 
-          result =
-            walk(child, before: before, after: aft, maxdepth: md, key: ckey, parent: out, path: childpath)
+            result =
+              walk(child, before: before, after: aft, maxdepth: md, key: ckey, parent: out, path: childpath)
 
-          setprop(out, ckey, result)
+            wrote = touched(id)
+
+            if wrote or condensed or result !== child do
+              setprop(out, ckey, result)
+              if outer and not wrote, do: mark(id, false)
+            end
+          end)
         end)
       end
 
