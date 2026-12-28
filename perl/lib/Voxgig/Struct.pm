@@ -2322,6 +2322,25 @@ sub transform_REF {
     return SKIP();
 }
 
+# Text that Number() reads as a number.
+our $R_DECIMAL = qr/\A\s*([+-]?(?:Infinity|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))\s*\z/;
+our $R_RADIX   = qr/\A\s*0(?:([xX][0-9a-fA-F]+|[bB][01]+)|[oO]([0-7]+))\s*\z/;
+
+# Number() over a scalar: NaN where it holds no number.
+sub _jsnumber {
+    # A copy: numifying the caller's SV would turn its text into a number.
+    my ($v) = @_;
+    return $$v if is_jbool($v);
+    return 0 + $v if _is_number_sv($v);
+    return 0 + 'NaN' if !defined $v || (ref $v && !blessed($v));
+    $v = "$v";    # An object, a Math::BigFloat say, reads as its text.
+    return 0 if $v !~ /\S/;
+    return 0 + $1 if $v =~ $R_DECIMAL;
+    return 0 + 'NaN' if $v !~ $R_RADIX;
+    no warnings qw(overflow portable);
+    return oct('0' . ($1 // $2));
+}
+
 our %FORMATTER = (
     identity => sub { $_[1] },
     upper    => sub {
@@ -2342,16 +2361,14 @@ our %FORMATTER = (
     number   => sub {
         my (undef, $v) = @_;
         return $v if isnode($v);
-        $v = $$v if is_jbool($v);
-        my $n = defined $v && looks_like_number($v) ? 0 + $v : 0;
-        return $n;
+        my $n = _jsnumber($v);
+        return $n == $n ? $n : 0;
     },
     integer  => sub {
         my (undef, $v) = @_;
         return $v if isnode($v);
-        $v = $$v if is_jbool($v);
-        my $n = defined $v && looks_like_number($v) ? int(0 + $v) : 0;
-        return $n;
+        my $n = _jsnumber($v);
+        return $n * 0 == 0 ? int($n) : 0;
     },
     concat   => sub {
         my ($k, $v) = @_;
@@ -3773,29 +3790,21 @@ sub select_CMP {
     my $ppath = slice($inj->{path}, -1);
     my $point = getpath($store, $ppath);
     my $pass = 0;
-    # NOTE: avoid numifying $point / $term via `0 + $x` — that mutates the
-    # SV's IOK flag (so a string "123" becomes typify=integer afterwards).
-    # We probe types via Scalar::Util::looks_like_number on a COPY.
-    my $pc = $point;
-    my $tc = $term;
-    my $both_num = defined $point && defined $term
-        && !ref($point) && !ref($term)
-        && looks_like_number($pc) && looks_like_number($tc);
+    # Text beside text compares as text, anything else as numbers.
+    my ($left, $right) = _is_string_sv($point) && _is_string_sv($term)
+        ? ($point cmp $term, 0)
+        : (_jsnumber($point), _jsnumber($term));
     if ($ref eq '$GT') {
-        $pass = $both_num ? ((0 + $pc) > (0 + $tc))
-              : (defined $point && defined $term && _text($point) gt _text($term));
+        $pass = $left > $right;
     }
     elsif ($ref eq '$LT') {
-        $pass = $both_num ? ((0 + $pc) < (0 + $tc))
-              : (defined $point && defined $term && _text($point) lt _text($term));
+        $pass = $left < $right;
     }
     elsif ($ref eq '$GTE') {
-        $pass = $both_num ? ((0 + $pc) >= (0 + $tc))
-              : (defined $point && defined $term && _text($point) ge _text($term));
+        $pass = $left >= $right;
     }
     elsif ($ref eq '$LTE') {
-        $pass = $both_num ? ((0 + $pc) <= (0 + $tc))
-              : (defined $point && defined $term && _text($point) le _text($term));
+        $pass = $left <= $right;
     }
     elsif ($ref eq '$LIKE') {
         my $s = stringify($point);

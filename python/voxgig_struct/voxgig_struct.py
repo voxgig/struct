@@ -51,6 +51,10 @@ R_INJECTION_FULL = re.compile(r'^`(\$[A-Z]+|[^`]*)[0-9]*`$')  # Full string inje
 R_CHECKER_NAME = re.compile(r'^\$[A-Z]+$')  # Validate checker name.
 R_LIST_KEY = re.compile(r'0|-?[1-9][0-9]*')  # Integer key as String(n) prints it, for fullmatch.
 
+# Text that Number() reads as a number, for fullmatch.
+R_DECIMAL = re.compile(r'[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)')
+R_RADIX = re.compile(r'0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)')
+
 # Mode value for inject step.
 S_MKEYPRE = 'key:pre'
 S_MKEYPOST = 'key:post'
@@ -1016,11 +1020,16 @@ def select_CMP(state, _val, ref, store):
 
         pass_test = False
 
+        # Text beside text compares as text, anything else as numbers.
+        left, right = point, term
+        if not (isinstance(point, str) and isinstance(term, str)):
+            left, right = _jsnumber(point), _jsnumber(term)
+
         if (
-            (ref == '$GT' and point > term)
-            or (ref == '$LT' and point < term)
-            or (ref == '$GTE' and point >= term)
-            or (ref == '$LTE' and point <= term)
+            (ref == '$GT' and left > right)
+            or (ref == '$LT' and left < right)
+            or (ref == '$GTE' and left >= right)
+            or (ref == '$LTE' and left <= right)
         ):
             pass_test = True
         elif ref == '$LIKE':
@@ -2188,28 +2197,32 @@ def transform_REF(inj, _val, _ref, store):
     return SKIP
 
 
+def _jsnumber(v):
+    """Number() over a scalar: NaN where it holds no number."""
+    if isinstance(v, str):
+        v = v.strip()
+        if R_RADIX.fullmatch(v):
+            return int(v, 0)
+        if R_DECIMAL.fullmatch(v):
+            return float(v)
+        return math.nan if v else 0
+    return v if isinstance(v, (int, float)) else math.nan
+
+
 def _fmt_number(_k, v, *_args):
     if isnode(v):
         return v
-    try:
-        n = float(v)
-    except (ValueError, TypeError):
-        n = 0
-    if n != n:
-        n = 0
-    return int(n) if n == int(n) else n
+    n = _jsnumber(v)
+    if abs(n) < math.inf and n == int(n):
+        return int(n)
+    return 0 if n != n else n
 
 
 def _fmt_integer(_k, v, *_args):
     if isnode(v):
         return v
-    try:
-        n = float(v)
-    except (ValueError, TypeError):
-        n = 0
-    if n != n:
-        n = 0
-    return int(n)
+    n = _jsnumber(v)
+    return int(n) if abs(n) < math.inf else 0
 
 
 def _jsstr(v):

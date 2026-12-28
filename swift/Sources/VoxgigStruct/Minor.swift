@@ -188,6 +188,41 @@ func numtext(_ n: Value) -> String {
   }
 }
 
+// JavaScript's Number(v) over a scalar: NaN where it holds no number.
+func jsNumber(_ v: Value) -> Double {
+  switch v {
+  case .int(let n): return Double(n)
+  case .double(let d): return d
+  case .bool(let b): return b ? 1 : 0
+  case .string(let s):
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.isEmpty { return 0 }
+    let r = NSRange(location: 0, length: t.utf16.count)
+    if R_DECIMAL.firstMatch(in: t, range: r) != nil { return Double(t) ?? .nan }
+    if R_RADIX.firstMatch(in: t, range: r) != nil { return radixNumber(t) }
+    return .nan
+  default: return .nan
+  }
+}
+
+// The digits after a 0x, 0o or 0b, rounded once however many there are.
+private func radixNumber(_ t: String) -> Double {
+  let mark = t.dropFirst().prefix(1).lowercased()
+  let bits = mark == "x" ? 4 : mark == "o" ? 3 : 1
+  var n: UInt64 = 0
+  var scale = 1.0
+  for c in t.dropFirst(2) {
+    let digit = UInt64(c.hexDigitValue ?? 0)
+    if n < (1 << 56) {
+      n = (n << bits) | digit
+    } else {
+      if digit != 0 { n |= 1 }
+      scale *= Double(1 << bits)
+    }
+  }
+  return Double(n) * scale
+}
+
 // MARK: - list keys
 
 // "0", or digits with no leading zero, after a "-" when signed: the text

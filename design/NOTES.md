@@ -73,8 +73,7 @@
     operators, but not `$REF` or the list form of `$CHILD`, and `$FUNCTION`
     and `$INSTANCE` pass any value there. It drops a child that lacks a key
     the query names, whatever the query gives for the key, where TypeScript
-    keeps one that a null, `$NIL`, `$ANY` or a none-of admits. The C# runner
-    does not run `select.nullkey`.
+    keeps one that a null, `$NIL`, `$ANY` or a none-of admits.
   - A whole number a host holds as a float: TypeScript has one number type,
     so `1.0` is `1`. Python, PHP and Ruby type a float `1.0` as a decimal, so
     a `select` query or an `$IF` condition that gives `1.0` refuses data `1`,
@@ -98,14 +97,6 @@
     `` validate({ p: { n: 3 } }, { p: { c: 3, n: 3 }, '`$OPEN`': true }) ``
     gives `{ p: { c: 3, n: 3 } }` in TypeScript and `{ p: { n: 3 } }` in Zig.
     Which data passes is the same.
-  - A `select` comparison over a value that is not a number. `$GT`, `$LT`,
-    `$GTE` and `$LTE` use JavaScript's own operators in TypeScript, which
-    convert: a string that holds a number compares as that number, and other
-    text, a list or a missing key is neither above nor below a number.
-    JavaScript, Rust and C# agree. Python and Lua raise the host's error for
-    any of those values. PHP and Perl admit a child whose value is other
-    text, a list or missing, and C one whose value is other text or a list.
-    The other ports refuse a string that holds a number.
 
 
 ## Documented JS-fidelity gaps

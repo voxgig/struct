@@ -774,6 +774,9 @@ fn corpus() {
             |vin| select(&vget(&vin, "obj"), &vget(&vin, "query")),
         );
     }
+    run.run_set(&set!("select", "nullkey"), false, "select-nullkey", |vin| {
+        select(&vget(&vin, "obj"), &vget(&vin, "query"))
+    });
 
     fn sdk_check(opts: &Value, ctx: &Value) -> Value {
         let foo = get_prop(opts, &Value::str("foo"), Value::Noval);

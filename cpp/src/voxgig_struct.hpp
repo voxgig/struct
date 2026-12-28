@@ -1030,6 +1030,15 @@ inline double _js_number(const std::string& s) {
   return q == e ? _strtod_c(p, nullptr) : nan;
 }
 
+// Number(v) over a scalar: NaN where it holds no number.
+inline double _js_to_number(const Value& v) {
+  if (v.is_string())
+    return _js_number(v.as_string());
+  if (v.is_bool())
+    return v.as_bool() ? 1.0 : 0.0;
+  return v.is_number() ? v.as_double() : std::nan("");
+}
+
 // Pure-C++ JSON emitter — mirrors c/src/utility.c::jsonify_inner. Map keys
 // are emitted in INSERTION order (matching TS canonical's JSON.stringify
 // behaviour), not alphabetically. Used by jsonify / stringify / partial
@@ -2812,7 +2821,7 @@ inline std::unordered_map<std::string, std::function<Value(const Value&)>>& form
           return x;
         if (x.is_number())
           return x.is_double() && std::isnan(x.as_double()) ? Value(int64_t(0)) : x;
-        double d = x.is_string() ? _js_number(x.as_string()) : 0.0;
+        double d = _js_to_number(x);
         if (std::isnan(d))
           return Value(int64_t(0));
         if (std::floor(d) == d && -9223372036854775808.0 <= d && d < 9223372036854775808.0)
@@ -2826,7 +2835,7 @@ inline std::unordered_map<std::string, std::function<Value(const Value&)>>& form
       return deep_apply(v, [](const Value& x) -> Value {
         if (isnode(x) || x.is_int())
           return x;
-        double d = x.is_double() ? x.as_double() : x.is_string() ? _js_number(x.as_string()) : 0.0;
+        double d = _js_to_number(x);
         if (!std::isfinite(d))
           return Value(int64_t(0));
         d = std::trunc(d);
@@ -4870,18 +4879,26 @@ inline Value CMP_FN(Injection& inj, const Value& val, const std::string& ref, co
   for (size_t i = 0; i + 1 < inj.path.size(); i++)
     ppath->push_back(Value(inj.path[i]));
   Value point = getpath_v(store, Value(ppath));
+
+  // Text beside text compares as text, anything else as numbers.
+  double left, right;
+  if (point.is_string() && term.is_string()) {
+    left = point.as_string().compare(term.as_string());
+    right = 0;
+  } else {
+    left = _js_to_number(point);
+    right = _js_to_number(term);
+  }
+
   bool pass = false;
-  if (point.is_number() && term.is_number()) {
-    double a = point.as_double();
-    double b = term.as_double();
-    if (ref == "$GT")
-      pass = a > b;
-    else if (ref == "$LT")
-      pass = a < b;
-    else if (ref == "$GTE")
-      pass = a >= b;
-    else if (ref == "$LTE")
-      pass = a <= b;
+  if (ref == "$GT") {
+    pass = left > right;
+  } else if (ref == "$LT") {
+    pass = left < right;
+  } else if (ref == "$GTE") {
+    pass = left >= right;
+  } else if (ref == "$LTE") {
+    pass = left <= right;
   } else if (ref == "$LIKE" && term.is_string()) {
     try {
       std::regex pat(term.as_string());

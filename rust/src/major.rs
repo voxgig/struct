@@ -10,6 +10,7 @@
 // `&mut` to the same Vec).
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -3507,22 +3508,11 @@ fn nofcount(count: &Value, numtvals: i64) -> (i64, i64, Option<String>) {
 
 // ---- select ----------------------------------------------------------
 
-fn js_lt(a: &Value, b: &Value) -> bool {
+/// Text beside text compares as text, anything else as numbers. NaN has no order.
+fn js_order(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
-        (Value::Str(x), Value::Str(y)) => x < y,
-        _ => {
-            let (x, y) = (js_to_number(a), js_to_number(b));
-            x < y // NaN -> false, matches JS
-        }
-    }
-}
-fn js_gt(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Str(x), Value::Str(y)) => x > y,
-        _ => {
-            let (x, y) = (js_to_number(a), js_to_number(b));
-            x > y
-        }
+        (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
+        _ => js_to_number(a).partial_cmp(&js_to_number(b)),
     }
 }
 
@@ -3707,10 +3697,10 @@ fn select_cmp(inj: &Inj, v: &Value, r: &str, store: &Value) -> Value {
     let point = get_path_inj(store, &path_value(&ppath), None);
 
     let pass = match r {
-        "$GT" => js_gt(&point, &term),
-        "$LT" => js_lt(&point, &term),
-        "$GTE" => js_gt(&point, &term) || point == term,
-        "$LTE" => js_lt(&point, &term) || point == term,
+        "$GT" => js_order(&point, &term).is_some_and(Ordering::is_gt),
+        "$LT" => js_order(&point, &term).is_some_and(Ordering::is_lt),
+        "$GTE" => js_order(&point, &term).is_some_and(Ordering::is_ge),
+        "$LTE" => js_order(&point, &term).is_some_and(Ordering::is_le),
         "$LIKE" => {
             let pat = term.as_str().unwrap_or("").to_string();
             crate::re::Regex::new(&pat)

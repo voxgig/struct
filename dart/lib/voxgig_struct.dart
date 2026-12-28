@@ -130,6 +130,9 @@ final _R_INJECT_PART = RegExp(r'`([^`]*)`');
 final _R_META_PATH = RegExp(r'^([^$]+)\$([=~])(.+)$');
 final _R_TRANSFORM_NAME = RegExp(r'`\$([A-Z]+)`');
 final _R_CHECKER_NAME = RegExp(r'^\$[A-Z]+$');
+final _R_DECIMAL = RegExp(
+    r'^[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)$');
+final _R_RADIX = RegExp(r'^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$');
 
 // ---------------------------------------------------------------------------
 // Low-level helpers
@@ -1757,6 +1760,34 @@ String _jsstr(dynamic v) {
   return jsString(v);
 }
 
+// JavaScript's Number(v) over a scalar: NaN where it holds no number.
+num _jsNumber(dynamic v) {
+  if (v is num) return v;
+  if (v is bool) return v ? 1 : 0;
+  if (v is! String) return double.nan;
+  var text = v.trim();
+  if (text.isEmpty) return 0;
+  if (_R_DECIMAL.hasMatch(text)) return double.parse(text);
+  return _R_RADIX.hasMatch(text) ? _radixNumber(text) : double.nan;
+}
+
+// The digits after a 0x, 0o or 0b, rounded once however many there are.
+double _radixNumber(String text) {
+  var base = const {'x': 16, 'o': 8, 'b': 2}[text[1].toLowerCase()]!;
+  var n = 0;
+  var scale = 1.0;
+  for (var i = 2; i < text.length; i++) {
+    var digit = int.parse(text[i], radix: base);
+    if (n < 72057594037927936) {
+      n = n * base + digit;
+    } else {
+      if (digit != 0 && n.isEven) n++;
+      scale *= base;
+    }
+  }
+  return n * scale;
+}
+
 final Map<String, dynamic Function(dynamic, dynamic)> _FORMATTER = {
   'identity': (k, v) => v,
   'upper': (k, v) => isnode(v) ? v : _jsstr(v).toUpperCase(),
@@ -1764,15 +1795,14 @@ final Map<String, dynamic Function(dynamic, dynamic)> _FORMATTER = {
   'string': (k, v) => isnode(v) ? v : _jsstr(v),
   'number': (k, v) {
     if (isnode(v)) return v;
-    var n = num.tryParse(_jsstr(v)) ?? 0;
-    if (n is double && n.isNaN) n = 0;
-    return (n == n.truncateToDouble()) ? n.toInt() : n;
+    var n = _jsNumber(v);
+    if (n.isNaN) return 0;
+    return (n.isFinite && n == n.truncateToDouble()) ? n.toInt() : n;
   },
   'integer': (k, v) {
     if (isnode(v)) return v;
-    var n = num.tryParse(_jsstr(v)) ?? 0;
-    if (n is double && n.isNaN) n = 0;
-    return n.toInt();
+    var n = _jsNumber(v);
+    return n.isFinite ? n.toInt() : 0;
   },
   'concat': (k, v) {
     if (k == null && islist(v)) {
@@ -3331,18 +3361,25 @@ dynamic _selectNot(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
   return null;
 }
 
-bool _numCmp(dynamic a, dynamic b, String op) {
-  if (a is num && b is num) {
-    switch (op) {
-      case 'gt':
-        return a > b;
-      case 'lt':
-        return a < b;
-      case 'gte':
-        return a >= b;
-      case 'lte':
-        return a <= b;
-    }
+// Text beside text compares as text, anything else as numbers.
+bool _jsCmp(dynamic a, dynamic b, String op) {
+  num left, right;
+  if (a is String && b is String) {
+    left = a.compareTo(b);
+    right = 0;
+  } else {
+    left = _jsNumber(a);
+    right = _jsNumber(b);
+  }
+  switch (op) {
+    case 'gt':
+      return left > right;
+    case 'lt':
+      return left < right;
+    case 'gte':
+      return left >= right;
+    case 'lte':
+      return left <= right;
   }
   return false;
 }
@@ -3361,13 +3398,13 @@ dynamic _selectCmp(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
     var point = getpath(store, ppath);
     bool pass;
     if (ref == '\$GT') {
-      pass = _numCmp(point, term, 'gt');
+      pass = _jsCmp(point, term, 'gt');
     } else if (ref == '\$LT') {
-      pass = _numCmp(point, term, 'lt');
+      pass = _jsCmp(point, term, 'lt');
     } else if (ref == '\$GTE') {
-      pass = _numCmp(point, term, 'gte');
+      pass = _jsCmp(point, term, 'gte');
     } else if (ref == '\$LTE') {
-      pass = _numCmp(point, term, 'lte');
+      pass = _jsCmp(point, term, 'lte');
     } else if (ref == '\$LIKE') {
       pass = term is String ? RegExp(term).hasMatch(stringify(point)) : false;
     } else {

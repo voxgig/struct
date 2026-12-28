@@ -175,6 +175,9 @@ class Struct
     private const R_CHECKER_NAME = '/^\$[A-Z]+$/';
     private const R_INTEGER_KEY = '/^(0|-?[1-9][0-9]*)\z/';
 
+    // The integers Number() reads that is_numeric does not.
+    private const R_RADIX = '/^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/';
+
     // Names a validate spec may use besides its checkers: transform's that it keeps, and $OPEN.
     private const VALIDATE_NAMES = ['$TOP', '$SPEC', '$BT', '$DS', '$WHEN', '$ANNO', '$REF', '$FORMAT', '$APPLY', '$OPEN'];
 
@@ -2448,6 +2451,41 @@ class Struct
         return '' . $val;
     }
 
+    /**
+     * Number() over a scalar: NaN where it holds no number.
+     */
+    private static function _jsnumber(mixed $val): int|float
+    {
+        if (is_int($val) || is_float($val)) {
+            return $val;
+        }
+        if (is_bool($val)) {
+            return $val ? 1 : 0;
+        }
+        if (!is_string($val)) {
+            return NAN;
+        }
+
+        $text = trim($val, " \t\n\r\v\f");
+        if (is_numeric($text)) {
+            return $text + 0;
+        }
+        if (preg_match(self::R_RADIX, $text)) {
+            $digits = substr($text, 2);
+            return match (strtolower($text[1])) {
+                'x' => hexdec($digits),
+                'o' => octdec($digits),
+                default => bindec($digits),
+            };
+        }
+        return match ($text) {
+            '' => 0,
+            'Infinity', '+Infinity' => INF,
+            '-Infinity' => -INF,
+            default => NAN,
+        };
+    }
+
     private static function _getFormatters(): array
     {
         if (empty(self::$FORMATTER)) {
@@ -2460,15 +2498,15 @@ class Struct
                     if (self::isnode($v)) {
                         return $v;
                     }
-                    $n = is_numeric($v) ? $v + 0 : 0;
-                    return $n;
+                    $n = self::_jsnumber($v);
+                    return is_nan($n) ? 0 : $n;
                 },
                 'integer' => function ($_k, $v) {
                     if (self::isnode($v)) {
                         return $v;
                     }
-                    $n = is_numeric($v) ? (int)$v : 0;
-                    return $n;
+                    $n = self::_jsnumber($v);
+                    return is_finite($n) ? (int)$n : 0;
                 },
                 'concat' => function ($k, $v) {
                     if (null === $k && self::islist($v)) {
@@ -4529,13 +4567,23 @@ class Struct
 
             $pass = false;
 
-            if ('$GT' === $ref && $point > $term) {
+            // Text beside text compares as text, anything else as numbers. PHP's own operators
+            // compare two numeric strings as numbers.
+            if (is_string($point) && is_string($term)) {
+                $left = strcmp($point, $term);
+                $right = 0;
+            } else {
+                $left = self::_jsnumber($point);
+                $right = self::_jsnumber($term);
+            }
+
+            if ('$GT' === $ref && $left > $right) {
                 $pass = true;
-            } elseif ('$LT' === $ref && $point < $term) {
+            } elseif ('$LT' === $ref && $left < $right) {
                 $pass = true;
-            } elseif ('$GTE' === $ref && $point >= $term) {
+            } elseif ('$GTE' === $ref && $left >= $right) {
                 $pass = true;
-            } elseif ('$LTE' === $ref && $point <= $term) {
+            } elseif ('$LTE' === $ref && $left <= $right) {
                 $pass = true;
             } elseif ('$LIKE' === $ref && preg_match('/' . $term . '/', self::stringify($point))) {
                 $pass = true;

@@ -97,6 +97,9 @@ public class Struct {
   private static final Pattern R_DOUBLE_DOLLAR = Pattern.compile("\\$\\$");
   private static final Pattern R_CLONE_REF = Pattern.compile("^`\\$REF:([0-9]+)`$");
   private static final Pattern R_LIST_INDEX = Pattern.compile("^(0|-?[1-9][0-9]*)$");
+  private static final Pattern R_DECIMAL =
+      Pattern.compile("[+-]?(Infinity|([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?)");
+  private static final Pattern R_RADIX = Pattern.compile("0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)");
 
   /**
    * Sentinel returned from a transform/inject step to omit the current key.
@@ -2078,6 +2081,32 @@ public class Struct {
     return v.toString();
   }
 
+  /** JavaScript's {@code Number(v)} over a scalar: NaN where it holds no number. */
+  private static double jsNumber(Object v) {
+    if (v instanceof Number n) return n.doubleValue();
+    if (v instanceof Boolean b) return b ? 1 : 0;
+    if (!(v instanceof String s)) return Double.NaN;
+    String t = s.strip();
+    if (t.isEmpty()) return 0;
+    if (R_DECIMAL.matcher(t).matches()) return Double.parseDouble(t);
+    if (!R_RADIX.matcher(t).matches()) return Double.NaN;
+
+    // Rounded once, however many digits there are.
+    int bits = "xX".indexOf(t.charAt(1)) >= 0 ? 4 : "oO".indexOf(t.charAt(1)) >= 0 ? 3 : 1;
+    long n = 0;
+    double scale = 1;
+    for (int i = 2; i < t.length(); i++) {
+      int digit = Character.digit(t.charAt(i), 16);
+      if (n < 1L << 56) {
+        n = n << bits | digit;
+      } else {
+        n |= 0 == digit ? 0 : 1;
+        scale *= 1 << bits;
+      }
+    }
+    return n * scale;
+  }
+
   static {
     Map<String, WalkApply> f = new LinkedHashMap<>();
     f.put("identity", (k, v, p, t) -> v);
@@ -2088,25 +2117,12 @@ public class Struct {
         "number",
         (k, v, p, t) -> {
           if (isnode(v)) return v;
-          try {
-            double d = Double.parseDouble("" + v);
-            if (Double.isNaN(d)) return 0L;
-            if (Math.floor(d) == d) return (long) d;
-            return d;
-          } catch (Exception e) {
-            return 0L;
-          }
+          double d = jsNumber(v);
+          if (Double.isNaN(d)) return 0L;
+          if (Math.floor(d) == d) return (long) d;
+          return d;
         });
-    f.put(
-        "integer",
-        (k, v, p, t) -> {
-          if (isnode(v)) return v;
-          try {
-            return (long) Double.parseDouble("" + v);
-          } catch (Exception e) {
-            return 0L;
-          }
-        });
+    f.put("integer", (k, v, p, t) -> isnode(v) ? v : (long) jsNumber(v));
     f.put(
         "concat",
         (k, v, p, t) -> {
@@ -4096,9 +4112,17 @@ public class Struct {
         Object ppath = slice(inj.path, -1, null);
         Object point = getpath(store, ppath);
         boolean pass = false;
-        if (point instanceof Number pn && term instanceof Number tn) {
-          double a = pn.doubleValue();
-          double b = tn.doubleValue();
+        if ("$LIKE".equals(ref)) {
+          try {
+            pass = term instanceof String s && Pattern.compile(s).matcher(stringify(point)).find();
+          } catch (Exception ignored) {
+            pass = false;
+          }
+        } else {
+          // Text beside text compares as text, anything else as numbers.
+          boolean text = point instanceof String && term instanceof String;
+          double a = text ? ((String) point).compareTo((String) term) : jsNumber(point);
+          double b = text ? 0 : jsNumber(term);
           pass =
               switch (ref) {
                 case "$GT" -> a > b;
@@ -4107,12 +4131,6 @@ public class Struct {
                 case "$LTE" -> a <= b;
                 default -> false;
               };
-        } else if ("$LIKE".equals(ref) && term instanceof String pattern) {
-          try {
-            pass = Pattern.compile(pattern).matcher(stringify(point)).find();
-          } catch (Exception ignored) {
-            pass = false;
-          }
         }
         if (pass) {
           Object gp = getelem(inj.nodes, -2);

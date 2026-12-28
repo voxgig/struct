@@ -1670,6 +1670,12 @@ describe("struct", function()
     end)
   end)
 
+  test("select-nullkey", function()
+    runsetflags(selectSpec.nullkey, { null = false }, function(vin)
+      return select_fn(vin.obj, vin.query)
+    end)
+  end)
+
   ----------------------------------------------------------
   -- Sentinel (JSON null) Tests
   ----------------------------------------------------------

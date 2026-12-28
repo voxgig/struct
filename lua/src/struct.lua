@@ -2684,11 +2684,13 @@ local function transform_REF(inj, _val, _ref, store)
   return SKIP
 end
 
--- JavaScript's Number(v) for a number or text, or nil where it gives NaN. Text is read whole,
+-- JavaScript's Number(v) for a scalar, or nil where it gives NaN. Text is read whole,
 -- with no radix character, so "1,5" is NaN in every locale.
 local function jsnumber(v)
   if S_number == type(v) then
     return v
+  elseif S_boolean == type(v) then
+    return v and 1 or 0
   elseif S_string ~= type(v) then
     return nil
   end
@@ -4193,6 +4195,12 @@ local function select_CMP(inj, val, ref, store)
     local ppath = slice(inj.path, 0, -1)
     local point = getpath(store, ppath)
 
+    -- Text beside text compares as text, anything else as numbers.
+    local rawpoint, rawterm = point, term
+    if "$LIKE" ~= ref and not (S_string == type(point) and S_string == type(term)) then
+      point, term = jsnumber(point) or 0 / 0, jsnumber(term) or 0 / 0
+    end
+
     local pass = false
 
     if "$GT" == ref and point > term then
@@ -4213,18 +4221,18 @@ local function select_CMP(inj, val, ref, store)
 
     if pass then
       local gp = getelem(inj.nodes, -2)
-      setprop(gp, gkey, point)
+      setprop(gp, gkey, rawpoint)
     else
       table.insert(
         inj.errs,
         "CMP: "
           .. pathify(ppath)
           .. S_VIZ
-          .. stringify(point)
+          .. stringify(rawpoint)
           .. " fail:"
           .. ref
           .. " "
-          .. stringify(term)
+          .. stringify(rawterm)
       )
     end
   end

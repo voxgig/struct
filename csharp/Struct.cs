@@ -325,6 +325,8 @@ namespace Voxgig.Struct
         private static readonly Regex R_TRANSFORM_NAME = R_TransformNameGen();
         private static readonly Regex R_CHECKER_NAME = R_CheckerNameGen();
         private static readonly Regex R_DOT = R_DotGen();
+        private static readonly Regex R_DECIMAL = R_DecimalGen();
+        private static readonly Regex R_RADIX = R_RadixGen();
 
         public const int MAXDEPTH = 32;
 
@@ -2611,6 +2613,64 @@ namespace Voxgig.Struct
             return SKIP;
         };
 
+        // JavaScript's Number(v) over a scalar: NaN where it holds no number.
+        private static double _JsNumber(object? v)
+        {
+            if (v is bool b)
+            {
+                return b ? 1 : 0;
+            }
+
+            if (v is not string s)
+            {
+                return v is int or long or double or float
+                    ? Convert.ToDouble(v, CultureInfo.InvariantCulture)
+                    : double.TryParse(TextOf(v), NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+                        ? x : double.NaN;
+            }
+
+            string t = s.Trim();
+            if (0 == t.Length)
+            {
+                return 0;
+            }
+
+            if (R_DECIMAL.IsMatch(t))
+            {
+                return double.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture);
+            }
+
+            if (!R_RADIX.IsMatch(t))
+            {
+                return double.NaN;
+            }
+
+            // Rounded once, however many digits there are.
+            int bits = t[1] switch
+            {
+                'x' or 'X' => 4,
+                'o' or 'O' => 3,
+                _ => 1,
+            };
+            long n = 0;
+            double scale = 1;
+            foreach (char c in t[2..])
+            {
+                int digit = char.IsDigit(c) ? c - '0' : (c | 32) - 'a' + 10;
+                if (n < 1L << 56)
+                {
+                    n = (n << bits) + digit;
+                }
+                else
+                {
+                    n |= 0 == digit ? 0L : 1L;
+                    scale *= 1 << bits;
+                }
+            }
+
+            return n * scale;
+        }
+
         // Apply a named format function to a child value.
         private static readonly Injector _TransformFormat = (inj, val, refStr, store) =>
         {
@@ -2660,34 +2720,24 @@ namespace Voxgig.Struct
                     "string" => (k, v, p, path) => IsNode(v) ? v : (object?)FmtStr(v),
                     "number" => (k, v, p, path) =>
                     {
-                        if (IsNode(v))
+                        if (IsNode(v) || v is long)
                         {
                             return v;
                         }
 
-                        if (v is long li)
-                        {
-                            return (object?)li;
-                        }
-
-                        return v is double di ? (object?)di : v is string sv ? double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? (object?)d : 0 : (object?)0;
+                        double d = _JsNumber(v);
+                        return double.IsNaN(d) ? 0 : (object?)d;
                     }
                     ,
                     "integer" => (k, v, p, path) =>
                     {
-                        if (IsNode(v))
+                        if (IsNode(v) || v is long)
                         {
                             return v;
                         }
 
-                        if (v is long li)
-                        {
-                            return (object?)li;
-                        }
-
-                        return v is double di
-                            ? (object?)(long)di
-                            : v is string sv ? double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? (object?)(long)d : (object?)0L : (object?)0L;
+                        double d = _JsNumber(v);
+                        return double.IsFinite(d) ? (long)d : 0L;
                     }
                     ,
                     "concat" => (k, v, p, path) =>
@@ -4386,20 +4436,6 @@ namespace Voxgig.Struct
         // SELECT
         // ========================================================================
 
-        private static double _SelectToDouble(object? v)
-        {
-            return v switch
-            {
-                int i => i,
-                long l => l,
-                double d => d,
-                float f => f,
-                _ => double.TryParse(TextOf(v), NumberStyles.Any,
-                    CultureInfo.InvariantCulture, out double x)
-                    ? x : double.NaN,
-            };
-        }
-
         // $AND: all terms must match.
         private static readonly Injector _SelectAnd = (inj, val, refStr, store) =>
         {
@@ -4517,31 +4553,21 @@ namespace Voxgig.Struct
             var ppath = (List<object?>)Slice(inj.Path, -1)!;
             object? point = GetPath(store, ppath);
 
-            bool pass = false;
+            // Text beside text compares as text, anything else as numbers.
+            bool text = point is string && term is string;
+            double left = text ? string.CompareOrdinal((string?)point, (string?)term) : _JsNumber(point);
+            double right = text ? 0 : _JsNumber(term);
 
-            double pd = _SelectToDouble(point);
-            double td = _SelectToDouble(term);
-            if (!double.IsNaN(pd) && !double.IsNaN(td))
+            bool pass = refStr switch
             {
-                if (refStr == "$GT" && pd > td)
-                {
-                    pass = true;
-                }
-                else if (refStr == "$LT" && pd < td)
-                {
-                    pass = true;
-                }
-                else if (refStr == "$GTE" && pd >= td)
-                {
-                    pass = true;
-                }
-                else if (refStr == "$LTE" && pd <= td)
-                {
-                    pass = true;
-                }
-            }
+                "$GT" => left > right,
+                "$LT" => left < right,
+                "$GTE" => left >= right,
+                "$LTE" => left <= right,
+                _ => false,
+            };
 
-            if (!pass && refStr == "$LIKE")
+            if (refStr == "$LIKE")
             {
                 string pattern = TextOf(term);
                 string subject2 = Stringify(point);
@@ -5221,6 +5247,10 @@ namespace Voxgig.Struct
         private static partial Regex R_CheckerNameGen();
         [GeneratedRegex(@"\.")]
         private static partial Regex R_DotGen();
+        [GeneratedRegex(@"^[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)\z")]
+        private static partial Regex R_DecimalGen();
+        [GeneratedRegex(@"^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z")]
+        private static partial Regex R_RadixGen();
     }
 
 

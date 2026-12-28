@@ -58,6 +58,8 @@ object Struct {
     private val R_CMD_KEY = Pattern.compile("^`(\\$[A-Z]+)(\\d*)`$")
     private val R_TRANSFORM_NAME = Pattern.compile("`\\$([A-Z]+)`")
     private val R_LIST_INDEX = Pattern.compile("^(0|-?[1-9][0-9]*)$")
+    private val R_DECIMAL = Pattern.compile("[+-]?(Infinity|([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?)")
+    private val R_RADIX = Pattern.compile("0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)")
     private val R_SCALA_FUNCTION = Pattern.compile("^scala\\.Function\\d+$")
 
     // Any other JVM callback: a lambda or method reference, or an instance of a
@@ -1623,6 +1625,37 @@ object Struct {
         return v.toString()
     }
 
+    /** JavaScript's `Number(v)` over a scalar: NaN where it holds no number. */
+    private fun jsNumber(v: Any?): Double {
+        if (v is Number) return v.toDouble()
+        if (v is Boolean) return if (v) 1.0 else 0.0
+        if (v !is String) return Double.NaN
+        val t = v.trim()
+        if (t.isEmpty()) return 0.0
+        if (R_DECIMAL.matcher(t).matches()) return t.toDouble()
+        if (!R_RADIX.matcher(t).matches()) return Double.NaN
+
+        // Rounded once, however many digits there are.
+        val bits =
+            when (t[1]) {
+                'x', 'X' -> 4
+                'o', 'O' -> 3
+                else -> 1
+            }
+        var n = 0L
+        var scale = 1.0
+        for (c in t.drop(2)) {
+            val digit = Character.digit(c, 16)
+            if (n < 1L shl 56) {
+                n = (n shl bits) or digit.toLong()
+            } else {
+                if (0 != digit) n = n or 1L
+                scale *= 1 shl bits
+            }
+        }
+        return n * scale
+    }
+
     val FORMATTER: Map<String, WalkApply> =
         linkedMapOf(
             "identity" to WalkApply { _, v, _, _ -> v },
@@ -1634,30 +1667,15 @@ object Struct {
                     if (isnode(v)) {
                         v
                     } else {
-                        try {
-                            val d = ("" + v).toDouble()
-                            when {
-                                d.isNaN() -> 0L
-                                floor(d) == d -> d.toLong()
-                                else -> d
-                            }
-                        } catch (_: Exception) {
-                            0L
+                        val d = jsNumber(v)
+                        when {
+                            d.isNaN() -> 0L
+                            floor(d) == d -> d.toLong()
+                            else -> d
                         }
                     }
                 },
-            "integer" to
-                WalkApply { _, v, _, _ ->
-                    if (isnode(v)) {
-                        v
-                    } else {
-                        try {
-                            ("" + v).toDouble().toLong()
-                        } catch (_: Exception) {
-                            0L
-                        }
-                    }
-                },
+            "integer" to WalkApply { _, v, _, _ -> if (isnode(v)) v else jsNumber(v).toLong() },
             "concat" to
                 WalkApply { k, v, _, _ ->
                     if (k != null || v !is List<*>) {
@@ -3566,26 +3584,27 @@ object Struct {
             val gkey = getelem(inj.path, -2)
             val ppath = slice(inj.path, -1, null)
             val point = getpath(store, ppath)
-            var pass = false
-            if (point is Number && term is Number) {
-                val a = point.toDouble()
-                val b = term.toDouble()
-                pass =
-                    when (ref) {
-                        "\$GT" -> a > b
-                        "\$LT" -> a < b
-                        "\$GTE" -> a >= b
-                        "\$LTE" -> a <= b
-                        else -> false
-                    }
-            } else if ("\$LIKE" == ref && term is String) {
-                pass =
-                    try {
-                        Pattern.compile(term).matcher(stringify(point)).find()
-                    } catch (_: Exception) {
-                        false
-                    }
-            }
+            // Text beside text compares as text, anything else as numbers.
+            val (a, b) =
+                if (point is String && term is String) {
+                    Pair(point.compareTo(term).toDouble(), 0.0)
+                } else {
+                    Pair(jsNumber(point), jsNumber(term))
+                }
+            val pass =
+                when (ref) {
+                    "\$GT" -> a > b
+                    "\$LT" -> a < b
+                    "\$GTE" -> a >= b
+                    "\$LTE" -> a <= b
+                    "\$LIKE" ->
+                        try {
+                            term is String && Pattern.compile(term).matcher(stringify(point)).find()
+                        } catch (_: Exception) {
+                            false
+                        }
+                    else -> false
+                }
             if (pass) {
                 val gp = getelem(inj.nodes, -2)
                 setprop(gp, gkey, point)

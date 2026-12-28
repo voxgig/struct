@@ -252,6 +252,8 @@ object struct {
   }
 
   private val R_LIST_INDEX = java.util.regex.Pattern.compile("^(0|-?[1-9][0-9]*)$")
+  private val R_DECIMAL = java.util.regex.Pattern.compile("[+-]?(Infinity|([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?)")
+  private val R_RADIX = java.util.regex.Pattern.compile("0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)")
 
   // A list key's index, or NaN: an integral number, or the string String(n)
   // prints for one, negative or not ("01", "+1", "1.0" and "-0" are not).
@@ -1400,13 +1402,39 @@ object struct {
     case VNull => "null"; case VBool(b) => if (b) "true" else "false"; case _ => jsString(v)
   }
 
+  // JavaScript's Number(v) over a scalar: NaN where it holds no number.
+  private def jsNumber(v: Value): Double = v match {
+    case VNum(n) => n
+    case VBool(b) => if (b) 1.0 else 0.0
+    case VStr(s) =>
+      val t = s.strip()
+      if (t.isEmpty) 0.0
+      else if (R_DECIMAL.matcher(t).matches()) t.toDouble
+      else if (R_RADIX.matcher(t).matches()) radixNumber(t)
+      else Double.NaN
+    case _ => Double.NaN
+  }
+
+  // The digits after a 0x, 0o or 0b, rounded once however many there are.
+  private def radixNumber(t: String): Double = {
+    val bits = t.charAt(1) match { case 'x' | 'X' => 4; case 'o' | 'O' => 3; case _ => 1 }
+    var n = 0L
+    var scale = 1.0
+    for (c <- t.drop(2)) {
+      val digit = Character.digit(c, 16)
+      if (n < (1L << 56)) n = (n << bits) + digit
+      else { if (digit != 0) n = n | 1L; scale = scale * (1 << bits) }
+    }
+    n.toDouble * scale
+  }
+
   private val formatterTbl: Seq[(String, (Value, Value) => Value)] = Seq(
     "identity" -> ((_k, v) => v),
     "upper" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v).toUpperCase(java.util.Locale.ROOT))),
     "lower" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v).toLowerCase(java.util.Locale.ROOT))),
     "string" -> ((_k, v) => if (isnode(v)) v else VStr(jsstr(v))),
-    "number" -> ((_k, v) => if (isnode(v)) v else { val n = try jsstr(v).toDouble catch { case _: Throwable => 0.0 }; VNum(if (n.isNaN) 0.0 else n) }),
-    "integer" -> ((_k, v) => if (isnode(v)) v else { val n = try jsstr(v).toDouble catch { case _: Throwable => 0.0 }; VNum((if (n.isNaN) 0.0 else n).toInt.toDouble) }),
+    "number" -> ((_k, v) => if (isnode(v)) v else { val n = jsNumber(v); VNum(if (n.isNaN) 0.0 else n) }),
+    "integer" -> ((_k, v) => if (isnode(v)) v else { val n = jsNumber(v); VNum((if (n.isNaN) 0.0 else n).toInt.toDouble) }),
     "concat" -> ((k, v) => if (isNoval(k) && islist(v)) VStr(join(itemsV(v, { case (_, x) => if (isnode(x)) VStr(S_MT) else VStr(jsstr(x)) }), VStr(S_MT))) else v)
   )
 
@@ -2443,9 +2471,13 @@ object struct {
     Noval
   }
 
-  private def numCmp(a: Value, b: Value, op: String): Boolean = (a, b) match {
-    case (VNum(x), VNum(y)) => op match { case "gt" => x > y; case "lt" => x < y; case "gte" => x >= y; case "lte" => x <= y; case _ => false }
-    case _ => false
+  // Text beside text compares as text, anything else as numbers.
+  private def jsCmp(a: Value, b: Value, op: String): Boolean = {
+    val (x, y) = (a, b) match {
+      case (VStr(s), VStr(t)) => (s.compareTo(t).toDouble, 0.0)
+      case _ => (jsNumber(a), jsNumber(b))
+    }
+    op match { case "gt" => x > y; case "lt" => x < y; case "gte" => x >= y; case "lte" => x <= y; case _ => false }
   }
 
   private val selectCmp: Injector = (inj, v, refstr, store) => {
@@ -2458,10 +2490,10 @@ object struct {
         val ppath = slice(inj.path, VNum(-1.0))
         val point = getpath(store, ppath, INone)
         val pass =
-          if (refstr == "$GT") numCmp(point, term, "gt")
-          else if (refstr == "$LT") numCmp(point, term, "lt")
-          else if (refstr == "$GTE") numCmp(point, term, "gte")
-          else if (refstr == "$LTE") numCmp(point, term, "lte")
+          if (refstr == "$GT") jsCmp(point, term, "gt")
+          else if (refstr == "$LT") jsCmp(point, term, "lt")
+          else if (refstr == "$GTE") jsCmp(point, term, "gte")
+          else if (refstr == "$LTE") jsCmp(point, term, "lte")
           else if (refstr == "$LIKE") (term match { case VStr(t) => java.util.regex.Pattern.compile(t).matcher(stringify(point)).find(); case _ => false })
           else false
         if (pass) { val gp = getelem(inj.nodes, VNum(-2.0)); setprop(gp, gkey, point) }

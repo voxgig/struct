@@ -1092,6 +1092,12 @@ describe('struct', async () => {
     await runset(spec.select.alts, (vin) => struct.select(vin.obj, vin.query))
   })
 
+  test('select-nullkey', async () => {
+    await runsetflags(spec.select.nullkey, { null: false }, (vin) =>
+      struct.select(vin.obj, vin.query),
+    )
+  })
+
   // JSON Builder
   // ============
 
