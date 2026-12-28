@@ -196,6 +196,10 @@ PHP-specific points the signatures don't show:
 - **Maps vs lists are both the array type.** `ismap` is an associative array (or
   `stdClass`); `islist` is a sequential 0-based array. An **empty** array reads
   as a list, and an array with non-sequential numeric keys reads as a map.
+- **A name that begins with a zero byte is a name like any other.** JSON can
+  spell one, an array holds it as a key, and `(object)` makes it a property
+  that `$map->$name` cannot reach. Read it from an object with
+  `get_object_vars($map)`.
 - **`getprop` vs `getelem`.** `getprop` works on maps and lists; `getelem` is
   list-specific, supports `-1`-from-the-end indexing, and *invokes* a callable
   `$alt` when the element is absent (`getprop`/`getdef` do not).

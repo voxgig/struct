@@ -25,7 +25,7 @@ lua/
     ├── omni.lua            # resolves the voxgig/omni checkout (the corpus runner)
     ├── struct_test.lua     # busted suite (corpus-driven)
     ├── regex_test.lua      # regex unit tests
-    ├── locale_test.lua     # number text under a decimal-comma locale
+    ├── locale_test.lua     # number text, case and key order under three locales
     ├── regex_pathological.lua  # cross-port pathological-input panel
     └── walk_bench.lua      # walk() benchmark (gated on WALK_BENCH=1)
 ```
@@ -100,6 +100,15 @@ installed** — if you can't run a target, say so; don't claim a change works.
   distinguish them (see [`../UNDEF_SPEC.md`](../design/UNDEF_SPEC.md)).
 - **0-based external paths, 1-based storage.** `getpath(list, '0')` is the
   first element; the translation is internal. Don't "fix" call sites.
+- **The C library's locale reaches Lua's string library.** `string.lower`,
+  `string.upper`, `<` between two strings (it is `strcoll`), `table.sort`
+  without a function, and the classes `%a`, `%l`, `%u` and `%w` all follow
+  whatever locale the application set. Use `clocale.lower`, `clocale.upper`,
+  `clocale.lt`, `clocale.le` and `clocale.sort` in `src/struct.lua`, and
+  write a class out (`[A-Za-z0-9]`). `test/locale_test.lua` runs under a
+  German and a Turkish locale; add a check there for a new site.
+- **The main chunk of `src/struct.lua` holds 200 locals, Lua's limit.** A
+  new helper goes in a `do` block or on an existing table, as `clocale`'s do.
 - **`escre` escapes Lua patterns, not RE2.** It is for `string.match` /
   `string.gsub` callers and is distinct from the `re_*` engine in
   `regex.lua`. Don't conflate the two.
