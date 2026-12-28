@@ -537,11 +537,17 @@ do
   end
   clocale.lt = lt
 
-  function clocale.le(a, b)
-    if S_string ~= type(a) or S_string ~= type(b) then
-      return a <= b
+  -- A number below zero, zero or above it for a text before, equal to or after another in the
+  -- order of their UTF-16 code units, as JavaScript compares text: U+E000 to U+FFFF, which 0xEE
+  -- or 0xEF leads in UTF-8, come after every other character.
+  function clocale.jscompare(a, b)
+    for i = 1, math.min(#a, #b) do
+      local x, y = byte(a, i), byte(b, i)
+      if x ~= y then
+        return (0xEE == x & 0xFE and x + 0x10 or x) - (0xEE == y & 0xFE and y + 0x10 or y)
+      end
     end
-    return a == b or lt(a, b)
+    return #a - #b
   end
 
   -- In the C locale `<` already orders by byte, and table.sort is quicker without a function.
@@ -2735,11 +2741,13 @@ local function transform_REF(inj, _val, _ref, store)
   return SKIP
 end
 
--- JavaScript's Number(v) for a number or text, or nil where it gives NaN. Text is read whole,
+-- JavaScript's Number(v) for a scalar, or nil where it gives NaN. Text is read whole,
 -- with no radix character, so "1,5" is NaN in every locale.
 local function jsnumber(v)
   if S_number == type(v) then
     return v
+  elseif S_boolean == type(v) then
+    return v and 1 or 0
   elseif S_string ~= type(v) then
     return nil
   end
@@ -4244,15 +4252,23 @@ local function select_CMP(inj, val, ref, store)
     local ppath = slice(inj.path, 0, -1)
     local point = getpath(store, ppath)
 
+    -- Text beside text compares as text, anything else as numbers.
+    local left, right
+    if S_string == type(point) and S_string == type(term) then
+      left, right = clocale.jscompare(point, term), 0
+    else
+      left, right = jsnumber(point) or 0 / 0, jsnumber(term) or 0 / 0
+    end
+
     local pass = false
 
-    if "$GT" == ref and clocale.lt(term, point) then
+    if "$GT" == ref and left > right then
       pass = true
-    elseif "$LT" == ref and clocale.lt(point, term) then
+    elseif "$LT" == ref and left < right then
       pass = true
-    elseif "$GTE" == ref and clocale.le(term, point) then
+    elseif "$GTE" == ref and left >= right then
       pass = true
-    elseif "$LTE" == ref and clocale.le(point, term) then
+    elseif "$LTE" == ref and left <= right then
       pass = true
     elseif "$LIKE" == ref then
       if re_test then

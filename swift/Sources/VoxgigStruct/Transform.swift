@@ -337,15 +337,12 @@ public let FORMATTER: [String: Formatter] = [
   "string": { _, v in isnode(v) ? v : .string(stringify(v)) },
   "number": { _, v in
     if isnode(v) { return v }
-    if let d = v.asDouble { return .double(d) }
-    if case .string(let s) = v, let d = Double(s) { return .double(d) }
-    return .double(0)
+    let n = jsNumber(v)
+    return .double(n.isNaN ? 0 : n)
   },
   "integer": { _, v in
     if isnode(v) { return v }
-    if let d = v.asDouble { return .int(Int64(d)) }
-    if case .string(let s) = v, let d = Double(s) { return .int(Int64(d)) }
-    return .int(0)
+    return .int(Int64(exactly: jsNumber(v).rounded(.towardZero)) ?? 0)
   },
   "concat": { k, v in
     if k.isNoval, case .list(let l) = v {

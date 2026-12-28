@@ -1460,7 +1460,7 @@ test "select-alts" {
 // marker) so select sees a present-null field — the present-null defect.
 test "select-nullkey" {
     const r = try omni.makeRunner();
-    try omni.rungroup(&r, "select", "nullkey", omni.sub(wrap_select), .{});
+    try omni.rungroup(&r, "select", "nullkey", omni.sub(wrap_select), omni.Flags.nonull());
 }
 
 // ---- regex: parity floor Go stdlib regexp (design/REGEX_API.md) ----

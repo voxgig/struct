@@ -1670,6 +1670,33 @@ describe("struct", function()
     end)
   end)
 
+  test("select-nullkey", function()
+    -- A Lua table cannot hold a null member: neither in the second record given back nor as a
+    -- bound in the query.
+    local function givesnull(entry)
+      return nil ~= entry.out[2] and isnull(entry.out[2].opt)
+    end
+    local function nullbound(name)
+      return function(entry)
+        return isnull(entry["in"].query.a[name])
+      end
+    end
+    runsetflags(
+      dropentries(selectSpec.nullkey, {
+        { at = 0, why = "a null member selected by an empty $AND", is = givesnull },
+        { at = 1, why = "a null member selected by an empty query", is = givesnull },
+        { at = 7, why = "a null $GT bound", is = nullbound("`$GT`") },
+        { at = 8, why = "a null $LT bound", is = nullbound("`$LT`") },
+        { at = 9, why = "a null $GTE bound", is = nullbound("`$GTE`") },
+        { at = 10, why = "a null $LTE bound", is = nullbound("`$LTE`") },
+      }),
+      { null = false },
+      function(vin)
+        return select_fn(vin.obj, vin.query)
+      end
+    )
+  end)
+
   ----------------------------------------------------------
   -- Sentinel (JSON null) Tests
   ----------------------------------------------------------

@@ -119,5 +119,9 @@ public let R_INJECTION_FULL = try! NSRegularExpression(pattern: #"^`(\$[A-Z]+|[^
 public let R_INJECTION_PARTIAL = try! NSRegularExpression(pattern: #"`([^`]+)`"#)
 public let R_TRANSFORM_NAME = try! NSRegularExpression(pattern: #"`\$([A-Z]+)`"#)
 public let R_CHECKER_NAME = try! NSRegularExpression(pattern: #"^\$[A-Z]+$"#)
+let R_DECIMAL = try! NSRegularExpression(
+  pattern: #"^[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)$"#)
+let R_RADIX = try! NSRegularExpression(
+  pattern: #"^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$"#)
 
 public let MAXDEPTH = 32

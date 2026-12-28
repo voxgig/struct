@@ -1873,6 +1873,20 @@ public class StructTests
             }, flags: Omni.Nulls);
     }
 
+    [Fact]
+    public void SelectNullkey()
+    {
+        var selectSpec = (_spec["select"] as Dictionary<string,object?>)?["nullkey"] as Dictionary<string, object?>;
+        _pack.RunSet(selectSpec,
+            input =>
+            {
+                var m = input as Dictionary<string, object?>;
+                object? query = m?.GetValueOrDefault("query");
+                object? obj   = m?.GetValueOrDefault("obj");
+                return (object?)StructUtils.Select(obj, query);
+            }, flags: Omni.NoNulls);
+    }
+
 
     // ========================================================================
     // Condense

@@ -4136,19 +4136,65 @@ fn fmtString(allocator: Allocator, val: JsonValue) !JsonValue {
     return JsonValue{ .string = try fmtStr(allocator, val) };
 }
 
+// JavaScript's Number(v) over a scalar: NaN where it holds no number.
+fn jsNumber(val: JsonValue) f64 {
+    return switch (val) {
+        .bool => |b| if (b) 1 else 0,
+        .string => |s| textNumber(std.mem.trim(u8, s, " \t\n\r\x0b\x0c")),
+        else => numval(val) orelse std.math.nan(f64),
+    };
+}
+
+fn textNumber(text: []const u8) f64 {
+    if (0 == text.len) return 0;
+    if (2 < text.len and '0' == text[0]) {
+        switch (text[1]) {
+            'x', 'X' => return radixNumber(text[2..], 4),
+            'o', 'O' => return radixNumber(text[2..], 3),
+            'b', 'B' => return radixNumber(text[2..], 1),
+            else => {},
+        }
+    }
+
+    // parseFloat also reads digit separators, hex floats, inf and nan.
+    const start: usize = if ('+' == text[0] or '-' == text[0]) 1 else 0;
+    if (!std.mem.eql(u8, text[start..], "Infinity")) {
+        for (text) |c| {
+            if (null == std.mem.indexOfScalar(u8, "0123456789.eE+-", c)) return std.math.nan(f64);
+        }
+    }
+    return std.fmt.parseFloat(f64, text) catch std.math.nan(f64);
+}
+
+// Rounded once, however many digits there are.
+fn radixNumber(digits: []const u8, bits: u3) f64 {
+    const base = @as(u8, 1) << bits;
+    const step: f64 = @floatFromInt(base);
+    var n: u64 = 0;
+    var scale: f64 = 1;
+    for (digits) |c| {
+        const digit = std.fmt.charToDigit(c, base) catch return std.math.nan(f64);
+        if (n < (1 << 56)) {
+            n = (n << bits) | digit;
+        } else {
+            if (0 != digit) n |= 1;
+            scale *= step;
+        }
+    }
+    return @as(f64, @floatFromInt(n)) * scale;
+}
+
 fn fmtNumber(allocator: Allocator, val: JsonValue) !JsonValue {
     _ = allocator;
     return switch (val) {
         .integer => val,
         .float => |f| if (std.math.isNan(f)) JsonValue{ .integer = 0 } else val,
-        .string => |s| {
-            if (std.fmt.parseFloat(f64, s)) |f| {
-                if (std.math.isNan(f)) return JsonValue{ .integer = 0 };
-                if (f == @trunc(f) and -9.0e18 < f and f < 9.0e18) return JsonValue{ .integer = @intFromFloat(f) };
-                return JsonValue{ .float = f };
-            } else |_| return JsonValue{ .integer = 0 };
+        else => {
+            const f = jsNumber(val);
+            if (std.math.isNan(f)) return JsonValue{ .integer = 0 };
+            if (f == @trunc(f) and -9.0e18 < f and f < 9.0e18) return JsonValue{ .integer = @intFromFloat(f) };
+            return JsonValue{ .float = f };
         },
-        else => JsonValue{ .integer = 0 },
     };
 }
 
@@ -4165,9 +4211,7 @@ fn fmtInteger(allocator: Allocator, val: JsonValue) !JsonValue {
     _ = allocator;
     return switch (val) {
         .integer => val,
-        .float => |f| fmtTrunc(f),
-        .string => |s| if (std.fmt.parseFloat(f64, s)) |f| fmtTrunc(f) else |_| JsonValue{ .integer = 0 },
-        else => JsonValue{ .integer = 0 },
+        else => fmtTrunc(jsNumber(val)),
     };
 }
 
@@ -5816,6 +5860,20 @@ fn selectNot(
     return data_val;
 }
 
+// std.mem.order in the order of UTF-16 code units, as JavaScript compares text:
+// U+E000 to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come after every other
+// character.
+fn jsOrder(a: []const u8, b: []const u8) std.math.Order {
+    const both = @min(a.len, b.len);
+    for (a[0..both], b[0..both]) |x, y| {
+        if (x == y) continue;
+        const left = if (0xEE == x & 0xFE) x + 0x10 else x;
+        const right = if (0xEE == y & 0xFE) y + 0x10 else y;
+        return std.math.order(left, right);
+    }
+    return std.math.order(a.len, b.len);
+}
+
 fn selectCmp(
     allocator: Allocator,
     op: []const u8,
@@ -5825,18 +5883,30 @@ fn selectCmp(
     path: []const []const u8,
 ) anyerror!JsonValue {
     _ = path;
-    const pf = toFloat(data_val);
-    const tf = toFloat(term);
+
+    // Text beside text compares as text, anything else as numbers. A null bound is 0.
+    var left: f64 = 0;
+    var right: f64 = 0;
+    if (data_val == .string and term == .string) {
+        left = switch (jsOrder(data_val.string, term.string)) {
+            .lt => -1,
+            .eq => 0,
+            .gt => 1,
+        };
+    } else {
+        left = jsNumber(data_val);
+        if (term != .null) right = jsNumber(term);
+    }
 
     var pass = false;
     if (std.mem.eql(u8, op, "$GT")) {
-        if (pf != null and tf != null) pass = pf.? > tf.?;
+        pass = left > right;
     } else if (std.mem.eql(u8, op, "$LT")) {
-        if (pf != null and tf != null) pass = pf.? < tf.?;
+        pass = left < right;
     } else if (std.mem.eql(u8, op, "$GTE")) {
-        if (pf != null and tf != null) pass = pf.? >= tf.?;
+        pass = left >= right;
     } else if (std.mem.eql(u8, op, "$LTE")) {
-        if (pf != null and tf != null) pass = pf.? <= tf.?;
+        pass = left <= right;
     } else if (std.mem.eql(u8, op, "$LIKE")) {
         if (term == .string) {
             const subject = try stringify(allocator, data_val, null);
@@ -5848,14 +5918,6 @@ fn selectCmp(
         try errs.append(try std.fmt.allocPrint(allocator, "CMP {s} failed", .{op}));
     }
     return data_val;
-}
-
-fn toFloat(val: JsonValue) ?f64 {
-    return switch (val) {
-        .integer => |i| @floatFromInt(i),
-        .float => |f| f,
-        else => null,
-    };
 }
 
 // Regex matching via the in-tree pure-Zig Thompson NFA engine.

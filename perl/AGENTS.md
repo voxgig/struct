@@ -87,7 +87,7 @@ same commands.
 - **String-vs-number SVs.** `parse_json` forces numbers to carry
   `SVf_IOK`/`SVf_NOK`; `_is_number_sv`/`_is_string_sv` probe those flags.
   Avoid `0 + $x` on a value you'll later `typify` (it flips the IOK flag —
-  see the deliberate workaround in `select_CMP`).
+  the comparisons of `select` read a copy for that reason).
 - **Editing here is a port change, not a canonical one.** If multiple ports
   fail the same way, suspect the canonical TS / corpus, not this port.
   After any behaviour change: confirm against the corpus, run `make test`,

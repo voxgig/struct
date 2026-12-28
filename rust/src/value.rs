@@ -365,18 +365,45 @@ pub fn js_to_number(v: &Value) -> f64 {
     }
 }
 
-/// `Number("...")` for a string: trims, accepts decimal/hex/empty.
+/// `Number("...")` for a string: trims, accepts decimal/hex/octal/binary/Infinity/empty.
 pub fn js_string_to_number(s: &str) -> f64 {
     let t = s.trim();
     if t.is_empty() {
         return 0.0;
     }
-    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        return i64::from_str_radix(hex, 16)
-            .map(|n| n as f64)
-            .unwrap_or(f64::NAN);
+    match t.as_bytes() {
+        [b'0', b'x' | b'X', ..] => return digits_to_number(&t[2..], 4),
+        [b'0', b'o' | b'O', ..] => return digits_to_number(&t[2..], 3),
+        [b'0', b'b' | b'B', ..] => return digits_to_number(&t[2..], 1),
+        _ => (),
+    }
+    // parse() reads "inf" and "nan" too, in any case.
+    let bare = t.strip_prefix(['+', '-']).unwrap_or(t);
+    if bare.starts_with(|c: char| c.is_ascii_alphabetic()) && "Infinity" != bare {
+        return f64::NAN;
     }
     t.parse::<f64>().unwrap_or(f64::NAN)
+}
+
+/// Digits of `bits` bits each, rounded once however many there are.
+fn digits_to_number(digits: &str, bits: u32) -> f64 {
+    let (mut n, mut scale) = (0u128, 1.0);
+    for c in digits.chars() {
+        let Some(d) = c.to_digit(1 << bits) else {
+            return f64::NAN;
+        };
+        if n < 1 << 100 {
+            n = n << bits | u128::from(d);
+        } else {
+            n |= u128::from(0 != d);
+            scale *= f64::from(1u32 << bits);
+        }
+    }
+    if digits.is_empty() {
+        f64::NAN
+    } else {
+        n as f64 * scale
+    }
 }
 
 /// JS `n | 0` (ToInt32): truncate toward zero, wrap mod 2^32, signed.

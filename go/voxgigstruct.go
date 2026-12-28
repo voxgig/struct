@@ -132,6 +132,11 @@ var reInjectionFull = regexp.MustCompile("^`(\\$[A-Z]+|[^`]*)[0-9]*`$")
 var reTransformName = regexp.MustCompile("`\\$([A-Z]+)`")
 var reCheckerName = regexp.MustCompile(`^\$[A-Z]+$`)
 
+// Text that Number() reads as a number.
+var reDecimal = regexp.MustCompile(
+	`^[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)$`)
+var reRadix = regexp.MustCompile(`^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$`)
+
 // The standard undefined value for this language.
 // NOTE: `nil` must be used directly.
 
@@ -3210,17 +3215,15 @@ var Transform_FORMAT Injector = func(
 					return v
 				case float64:
 					return v
-				case string:
-					n, err := strconv.ParseFloat(v, 64)
-					if err != nil {
+				default:
+					n := _jsNumber(val)
+					if math.IsNaN(n) {
 						return 0
 					}
 					if n == float64(int(n)) {
 						return int(n)
 					}
 					return n
-				default:
-					return 0
 				}
 			}
 		case "integer":
@@ -3233,14 +3236,12 @@ var Transform_FORMAT Injector = func(
 					return v
 				case float64:
 					return int(v)
-				case string:
-					n, err := strconv.ParseFloat(v, 64)
-					if err != nil {
+				default:
+					n := _jsNumber(val)
+					if math.IsNaN(n) || math.IsInf(n, 0) {
 						return 0
 					}
 					return int(n)
-				default:
-					return 0
 				}
 			}
 		case "concat":
@@ -5061,26 +5062,29 @@ var select_CMP Injector = func(
 			refStr = *ref
 		}
 
-		pf, pErr := _toFloat64(point)
-		tf, tErr := _toFloat64(term)
+		// Text beside text compares as text, anything else as numbers. A nil
+		// bound is 0.
+		var left, right float64
+		pointText, isText := point.(string)
+		termText, ok := term.(string)
+		if isText && ok {
+			left = float64(_jsCompare(pointText, termText))
+		} else {
+			left = _jsNumber(point)
+			if nil != term {
+				right = _jsNumber(term)
+			}
+		}
 
 		switch refStr {
 		case "$GT":
-			if pErr == nil && tErr == nil {
-				pass = pf > tf
-			}
+			pass = left > right
 		case "$LT":
-			if pErr == nil && tErr == nil {
-				pass = pf < tf
-			}
+			pass = left < right
 		case "$GTE":
-			if pErr == nil && tErr == nil {
-				pass = pf >= tf
-			}
+			pass = left >= right
 		case "$LTE":
-			if pErr == nil && tErr == nil {
-				pass = pf <= tf
-			}
+			pass = left <= right
 		case "$LIKE":
 			if ts, ok := term.(string); ok {
 				re, err := regexp.Compile(ts)
@@ -6247,6 +6251,68 @@ func _toFloat64(val any) (float64, error) {
 	default:
 		return 0, fmt.Errorf("not a numeric type")
 	}
+}
+
+// strings.Compare in the order of UTF-16, as JavaScript compares text: U+E000
+// to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come after every other
+// character.
+func _jsCompare(a, b string) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		x, y := a[i], b[i]
+		if x == y {
+			continue
+		}
+		if 0xEE == x&0xFE {
+			x += 0x10
+		}
+		if 0xEE == y&0xFE {
+			y += 0x10
+		}
+		return int(x) - int(y)
+	}
+	return len(a) - len(b)
+}
+
+// Number() over a scalar: NaN where it holds no number.
+func _jsNumber(val any) float64 {
+	switch v := val.(type) {
+	case bool:
+		if v {
+			return 1
+		}
+		return 0
+	case string:
+		text := strings.TrimSpace(v)
+		if "" == text {
+			return 0
+		}
+		if reDecimal.MatchString(text) {
+			n, _ := strconv.ParseFloat(text, 64)
+			return n
+		}
+		if !reRadix.MatchString(text) {
+			return math.NaN()
+		}
+
+		// Rounded once, however many digits there are.
+		bits := map[byte]uint{'x': 4, 'o': 3, 'b': 1}[text[1]|0x20]
+		n, scale := uint64(0), 1.0
+		for _, c := range text[2:] {
+			digit, _ := strconv.ParseUint(string(c), 16, 8)
+			if n < 1<<56 {
+				n = n<<bits | digit
+			} else {
+				n |= min(digit, 1)
+				scale *= float64(uint(1) << bits)
+			}
+		}
+		return float64(n) * scale
+	}
+	n, err := _toFloat64(val)
+	if nil != err {
+		return math.NaN()
+	}
+	return n
 }
 
 type ParseIntError struct{ input string }

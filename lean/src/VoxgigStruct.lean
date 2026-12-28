@@ -595,17 +595,46 @@ def parseFloatJS (s : String) : Option Float := Id.run do
     if edigits == 0 then return none
     exp10 := exp10 + (if eneg then -(e : Int) else (e : Int))
   if i != n then return none
+  -- An exponent is not worked out where only zero or infinity can come of it.
+  if mant == 0 || exp10 < -(400 + digits : Int) then return some (if neg then -0.0 else 0.0)
+  if exp10 > 400 then return some ((if neg then -1.0 else 1.0) / 0.0)
   let a := if exp10 < 0 then Float.ofScientific mant true (-exp10).toNat
            else Float.ofScientific mant false exp10.toNat
   return some (if neg then -a else a)
 
-/-- JS `Number(v)` coercion for scalars (canonical formatter behaviour):
-    booleans map to 1/0, null to 0, trimmed decimal strings parse ("" is 0),
-    everything else is NaN. -/
+/-- The digits after a `0x`, `0o` or `0b`, rounded once however many there are. -/
+def parseRadixJS (cs : List Char) (bits : Nat) : Option Float := Id.run do
+  if cs.isEmpty then return none
+  let base : Nat := 2 ^ bits
+  let mut n : Nat := 0
+  let mut scale : Float := 1.0
+  for c in cs do
+    let d := if c >= '0' && c <= '9' then c.toNat - '0'.toNat
+             else if c >= 'a' && c <= 'f' then c.toNat - 'a'.toNat + 10
+             else if c >= 'A' && c <= 'F' then c.toNat - 'A'.toNat + 10
+             else 16
+    if d >= base then return none
+    if n < 72057594037927936 then
+      n := n * base + d
+    else
+      if d != 0 then n := n ||| 1
+      scale := scale * base.toFloat
+  return some (n.toFloat * scale)
+
+/-- JS `Number(v)` coercion for scalars: booleans map to 1/0, null to 0, a
+    trimmed decimal, `Infinity` or unsigned `0x`, `0o` or `0b` integer to its
+    number ("" is 0), everything else to NaN. -/
 def jsNumberOfString (str : String) : Float :=
   let t := str.trimAscii.toString
+  let parsed := match t.toList with
+    | '0' :: 'x' :: ds | '0' :: 'X' :: ds => parseRadixJS ds 4
+    | '0' :: 'o' :: ds | '0' :: 'O' :: ds => parseRadixJS ds 3
+    | '0' :: 'b' :: ds | '0' :: 'B' :: ds => parseRadixJS ds 1
+    | _ => parseFloatJS t
   if t == "" then 0.0
-  else match parseFloatJS t with
+  else if t == "Infinity" || t == "+Infinity" then 1.0 / 0.0
+  else if t == "-Infinity" then -1.0 / 0.0
+  else match parsed with
     | some f => f
     | none => (0.0 : Float) / 0.0
 
@@ -3863,16 +3892,29 @@ partial def selectNot : InjectorFn := fun inj _v _ref store => do
     pure .noval
   else pure .noval
 
-def numCmp (a b : Value) (op : String) : Bool :=
-  match a, b with
-  | .num x, .num y =>
-    match op with
-    | "$GT" => x > y
-    | "$LT" => x < y
-    | "$GTE" => x >= y
-    | "$LTE" => x <= y
-    | _ => false
-  | _, _ => false
+/-- Whether a text comes before another in the order of their UTF-16 code units,
+    as JavaScript compares text: U+E000 to U+FFFF come after every other character. -/
+def jsBefore (s t : String) : Bool :=
+  let rank := fun (c : Char) =>
+    let n := c.toNat
+    if 0xE000 <= n && n <= 0xFFFF then n + 0x110000 else n
+  let rec before : List Nat → List Nat → Bool
+    | _, [] => false
+    | [], _ => true
+    | x :: xs, y :: ys => if x == y then before xs ys else x < y
+  before (s.toList.map rank) (t.toList.map rank)
+
+/-- Text beside text compares as text, anything else as numbers. -/
+def jsCmp (a b : Value) (op : String) : Bool :=
+  let (x, y) : Float × Float := match a, b with
+    | .str s, .str t => (if s == t then 0.0 else if jsBefore s t then -1.0 else 1.0, 0.0)
+    | _, _ => (jsNumber a, jsNumber b)
+  match op with
+  | "$GT" => x > y
+  | "$LT" => x < y
+  | "$GTE" => x >= y
+  | "$LTE" => x <= y
+  | _ => false
 
 partial def selectCmp : InjectorFn := fun inj v refstr store => do
   let d ← getInj inj
@@ -3880,13 +3922,13 @@ partial def selectCmp : InjectorFn := fun inj v refstr store => do
   if d.mode == M_VAL && refstr == "$LIKE" then
     return (← validateLike inj v refstr store)
   if d.mode == M_KEYPRE then do
-    let term ← getprop d.parent d.key
+    let term ← lookupRaw d.parent d.key
     let gkey ← getelem d.path (.num (-2.0))
     let ppath ← slice d.path (start := .num (-1.0))
     let point ← getpath store ppath
     let pass ←
       if refstr == "$GT" || refstr == "$LT" || refstr == "$GTE" || refstr == "$LTE" then
-        pure (numCmp point term refstr)
+        pure (jsCmp point term refstr)
       else if refstr == "$LIKE" then
         match term with
         | .str t => pure (Vregex.testStr t (← stringify point))

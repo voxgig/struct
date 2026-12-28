@@ -1458,17 +1458,52 @@ and transform_ref inj _v _ref store =
 
 and jsstr v = match v with Null -> "null" | Bool b -> if b then "true" else "false" | _ -> js_string v
 
+(* The digits after a 0x, 0o or 0b, rounded once however many there are. *)
+and radix_number t =
+  let bits = match t.[1] with 'x' | 'X' -> 4 | 'o' | 'O' -> 3 | _ -> 1 in
+  let n = ref 0 and scale = ref 1.0 and ok = ref true in
+  String.iteri (fun i c ->
+      if 1 < i then begin
+        let digit = match c with
+          | '0'..'9' -> Char.code c - Char.code '0'
+          | 'a'..'f' | 'A'..'F' -> Char.code (Char.lowercase_ascii c) - Char.code 'a' + 10
+          | _ -> 16 in
+        if 1 lsl bits <= digit then ok := false
+        else if !n < 1 lsl 56 then n := (!n lsl bits) lor digit
+        else begin
+          if digit <> 0 then n := !n lor 1;
+          scale := !scale *. float_of_int (1 lsl bits)
+        end
+      end) t;
+  if !ok then float_of_int !n *. !scale else Float.nan
+
+(* JavaScript's Number(v) over a scalar: NaN where it holds no number. *)
+and js_number v = match v with
+  | Num n -> n
+  | Bool b -> if b then 1.0 else 0.0
+  | Str s ->
+    let t = String.trim s in
+    let radix = 2 < String.length t && t.[0] = '0'
+                && String.contains "xXoObB" t.[1] in
+    (* float_of_string also reads digit separators, hex floats, inf and nan. *)
+    let decimal = t = "Infinity" || t = "+Infinity" || t = "-Infinity"
+                  || String.for_all (String.contains "0123456789.eE+-") t in
+    if t = "" then 0.0
+    else if radix then radix_number t
+    else if decimal then Option.value (float_of_string_opt t) ~default:Float.nan
+    else Float.nan
+  | _ -> Float.nan
+
 and formatter_tbl = [
   ("identity", (fun _k v -> v));
   ("upper", (fun _k v -> if isnode v then v else Str (String.uppercase_ascii (jsstr v))));
   ("lower", (fun _k v -> if isnode v then v else Str (String.lowercase_ascii (jsstr v))));
   ("string", (fun _k v -> if isnode v then v else Str (jsstr v)));
   ("number", (fun _k v -> if isnode v then v else
-                 let n = (try float_of_string (jsstr v) with _ -> 0.0) in
-                 let n = if Float.is_nan n then 0.0 else n in Num n));
+                 let n = js_number v in Num (if Float.is_nan n then 0.0 else n)));
   ("integer", (fun _k v -> if isnode v then v else
-                  let n = (try float_of_string (jsstr v) with _ -> 0.0) in
-                  let n = if Float.is_nan n then 0.0 else n in Num (Float.of_int (int_of_float n))));
+                  let n = js_number v in
+                  Num (if Float.is_finite n then Float.of_int (int_of_float n) else 0.0)));
   ("concat", (fun k v -> if is_noval k && islist v then
                  Str (join ~sep:(Str s_mt) (items_v v (fun (_, x) -> if isnode x then Str s_mt else Str (jsstr x))))
                else v));
@@ -2422,10 +2457,19 @@ and select_not inj _v _ref store =
       ignore (setprop gp gkey point)
     end); Noval
 
-and num_cmp a b op =
-  match a, b with
-  | Num x, Num y -> (match op with `Gt -> x > y | `Lt -> x < y | `Gte -> x >= y | `Lte -> x <= y)
-  | _ -> false
+(* A text whose bytes are in the order of its UTF-16 code units, as JavaScript
+   compares text: U+E000 to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come
+   after every other character. *)
+and utf16_ranked text =
+  String.map (function '\xee' -> '\xfe' | '\xef' -> '\xff' | c -> c) text
+
+(* Text beside text compares as text, anything else as numbers. A null bound is 0. *)
+and js_cmp a b op =
+  let x, y = match a, b with
+    | Str s, Str t -> float_of_int (String.compare (utf16_ranked s) (utf16_ranked t)), 0.0
+    | _, (Noval | Null) -> js_number a, 0.0
+    | _ -> js_number a, js_number b in
+  match op with `Gt -> x > y | `Lt -> x < y | `Gte -> x >= y | `Lte -> x <= y
 
 and select_cmp inj v refstr store =
   (* The list form of $LIKE is validate's checker; the key form is this operator. *)
@@ -2437,10 +2481,10 @@ and select_cmp inj v refstr store =
         let ppath = slice ~start:(Num (-1.0)) inj.path in
         let point = getpath ~inj:INone store ppath in
         let pass =
-          if refstr = "$GT" then num_cmp point term `Gt
-          else if refstr = "$LT" then num_cmp point term `Lt
-          else if refstr = "$GTE" then num_cmp point term `Gte
-          else if refstr = "$LTE" then num_cmp point term `Lte
+          if refstr = "$GT" then js_cmp point term `Gt
+          else if refstr = "$LT" then js_cmp point term `Lt
+          else if refstr = "$GTE" then js_cmp point term `Gte
+          else if refstr = "$LTE" then js_cmp point term `Lte
           else if refstr = "$LIKE" then (match term with Str t -> Vregex.test_str t (stringify point) | _ -> false)
           else false in
         if pass then (let gp = getelem inj.nodes (Num (-2.0)) in ignore (setprop gp gkey point))

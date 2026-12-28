@@ -954,6 +954,27 @@ static double js_number(const char* s) {
   return q == e ? voxgig_strtod(p, NULL) : NAN;
 }
 
+/* Number(v) over a scalar: NaN where it holds no number. */
+static double js_to_number(const voxgig_value* v) {
+  if (voxgig_is_string(v))
+    return js_number(voxgig_as_string(v));
+  if (voxgig_is_bool(v))
+    return voxgig_as_bool(v) ? 1.0 : 0.0;
+  return voxgig_is_number(v) ? voxgig_as_double(v) : NAN;
+}
+
+/* strcmp in the order of UTF-16 code units, as JavaScript compares text: U+E000 to U+FFFF, which
+   0xEE or 0xEF leads in UTF-8, come after every other character. */
+static int js_strcmp(const char* a, const char* b) {
+  while (*a && *a == *b) {
+    a++;
+    b++;
+  }
+  int x = (unsigned char)*a;
+  int y = (unsigned char)*b;
+  return (0xEE == (x & 0xFE) ? x + 0x10 : x) - (0xEE == (y & 0xFE) ? y + 0x10 : y);
+}
+
 /* n | 0: NaN and the infinities are 0, and the rest is truncated and wrapped to 32 bits. */
 static int32_t js_int32(double d) {
   if (!isfinite(d))
@@ -975,7 +996,7 @@ static voxgig_value* formatter_number(voxgig_value* k, voxgig_value* v, voxgig_v
     return v ? voxgig_retain(v) : voxgig_new_undef();
   if (voxgig_is_number(v))
     return isnan(voxgig_as_double(v)) ? voxgig_new_int(0) : voxgig_retain(v);
-  double d = voxgig_is_string(v) ? js_number(voxgig_as_string(v)) : 0.0;
+  double d = js_to_number(v);
   if (isnan(d))
     return voxgig_new_int(0);
   if (d == floor(d) && -9223372036854775808.0 <= d && d < 9223372036854775808.0)
@@ -990,10 +1011,7 @@ static voxgig_value* formatter_integer(voxgig_value* k, voxgig_value* v, voxgig_
   (void)ud;
   if (voxgig_is_node(v))
     return v ? voxgig_retain(v) : voxgig_new_undef();
-  double d = voxgig_is_number(v)   ? voxgig_as_double(v)
-             : voxgig_is_string(v) ? js_number(voxgig_as_string(v))
-                                   : 0.0;
-  return voxgig_new_int((int64_t)js_int32(d));
+  return voxgig_new_int((int64_t)js_int32(js_to_number(v)));
 }
 static voxgig_value* formatter_concat(voxgig_value* k, voxgig_value* v, voxgig_value* parent,
                                       voxgig_value* path, void* ud) {
@@ -3333,27 +3351,6 @@ static voxgig_value* sel_NOT(voxgig_injection* inj, voxgig_value* val, const cha
   return voxgig_new_undef();
 }
 
-static int cmp_values(voxgig_value* a, voxgig_value* b) {
-  if (voxgig_is_number(a) && voxgig_is_number(b)) {
-    double da = voxgig_as_double(a);
-    double db = voxgig_as_double(b);
-    if (da < db)
-      return -1;
-    if (da > db)
-      return 1;
-    return 0;
-  }
-  if (voxgig_is_string(a) && voxgig_is_string(b))
-    return strcmp(voxgig_as_string(a), voxgig_as_string(b));
-  /* Fallback: stringify. */
-  char* sa = voxgig_stringify(a, -1);
-  char* sb = voxgig_stringify(b, -1);
-  int r = strcmp(sa, sb);
-  free(sa);
-  free(sb);
-  return r;
-}
-
 static voxgig_value* sel_CMP(voxgig_injection* inj, voxgig_value* val, const char* ref,
                              voxgig_value* store, void* ud) {
   /* The list form of $LIKE is validate's checker; the key form is this operator. */
@@ -3370,16 +3367,25 @@ static voxgig_value* sel_CMP(voxgig_injection* inj, voxgig_value* val, const cha
     voxgig_list_push(voxgig_as_list(ppath), voxgig_new_string(inj->path.data[i]));
   voxgig_value* point = voxgig_getpath(store, ppath, NULL);
 
+  /* Text beside text compares as text, anything else as numbers. A null bound is 0. */
+  double left, right = 0;
+  if (voxgig_is_string(point) && voxgig_is_string(term)) {
+    left = js_strcmp(voxgig_as_string(point), voxgig_as_string(term));
+  } else {
+    left = js_to_number(point);
+    if (!voxgig_is_undef(term) && !voxgig_is_null(term))
+      right = js_to_number(term);
+  }
+
   bool pass = false;
-  int c = cmp_values(point, term);
   if (strcmp(ref, "$GT") == 0)
-    pass = c > 0;
+    pass = left > right;
   else if (strcmp(ref, "$LT") == 0)
-    pass = c < 0;
+    pass = left < right;
   else if (strcmp(ref, "$GTE") == 0)
-    pass = c >= 0;
+    pass = left >= right;
   else if (strcmp(ref, "$LTE") == 0)
-    pass = c <= 0;
+    pass = left <= right;
   else if (strcmp(ref, "$LIKE") == 0) {
     char* ps = voxgig_stringify(point, -1);
     const char* termstr = voxgig_is_string(term) ? voxgig_as_string(term) : "";

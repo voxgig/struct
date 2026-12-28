@@ -520,6 +520,11 @@ defmodule Voxgig.Struct do
   @r_checker_name ~r/^\$[A-Z]+$/
   # \z, not $: PCRE's $ also matches before a trailing newline.
   @r_list_key ~r/^(0|-?[1-9][0-9]*)\z/
+  @r_decimal ~r/^(?<sign>[+-]?)(?=\.?[0-9])(?<whole>[0-9]*)(?:\.(?<part>[0-9]*))?(?:[eE](?<power>[+-]?[0-9]+))?\z/
+  @r_radix ~r/^0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/
+
+  # The BEAM has no infinity: an integer past every float stands in for it.
+  @infinity Bitwise.bsl(1, 1024)
 
   @condense_version 1
   @condense_map 0
@@ -2375,11 +2380,11 @@ defmodule Voxgig.Struct do
         if isnode(v) do
           v
         else
-          n = parse_num(js_string(v))
+          n = finite_number(v)
           if is_intish(n), do: trunc(n), else: n
         end
       end,
-      "integer" => fn _k, v -> if isnode(v), do: v, else: trunc(parse_num(js_string(v))) end,
+      "integer" => fn _k, v -> if isnode(v), do: v, else: trunc(finite_number(v)) end,
       "concat" => fn k, v ->
         if k == nil and islist(v) do
           join(items_v(v, fn {_, x} -> if isnode(x), do: @s_mt, else: js_string(x) end), @s_mt)
@@ -2390,11 +2395,63 @@ defmodule Voxgig.Struct do
     }
   end
 
-  defp parse_num(s) do
-    case Float.parse(s) do
-      {n, _} -> n
-      :error -> 0
+  defp finite_number(v) do
+    n = js_number(v)
+    if n == nil or abs(n) >= @infinity, do: 0, else: n
+  end
+
+  # JavaScript's Number(v) over a scalar: nil where it holds no number.
+  defp js_number(v) when is_number(v), do: v
+  defp js_number(true), do: 1
+  defp js_number(false), do: 0
+
+  defp js_number(v) when is_binary(v) do
+    text = String.trim(v)
+
+    cond do
+      text == "" -> 0
+      text in ["Infinity", "+Infinity"] -> @infinity
+      text == "-Infinity" -> -@infinity
+      Regex.match?(@r_radix, text) -> radix_number(text)
+      true -> decimal_number(Regex.named_captures(@r_decimal, text))
     end
+  end
+
+  defp js_number(_), do: nil
+
+  # String.to_float wants a digit on both sides of the point, and raises past the largest float.
+  defp decimal_number(nil), do: nil
+
+  defp decimal_number(%{"sign" => sign, "whole" => whole, "part" => part, "power" => power}) do
+    power = if power == "", do: "0", else: power
+
+    n =
+      try do
+        String.to_float("0" <> whole <> "." <> part <> "0e" <> power)
+      rescue
+        ArgumentError -> @infinity
+      end
+
+    if sign == "-", do: -n, else: n
+  end
+
+  # The digits after a 0x, 0o or 0b, rounded once however many there are.
+  defp radix_number(<<?0, mark, digits::binary>>) do
+    bits = %{?x => 4, ?o => 3, ?b => 1}[Bitwise.bor(mark, 32)]
+
+    {n, shift} =
+      for <<c <- digits>>, reduce: {0, 0} do
+        {n, shift} ->
+          digit = String.to_integer(<<c>>, 16)
+
+          cond do
+            n < 0x100000000000000 -> {Bitwise.bsl(n, bits) + digit, shift}
+            digit == 0 -> {n, shift + bits}
+            true -> {Bitwise.bor(n, 1), shift + bits}
+          end
+      end
+
+    Bitwise.bsl(trunc(n * 1.0), shift)
   end
 
   def check_placement(modes, ijname, parent_types, inj) do
@@ -3697,18 +3754,26 @@ defmodule Voxgig.Struct do
     nil
   end
 
-  defp num_cmp(a, b, op) do
-    if is_number(a) and is_number(b) do
-      case op do
-        :gt -> a > b
-        :lt -> a < b
-        :gte -> a >= b
-        :lte -> a <= b
+  # Text beside text compares as text, anything else as numbers. A nil bound is 0.
+  defp js_cmp(a, b, op) do
+    {x, y} =
+      cond do
+        is_binary(a) and is_binary(b) -> {utf16(a), utf16(b)}
+        b == nil -> {js_number(a), 0}
+        true -> {js_number(a), js_number(b)}
       end
-    else
-      false
+
+    case op do
+      _ when x == nil or y == nil -> false
+      :gt -> x > y
+      :lt -> x < y
+      :gte -> x >= y
+      :lte -> x <= y
     end
   end
+
+  # JavaScript compares text by its UTF-16 code units.
+  defp utf16(text), do: :unicode.characters_to_binary(text, :utf8, {:utf16, :big})
 
   defp select_cmp(inj, v, ref, store) do
     cond do
@@ -3724,10 +3789,10 @@ defmodule Voxgig.Struct do
 
         pass =
           cond do
-            ref == "$GT" -> num_cmp(point, term, :gt)
-            ref == "$LT" -> num_cmp(point, term, :lt)
-            ref == "$GTE" -> num_cmp(point, term, :gte)
-            ref == "$LTE" -> num_cmp(point, term, :lte)
+            ref == "$GT" -> js_cmp(point, term, :gt)
+            ref == "$LT" -> js_cmp(point, term, :lt)
+            ref == "$GTE" -> js_cmp(point, term, :gte)
+            ref == "$LTE" -> js_cmp(point, term, :lte)
             ref == "$LIKE" -> is_binary(term) and Regex.match?(Regex.compile!(term), stringify(point))
             true -> false
           end

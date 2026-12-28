@@ -47,7 +47,7 @@ import Control.Exception (Exception, evaluate, throwIO)
 import Control.Monad (filterM, foldM, forM, forM_, when)
 import qualified Data.Array as A
 import Data.Bits (shiftL, (.&.), (.|.))
-import Data.Char (toLower, toUpper)
+import Data.Char (digitToInt, isDigit, isHexDigit, isOctDigit, isSpace, toLower, toUpper)
 import Data.IORef
 import Data.List (findIndex, intercalate, isInfixOf, isPrefixOf, sort)
 import qualified Data.List as L
@@ -1842,9 +1842,60 @@ jsstr v = case v of
   VBool b -> return (if b then "true" else "false")
   _ -> jsString v
 
--- | Parse a string as a 'Double', defaulting to 0.
-readDoubleOr0 :: String -> Double
-readDoubleOr0 s = fromMaybe 0 (readMaybe s :: Maybe Double)
+-- | JavaScript's @Number(v)@ over a scalar: NaN where it holds no number.
+jsNumber :: Value -> Double
+jsNumber v = case v of
+  VNum n -> n
+  VBool b -> if b then 1 else 0
+  Str s -> textNumber (L.dropWhileEnd isSpace (dropWhile isSpace s))
+  _ -> 0 / 0
+
+-- | The whole of a text as a number. 'readMaybe' wants a digit on both sides of
+-- a point, so it is given one.
+textNumber :: String -> Double
+textNumber t = case t of
+  "" -> 0
+  '0' : c : ds@(_ : _)
+    | c `elem` "xX" && all isHexDigit ds -> radixNumber 4 ds
+    | c `elem` "oO" && all isOctDigit ds -> radixNumber 3 ds
+    | c `elem` "bB" && all (`elem` "01") ds -> radixNumber 1 ds
+  '-' : ds -> negate (decimal ds)
+  '+' : ds -> decimal ds
+  _ -> decimal t
+  where
+    decimal "Infinity" = 1 / 0
+    decimal ds =
+      let (whole, afterWhole) = span isDigit ds
+          (part, afterPart) = case afterWhole of
+            '.' : rest -> span isDigit rest
+            _ -> ("", afterWhole)
+          power = case afterPart of
+            "" -> Just "0"
+            e : rest | e `elem` "eE" -> exponentOf rest
+            _ -> Nothing
+      in case power of
+        Just p | not (null whole && null part) ->
+          fromMaybe (0 / 0) (readMaybe ("0" ++ whole ++ "." ++ part ++ "0e" ++ p))
+        _ -> 0 / 0
+    exponentOf ds = case ds of
+      '-' : rest | digits rest -> Just ds
+      '+' : rest | digits rest -> Just rest
+      _ | digits ds -> Just ds
+      _ -> Nothing
+    digits ds = not (null ds) && all isDigit ds
+
+-- | The digits after a @0x@, @0o@ or @0b@, rounded once however many there are.
+radixNumber :: Int -> String -> Double
+radixNumber bits = go 0 1
+  where
+    base = shiftL 1 bits :: Int
+    go :: Int -> Double -> String -> Double
+    go n scale ds = case ds of
+      [] -> fromIntegral n * scale
+      d : rest
+        | n < shiftL 1 56 -> go (n * base + digitToInt d) scale rest
+        | digitToInt d == 0 -> go n (scale * fromIntegral base) rest
+        | otherwise -> go (n .|. 1) (scale * fromIntegral base) rest
 
 -- | A @$FORMAT@ value formatter.
 type Formatter = Value -> Value -> IO Value
@@ -1857,9 +1908,9 @@ formatterTbl =
   , ("lower", \_ v -> if isnode v then return v else do s <- jsstr v; return (Str (map toLower s)))
   , ("string", \_ v -> if isnode v then return v else do s <- jsstr v; return (Str s))
   , ("number", \_ v -> if isnode v then return v
-                       else do s <- jsstr v; let n = readDoubleOr0 s in return (VNum (if isNaN n then 0 else n)))
+                       else let n = jsNumber v in return (VNum (if isNaN n then 0 else n)))
   , ("integer", \_ v -> if isnode v then return v
-                        else do s <- jsstr v; let n = readDoubleOr0 s in return (VNum (fromIntegral (truncate (if isNaN n then 0 else n) :: Integer))))
+                        else let n = jsNumber v in return (VNum (if isNaN n || isInfinite n then 0 else fromIntegral (truncate n :: Integer))))
   , ("concat", \k v -> if isNoval k && islist v
                        then do iv <- itemsV v (\(_, x) -> if isnode x then Str s_mt else Str (jsstrPure x)); s <- join iv (Str s_mt) False; return (Str s)
                        else return v)
@@ -2979,9 +3030,18 @@ selectNot inj _ _ store = do
     _ <- setprop gp gkey point; return ()
   return VNoval
 
--- | Apply a numeric comparison to two values (False unless both are numbers).
-numCmp :: Value -> Value -> (Double -> Double -> Bool) -> Bool
-numCmp a b op = case (a, b) of (VNum x, VNum y) -> op x y; _ -> False
+-- | Text beside text compares as text, anything else as numbers. A null bound is 0.
+jsCmp :: Value -> Value -> (Double -> Double -> Bool) -> Bool
+jsCmp a b op = case (a, b) of
+  (Str s, Str t) -> op (case compare (map rank s) (map rank t) of LT -> -1; EQ -> 0; GT -> 1) 0
+  (_, VNoval) -> op (jsNumber a) 0
+  (_, VNull) -> op (jsNumber a) 0
+  _ -> op (jsNumber a) (jsNumber b)
+  where
+    -- In UTF-16 code units, as JavaScript compares text, U+E000 to U+FFFF come
+    -- after every other character.
+    rank :: Char -> Int
+    rank c = let n = fromEnum c in if 0xE000 <= n && n <= 0xFFFF then n + 0x110000 else n
 
 -- | The @$LT@\/@$GT@\/@$LTE@\/@$GTE@\/@$EQ@ comparison query operators.
 selectCmp :: Injector
@@ -2997,10 +3057,10 @@ selectCmp inj v refstr store = do
       ppath <- sliceM path (VNum (-1)) VNoval False
       point <- getpath INone store ppath
       pass <- case refstr of
-        "$GT" -> return (numCmp point term (>))
-        "$LT" -> return (numCmp point term (<))
-        "$GTE" -> return (numCmp point term (>=))
-        "$LTE" -> return (numCmp point term (<=))
+        "$GT" -> return (jsCmp point term (>))
+        "$LT" -> return (jsCmp point term (<))
+        "$GTE" -> return (jsCmp point term (>=))
+        "$LTE" -> return (jsCmp point term (<=))
         "$LIKE" -> case term of { Str t -> do { sp <- stringify point; return (Vregex.testStr t sp) }; _ -> return False }
         _ -> return False
       if pass then do nodes <- readIORef (iNodes inj); gp <- getelem nodes (VNum (-2)); _ <- setprop gp gkey point; return ()

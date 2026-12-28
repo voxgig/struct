@@ -2062,7 +2062,8 @@ class StructTest extends TestCase
     {
         $this->testSet(
             $this->testSpec->select->nullkey,
-            fn($vin) => Struct::select(self::vin($vin, 'obj'), self::vin($vin, 'query'))
+            fn($vin) => Struct::select(self::vin($vin, 'obj'), self::vin($vin, 'query')),
+            ['null' => false]
         );
     }
 

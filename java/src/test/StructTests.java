@@ -1301,6 +1301,17 @@ class StructTests {
     runSelectSet("alts");
   }
 
+  @Test
+  void selectNullkey() {
+    runSet(
+        (Map<String, Object>) selectSpec.get("nullkey"),
+        v -> {
+          Map<String, Object> m = (Map<String, Object>) v;
+          return Struct.select(m.get("obj"), m.get("query"));
+        },
+        false);
+  }
+
   // regex (parity floor: Go stdlib regexp — see design/REGEX_API.md)
 
   @Test

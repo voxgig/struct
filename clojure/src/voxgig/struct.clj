@@ -110,6 +110,8 @@
 (def ^:private R-INJECT-PART (Pattern/compile "`([^`]*)`"))
 (def ^:private R-TRANSFORM-NAME (Pattern/compile "`\\$([A-Z]+)`"))
 (def ^:private R-CHECKER-NAME (Pattern/compile "^\\$[A-Z]+$"))
+(def ^:private R-DECIMAL #"[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)")
+(def ^:private R-RADIX #"0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)")
 
 (def ^:private CONDENSE_VERSION 1)
 (def ^:private CONDENSE_MAP 0)
@@ -1319,17 +1321,41 @@
 (defn- _upper [^String text] (.toUpperCase text java.util.Locale/ROOT))
 (defn- _lower [^String text] (.toLowerCase text java.util.Locale/ROOT))
 
+;; The digits after a 0x, 0o or 0b, rounded once however many there are.
+(defn- radix-number [^String t]
+  (let [bits (case (.charAt t 1) (\x \X) 4 (\o \O) 3 1)
+        [n scale] (reduce (fn [[n scale] c]
+                            (let [digit (Character/digit (char c) 16)]
+                              (if (< n (bit-shift-left 1 56))
+                                [(+ (bit-shift-left n bits) digit) scale]
+                                [(if (zero? digit) n (bit-or n 1)) (* scale (bit-shift-left 1 bits))])))
+                          [0 1.0]
+                          (subs t 2))]
+    (* (double n) scale)))
+
+;; JavaScript's Number(v) over a scalar: NaN where it holds no number.
+(defn- js-number [v]
+  (cond
+    (number? v) (double v)
+    (jbool? v) (if v 1.0 0.0)
+    (string? v) (let [t (.strip ^String v)]
+                  (cond
+                    (= "" t) 0.0
+                    (re-matches R-DECIMAL t) (Double/parseDouble t)
+                    (re-matches R-RADIX t) (radix-number t)
+                    :else Double/NaN))
+    :else Double/NaN))
+
 (defn- fmt-number [_k v & _]
   (if (isnode v) v
-      (let [n (try (double (if (string? v) (Double/parseDouble v) v)) (catch Exception _ 0.0))
-            n (if (Double/isNaN n) 0.0 n)]
-        (if (== n (Math/floor n)) (long n) n))))
+      (let [n (double (js-number v))
+            i (unchecked-long n)]
+        (cond (== n i) i (Double/isNaN n) 0 :else n))))
 
 (defn- fmt-integer [_k v & _]
   (if (isnode v) v
-      (let [n (try (double (if (string? v) (Double/parseDouble v) v)) (catch Exception _ 0.0))
-            n (if (Double/isNaN n) 0.0 n)]
-        (long n))))
+      (let [n (double (js-number v))]
+        (if (Double/isInfinite n) 0 (unchecked-long n)))))
 
 (def FORMATTER
   {"identity" (fn [_k v & _] v)
@@ -2307,11 +2333,12 @@
         (setprop gp gkey point))))
   nil)
 
-(defn- num-cmp [a b op]
-  (try
-    (let [x (double a) y (double b)]
-      (case op :gt (> x y) :lt (< x y) :gte (>= x y) :lte (<= x y)))
-    (catch Exception _ false)))
+;; Text beside text compares as text, anything else as numbers. A nil bound is 0.
+(defn- js-cmp [a b op]
+  (let [text (and (string? a) (string? b))
+        x (double (if text (compare a b) (js-number a)))
+        y (double (if (or text (nil? b)) 0 (js-number b)))]
+    (case op :gt (> x y) :lt (< x y) :gte (>= x y) :lte (<= x y))))
 
 (defn- select_CMP [inj _val ref store]
   ;; The list form of $LIKE is validate's checker; the key form is this operator.
@@ -2324,10 +2351,10 @@
               ppath (slice (ig inj :path) -1)
               point (getpath store ppath)
               pass (cond
-                     (= ref "$GT") (num-cmp point term :gt)
-                     (= ref "$LT") (num-cmp point term :lt)
-                     (= ref "$GTE") (num-cmp point term :gte)
-                     (= ref "$LTE") (num-cmp point term :lte)
+                     (= ref "$GT") (js-cmp point term :gt)
+                     (= ref "$LT") (js-cmp point term :lt)
+                     (= ref "$GTE") (js-cmp point term :gte)
+                     (= ref "$LTE") (js-cmp point term :lte)
                      (= ref "$LIKE") (boolean (re_test (re_compile term) (stringify point)))
                      :else false)]
           (if pass

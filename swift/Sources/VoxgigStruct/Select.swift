@@ -105,37 +105,24 @@ public func select_CMP(_ inj: Injection, _ val: Value, _ ref: String, _ store: V
   let ppath = slice(.list(VList(inj.path.map { Value.string($0) })), -1)
   let point = getpath(store, ppath)
   var pass = false
-  // Numeric comparison if both sides are numeric.
-  let bothNum: Bool = {
-    switch (point, term) {
-    case (.int, .int), (.int, .double), (.double, .int), (.double, .double): return true
-    default: return false
-    }
-  }()
+  // Text beside text compares as text, anything else as numbers. A null bound is 0.
+  var left = 0.0
+  var right = 0.0
+  if case .string(let a) = point, case .string(let b) = term {
+    let (x, y) = (a.utf16, b.utf16)
+    left = x.elementsEqual(y) ? 0 : x.lexicographicallyPrecedes(y) ? -1 : 1
+  } else {
+    left = jsNumber(point)
+    if case .null = term { right = 0 } else { right = jsNumber(term) }
+  }
   if ref == "$GT" {
-    if bothNum, let a = point.asDouble, let b = term.asDouble {
-      pass = a > b
-    } else if case .string(let a) = point, case .string(let b) = term {
-      pass = a > b
-    }
+    pass = left > right
   } else if ref == "$LT" {
-    if bothNum, let a = point.asDouble, let b = term.asDouble {
-      pass = a < b
-    } else if case .string(let a) = point, case .string(let b) = term {
-      pass = a < b
-    }
+    pass = left < right
   } else if ref == "$GTE" {
-    if bothNum, let a = point.asDouble, let b = term.asDouble {
-      pass = a >= b
-    } else if case .string(let a) = point, case .string(let b) = term {
-      pass = a >= b
-    }
+    pass = left >= right
   } else if ref == "$LTE" {
-    if bothNum, let a = point.asDouble, let b = term.asDouble {
-      pass = a <= b
-    } else if case .string(let a) = point, case .string(let b) = term {
-      pass = a <= b
-    }
+    pass = left <= right
   } else if ref == "$LIKE" {
     let s = stringify(point)
     if case .string(let pat) = term {

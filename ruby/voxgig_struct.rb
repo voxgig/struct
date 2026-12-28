@@ -1534,6 +1534,35 @@ module VoxgigStruct
     SKIP
   end
 
+  # Text that Number() reads as a number.
+  R_DECIMAL = /\A[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z/.freeze
+  R_RADIX = /\A0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/.freeze
+
+  # A text whose bytes are in the order of its UTF-16 code units, as JavaScript
+  # compares text: U+E000 to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come after
+  # every other character.
+  def self._utf16ranked(text)
+    text.b.tr("\xEE\xEF".b, "\xFE\xFF".b)
+  end
+
+  # Number() over a scalar: NaN where it holds no number.
+  def self._jsnumber(val)
+    return val if val.is_a?(Numeric)
+
+    val = val.strip if val.is_a?(String)
+    case val
+    when true then 1
+    when false, '' then 0
+    when R_RADIX then Integer(val)
+    when R_DECIMAL then Float(val.sub(/\.(?![0-9])/, '')) # Float() refuses "7."
+    when 'Infinity', '+Infinity' then Float::INFINITY
+    when '-Infinity' then -Float::INFINITY
+    else Float::NAN
+    end
+  rescue StandardError
+    Float::NAN
+  end
+
   FORMATTER = {
     'identity' => ->(_k, v, *_a) { v },
     'upper' => ->(_k, v, *_a) { isnode(v) ? v : (v.nil? ? 'null' : v.to_s).upcase },
@@ -1543,24 +1572,16 @@ module VoxgigStruct
       if isnode(v)
         v
       else
-        n = begin
-          Float(v)
-        rescue StandardError
-          0
-        end
-        n
+        n = _jsnumber(v).to_f
+        n.nan? ? 0 : n
       end
     },
     'integer' => lambda { |_k, v, *_a|
       if isnode(v)
         v
       else
-        n = begin
-          Integer(Float(v))
-        rescue StandardError
-          0
-        end
-        n
+        n = _jsnumber(v).to_f
+        n.finite? ? n.to_i : 0
       end
     },
     'concat' => lambda { |k, v, *_a|
@@ -2935,13 +2956,18 @@ module VoxgigStruct
       pass_test = false
 
       begin
-        if ref == '$GT' && point > term
+        # Text beside text compares as text, anything else as numbers. A nil bound is 0.
+        text = point.is_a?(String) && term.is_a?(String)
+        left = text ? _utf16ranked(point) : _jsnumber(point)
+        right = text ? _utf16ranked(term) : _jsnumber(term || 0)
+
+        if ref == '$GT' && left > right
           pass_test = true
-        elsif ref == '$LT' && point < term
+        elsif ref == '$LT' && left < right
           pass_test = true
-        elsif ref == '$GTE' && point >= term
+        elsif ref == '$GTE' && left >= right
           pass_test = true
-        elsif ref == '$LTE' && point <= term
+        elsif ref == '$LTE' && left <= right
           pass_test = true
         elsif ref == '$LIKE'
           pass_test = true if stringify(point).match?(Regexp.new(term.to_s))
