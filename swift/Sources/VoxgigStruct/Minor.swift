@@ -463,8 +463,7 @@ public func join(_ parts: Value, _ sep: String = ",", _ url: Bool = false) -> St
 }
 
 // Collapse internal runs of the separator (when bounded by non-separator chars
-// on both sides) down to a single separator. Mirrors the canonical regex
-// `([^sep])sep+([^sep]) -> $1 sepdef $2`.
+// on both sides) down to a single separator.
 private func collapseSep(_ s: String, _ sc: Character, _ sepdef: String) -> String {
   let chars = Array(s)
   var out = ""

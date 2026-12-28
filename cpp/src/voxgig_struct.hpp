@@ -758,8 +758,11 @@ inline std::string join(const Value& arr, const std::string& sep = ",", bool url
         if (i < sarr - 1 || !url) {
           s = std::regex_replace(s, std::regex(sepre + "+$"), "");
         }
-        s = std::regex_replace(s, std::regex("([^" + sepre + "])" + sepre + "+([^" + sepre + "])"),
-                               std::string("$1") + sep + "$2");
+        // A match uses up the character after its run, which hides a run right
+        // behind that character, so the pattern runs twice.
+        const std::regex runre("([^" + sepre + "]" + sepre + ")" + sepre + "+([^" + sepre + "])");
+        s = std::regex_replace(s, runre, "$1$2");
+        s = std::regex_replace(s, runre, "$1$2");
       }
     }
     if (!s.empty())

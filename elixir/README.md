@@ -83,7 +83,8 @@ transform typify typename validate walk re_compile re_find re_find_all
 re_replace re_test re_escape jm jt check_placement injector_args inject_child
 condense condenseview expand iscondensed`, plus `scope`, which frees the heap
 rows a block allocates, `scope_token` and `scope_join`, for a helper process,
-and `keep`, for a handle held outside the heap.
+`keep`, for a handle held outside the heap, and `elements`, which reads all of
+a list at once.
 
 See [`DOCS.md`](./DOCS.md) for the full guide and
 [the language-neutral docs](../DOCS.md) for concepts and examples.

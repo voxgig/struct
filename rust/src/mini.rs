@@ -595,9 +595,7 @@ pub fn join(arr: &Value, sep: Option<&str>, url: bool) -> String {
                     if i < sarr - 1 || !url {
                         s = re_replace_first(&format!("{sre}+$"), &s, "");
                     }
-                    let pat = format!("([^{sre}]){sre}+([^{sre}])");
-                    let repl = format!("${{1}}{sepdef}${{2}}");
-                    s = re_replace_first(&pat, &s, &repl);
+                    s = merge_runs(&s, &sepdef);
                 }
             }
             s
@@ -614,6 +612,17 @@ pub fn join(arr: &Value, sep: Option<&str>, url: bool) -> String {
 /// `join` over an already-built `Vec<Value>`.
 pub fn join_vals(arr: &[Value], sep: Option<&str>, url: bool) -> String {
     join(&Value::list(arr.to_vec()), sep, url)
+}
+
+/// Merge each run of `sep` that has another character on both sides. Not a
+/// pattern: the in-tree regex engine can start a match inside a character.
+fn merge_runs(s: &str, sep: &str) -> String {
+    let body = s.trim_start_matches(sep);
+    let inner = body.trim_end_matches(sep);
+    let lead = &s[..s.len() - body.len()];
+    let tail = &body[inner.len()..];
+    let segments: Vec<&str> = inner.split(sep).filter(|p| !p.is_empty()).collect();
+    [lead, &segments.join(sep), tail].concat()
 }
 
 fn re_replace_first(pat: &str, s: &str, repl: &str) -> String {

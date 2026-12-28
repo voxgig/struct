@@ -36,6 +36,21 @@ Build nodes with the public `jm` (object) and `jt` (array) constructors, or by
 running the `transform` / `inject` engines — never assemble the `{:vmap, _}` /
 `{:vlist, _}` tuples by hand.
 
+### Reading a long list
+
+Each read of a node copies all that the node holds out of the heap. A loop that
+calls `getelem` for each index therefore takes time that grows with the square
+of the list's length. `elements/1` gives the elements of a list as an Elixir
+list, in one read:
+
+```elixir
+Enum.map(Voxgig.Struct.elements(list), fn record -> Voxgig.Struct.getprop(record, "id") end)
+```
+
+Anything but a list gives `[]`. `items`, `filter`, `flatten` and `walk` read
+each node once as well, and `walk` writes a child back only where a callback
+returned another value for it.
+
 ### Freeing heap rows with `scope`
 
 The heap frees no row on its own, because a handle to a node may be held

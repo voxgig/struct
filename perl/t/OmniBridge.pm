@@ -81,6 +81,9 @@ our ( $ABSENT, $NULLMARK, $UNDEFMARK, $EXISTSMARK );
 # an empty return silently drops the element instead of yielding a null.
 our $OMNINULL = undef;
 
+# Set by t/struct_json_boolean.t: the port then gets JSON::PP's own booleans.
+our $JSON_BOOLEAN;
+
 # Locate the checkout and put omni on @INC before anything tries to use it.
 BEGIN {
     my @candidates;
@@ -127,8 +130,10 @@ sub tostruct {
 
     return Voxgig::Struct::NONE()  if isabsent($val);
     return Voxgig::Struct::JNULL() if !defined $val;
-    return ( $val ? Voxgig::Struct::JTRUE() : Voxgig::Struct::JFALSE() )
-      if JSON::PP::is_bool($val);
+    if ( JSON::PP::is_bool($val) ) {
+        return $val if $JSON_BOOLEAN;
+        return $val ? Voxgig::Struct::JTRUE() : Voxgig::Struct::JFALSE();
+    }
 
     if ( ismap($val) ) {
         for my $key ( keys %$val ) {

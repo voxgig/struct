@@ -95,11 +95,13 @@ mode/marker accessors are 0-arity functions (`t_string/0`, `m_val/0`,
 - The heap is process-independent (a named public ETS table), so nodes are
   shared across the whole VM; this is intentional and matches the canonical
   shared-reference semantics.
-- Rows are freed only by `scope/1`. A row is `{id, contents, owner}`, the
-  owner a scope's ref or nil for good, and `:vox_struct_scope_index` lists
-  each scope's rows. A row refers only to rows of its own owner, an
-  enclosing scope, or nil: `alloc` and `hset` keep that true by moving what
-  a write adds to the written row's owner first. At its end, on a return or
+- Rows are freed only by `scope/1`. A row is `{id, contents, owner, stamp}`,
+  the owner a scope's ref or nil for good, and `:vox_struct_scope_index`
+  lists each scope's rows. Each write gives a new stamp, so that `walk` sees a
+  callback's write to the node it walks, whichever process made it. A row
+  refers only to rows of its own owner, an enclosing scope, or nil: `alloc`
+  and `hset` keep that true by moving what a write adds to the written row's
+  owner first. At its end, on a return or
   a raise, a scope passes what its value reaches outward by id and deletes
   the rest; it never copies a row. A helper joins a scope with
   `scope_token/0` and `scope_join/2`. Every allocation and write must go

@@ -341,8 +341,9 @@ Struct.escurl("hello world?");            // "hello%20world%3F"
 
 <!-- => "hello%20world%3F" -->
 
-`join` concatenates a list with a separator (the third arg is URL-collapse
-mode):
+`join` concatenates a list with a separator, and merges repeats of a
+one-character one (the third arg is URL mode, which keeps the `//` of the
+first part):
 
 <!-- example: minor/join#sep -->
 ```java

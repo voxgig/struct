@@ -1309,7 +1309,7 @@ def vg-pad fn [[s:Any padding:Any padchar:Any] [String] [
 ]]
 
 # Concatenate url part strings, merging sep chars as needed.
-def vgi-join-map-part fn [[pair:Any sarr:Integer sepdef:String sepre:Any urlq:Boolean] [Any] [
+def vgi-join-map-part fn [[pair:Any sarr:Integer sepre:Any urlq:Boolean] [Any] [
   def pi0 (vgi-parse-int (pair get 0))
   def i (if (pi0 is None) [0] [pi0])
   def sbox (flex [(pair get 1)])
@@ -1333,10 +1333,12 @@ def vgi-join-map-part fn [[pair:Any sarr:Integer sepdef:String sepre:Any urlq:Bo
         (sbox set 0 s3) drop
         none
       ] [none] drop
-      def re4 (StringUtil.concat ["([^" sepre "])" sepre "+([^" sepre "])"])
-      def rep4 (StringUtil.concat ["$1" sepdef "$2"])
-      def s4 (vg-re-replace re4 (sbox get 0) rep4)
-      (sbox set 0 s4) drop
+      # A match uses up the character after its run, which hides a run right
+      # behind that character, so the pattern runs twice.
+      def re4 (StringUtil.concat ["([^" sepre "]" sepre ")" sepre "+([^" sepre "])"])
+      def s4 (vg-re-replace re4 (sbox get 0) "$1$2")
+      def s5 (vg-re-replace re4 s4 "$1$2")
+      (sbox set 0 s5) drop
       none
     ] drop
     none
@@ -1357,19 +1359,19 @@ def vgl-join-strs fn [[i:Integer prs:Any acc:Any] [Any] [
   ]
 ]]
 # Map each kept string through the sep-merging part transform.
-def vgl-join-parts fn [[i:Integer strs:Any sarr:Integer sepdef:String sepre:Any urlq:Boolean acc:Any] [Any] [
+def vgl-join-parts fn [[i:Integer strs:Any sarr:Integer sepre:Any urlq:Boolean acc:Any] [Any] [
   if (i gte (size strs)) [acc] [
     def sv (strs get i)
     def pair (flex [])
     def istr (vg-num-to-string i)
     (append [istr] pair) drop
     (append [sv] pair) drop
-    def mv (vgi-join-map-part pair sarr sepdef sepre urlq)
+    def mv (vgi-join-map-part pair sarr sepre urlq)
     if (mv is String) [
       if ((size mv) gt 0) [(append [mv] acc) drop none] [none]
     ] [none] drop
     def i1 (i add 1)
-    def r (vgl-join-parts i1 strs sarr sepdef sepre urlq acc)
+    def r (vgl-join-parts i1 strs sarr sepre urlq acc)
     r
   ]
 ]]
@@ -1383,7 +1385,7 @@ def vg-join fn [[arr:Any sep:Any url:Any] [String] [
   def strs0 (flex [])
   def strs (vgl-join-strs 0 prs strs0)
   def acc0 (flex [])
-  def keep (vgl-join-parts 0 strs sarr sepdef sepre urlq acc0)
+  def keep (vgl-join-parts 0 strs sarr sepre urlq acc0)
   def btr15 (vgi-join-list keep sepdef)
   btr15
 ]]

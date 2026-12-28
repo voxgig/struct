@@ -670,8 +670,8 @@ and join ?(sep = Noval) ?(url = false) arr =
     let strip_leading s = let n = String.length s in let i = ref 0 in
       while !i < n && s.[!i] = sc do incr i done; String.sub s !i (n - !i) in
     (* Collapse runs of the sep char to one, but only when the run is bounded
-       by a non-sep char on both sides (mirrors ([^sep])sep+([^sep])). Boundary
-       runs (leading / trailing) are left untouched. *)
+       by a non-sep char on both sides. Boundary runs (leading / trailing) are
+       left untouched. *)
     let collapse s =
       let n = String.length s in
       let b = Buffer.create n in

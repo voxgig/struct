@@ -553,8 +553,10 @@ module VoxgigStruct
         end
         s = s.sub(/^#{sepre}+/, '') if i.positive?
         s = s.sub(/#{sepre}+$/, '') if i < parts.length - 1 || !url
-        # Collapse internal duplicate separators
-        s = s.gsub(/([^#{sepre}])#{sepre}+([^#{sepre}])/, "\\1#{sepdef}\\2")
+        # A match uses up the character after its run, which hides a run right
+        # behind that character, so the pattern runs twice.
+        runre = /([^#{sepre}]#{sepre})#{sepre}+([^#{sepre}])/
+        s = s.gsub(runre, '\1\2').gsub(runre, '\1\2')
       end
       s
     end.reject(&:empty?)
@@ -675,7 +677,7 @@ module VoxgigStruct
       if i.zero?
         s.sub(%r{/+$}, '')
       else
-        s.sub(%r{([^/])/+}, '\1/').sub(%r{^/+}, '').sub(%r{/+$}, '')
+        s.gsub(%r{([^/])/+}, '\1/').sub(%r{^/+}, '').sub(%r{/+$}, '')
       end
     end.reject(&:empty?).join('/')
   end

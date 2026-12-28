@@ -262,7 +262,7 @@ in Go/C#; `get_path` in Rust; `voxgig_getpath` in C).
 | `filter(node, predicate)`           | list            | Keep entries for which `predicate([key, val])` is truthy.                   |
 | `escre(s)`                          | string          | Escape regex metacharacters in a string.                                    |
 | `escurl(s)`                         | string          | URL-encode a string.                                                        |
-| `join(arr, sep?, urlmode?)`         | string          | Join string parts with `sep`; in URL mode, collapse repeated separators.    |
+| `join(arr, sep?, urlmode?)`         | string          | Join string parts with `sep`, merging repeats of a one-character `sep`; URL mode keeps the `//` of the first part. |
 | `jsonify(val, flags?)`              | string          | Strict JSON serialisation of a value; pretty-printed (indent 2) by default, pass `flags` `{indent:0}` for compact output. |
 | `stringify(val, maxlen?)`           | string          | Compact, human-friendly string form of a value, truncated to `maxlen`; a function prints as `<function>`. |
 | `pathify(val, from?, to?)`          | string          | Render a path (string or array) as a canonical dotted string.               |

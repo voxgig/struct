@@ -614,6 +614,8 @@ defmodule Runner do
     Process.put(:omni_pack, pack)
     run_all(tostruct(pack.spec))
     run_condense_local()
+    run_walk_local()
+    run_long_local()
     run_validate_local()
     run_scope_local()
     run_inject_local()
@@ -649,6 +651,110 @@ defmodule Runner do
     rescue
       e -> String.contains?(errmsg(e), part)
     end
+  end
+
+  # ---------------------------------------------------------------------------
+  # walk: a callback that changes the node being walked
+  # ---------------------------------------------------------------------------
+
+  # Each answer is canonical's: it lists the keys once, reads each child at its
+  # visit, and writes each result back.
+  defp run_walk_local do
+    m = &S.jm/1
+    l = &S.jt/1
+    json = fn v -> S.jsonify(v, m.(["indent", 0])) end
+
+    walked = fn node, visit ->
+      json.(S.walk(node, before: fn k, v, p, _path -> visit.(k, v, p) end))
+    end
+
+    # Calls `change` with the parent at one key, and returns every value.
+    at = fn key, change ->
+      fn k, v, p ->
+        if k == key, do: change.(p)
+        v
+      end
+    end
+
+    elsewhere = fn change ->
+      fn node -> Task.await(Task.async(fn -> change.(node) end)) end
+    end
+
+    abc = fn -> m.(["a", 1, "b", 2, "c", 3]) end
+    abc_list = fn -> l.([1, 2, 3]) end
+
+    checks("walk-callback-changes-node", fn ->
+      [
+        {"a key taken out goes back in",
+         walked.(m.(["a", 1, "b", 2]), at.("a", &S.delprop(&1, "a"))) == ~s({"b":2,"a":1})},
+        {"a key that another process takes out goes back in",
+         walked.(m.(["a", 1, "b", 2]), at.("a", elsewhere.(&S.delprop(&1, "a")))) == ~s({"b":2,"a":1})},
+        {"a later child that another process changes is read again",
+         walked.(abc.(), at.("a", elsewhere.(&S.setprop(&1, "b", 9)))) == ~s({"a":1,"b":9,"c":3})},
+        {"a later child changed is read again",
+         walked.(abc.(), at.("a", &S.setprop(&1, "b", 9))) == ~s({"a":1,"b":9,"c":3})},
+        {"an earlier child changed stays",
+         walked.(abc.(), at.("b", &S.setprop(&1, "a", 9))) == ~s({"a":9,"b":2,"c":3})},
+        {"a later element changed is read again",
+         walked.(abc_list.(), at.("0", &S.setprop(&1, 1, 9))) == "[1,9,3]"},
+        {"an element added is not visited and stays",
+         walked.(abc_list.(), at.("0", &S.setprop(&1, 3, 9))) == "[1,2,3,9]"},
+        {"an element taken out moves the rest",
+         walked.(abc_list.(), at.("0", &S.delprop(&1, 0))) == "[1,3,null]"},
+        {"a child replaced before the change stays replaced",
+         walked.(abc.(), fn k, v, p ->
+           if k == "b", do: S.setprop(p, "c", 9)
+           if k == "a", do: 7, else: v
+         end) == ~s({"a":7,"b":2,"c":9})},
+        {"a walk of the node inside its walk is seen by the outer one",
+         walked.(abc.(), fn k, v, p ->
+           if k == "a", do: S.walk(p, before: fn k2, v2, _, _ -> if k2 == "c", do: 5, else: v2 end)
+           if k == "b", do: 6, else: v
+         end) == ~s({"a":1,"b":6,"c":5})},
+        {"a callback sees the children already replaced",
+         walked.(m.(["a", 1, "b", 2]), fn k, v, p ->
+           cond do
+             k == "a" -> 7
+             k == "b" -> S.getprop(p, "a")
+             true -> v
+           end
+         end) == ~s({"a":7,"b":7})},
+        {"a condensed map is refused",
+         raises?(fn -> S.walk(S.condense(m.(["a", 1])), before: fn _, v, _, _ -> v end) end, "immutable")}
+      ]
+    end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # long nodes: time grows with the size, not with its square
+  # ---------------------------------------------------------------------------
+
+  # Reading a node once per element took items 3 s or more at this size, and
+  # walk 14 s, where one read takes well under a tenth of a second.
+  defp run_long_local do
+    n = 20_000
+    numbers = Enum.to_list(1..n)
+    list = S.jt(numbers)
+    map = S.jm(Enum.flat_map(numbers, fn i -> ["k" <> Integer.to_string(i), i] end))
+    records = S.jt(Enum.map(numbers, fn i -> S.jm(["id", i]) end))
+    visit = [before: fn _, v, _, _ -> v end]
+
+    quick = fn label, fun ->
+      {took, ok} = :timer.tc(fun)
+      {label <> " in under 2 s, took #{div(took, 1000)} ms", ok and took < 2_000_000}
+    end
+
+    checks("long-nodes", fn ->
+      [
+        quick.("elements of a list", fn -> S.elements(list) == numbers end),
+        quick.("items of a list", fn -> S.size(S.items(list)) == n end),
+        quick.("items of a map", fn -> S.size(S.items(map)) == n end),
+        quick.("filter", fn -> S.size(S.filter(list, fn {_, x} -> x > 1 end)) == n - 1 end),
+        quick.("flatten", fn -> S.size(S.flatten(S.jt([list, list]))) == 2 * n end),
+        quick.("walk of a list of maps", fn -> S.walk(records, visit) == records end),
+        {"elements of anything but a list is empty", S.elements(map) == [] and S.elements(nil) == []}
+      ]
+    end)
   end
 
   # ---------------------------------------------------------------------------
@@ -904,7 +1010,7 @@ defmodule Runner do
 
           moved = fn moved ->
             case :ets.lookup(:vox_struct_heap, early) do
-              [{_, _, nil}] -> :ok
+              [{_, _, nil, _}] -> :ok
               _ -> if Process.alive?(pid), do: moved.(moved), else: :ok
             end
           end
@@ -944,7 +1050,7 @@ defmodule Runner do
     pause = fn pid, early, before ->
       wait = fn wait ->
         case :ets.lookup(:vox_struct_heap, early) do
-          [{_, _, ^before}] -> if Process.alive?(pid), do: wait.(wait), else: :ok
+          [{_, _, ^before, _}] -> if Process.alive?(pid), do: wait.(wait), else: :ok
           _ -> :ok
         end
       end
@@ -967,7 +1073,7 @@ defmodule Runner do
           items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
           list = l.(items)
           {:vlist, lid} = list
-          [{_, _, inner}] = :ets.lookup(:vox_struct_heap, lid)
+          [{_, _, inner, _}] = :ets.lookup(:vox_struct_heap, lid)
           {:vmap, early} = Enum.at(items, 100)
           pid = spawn(fn -> S.scope_join(token, fn -> S.setprop(older, "k", list) end) end)
           ref = Process.monitor(pid)
@@ -1008,7 +1114,7 @@ defmodule Runner do
         items = Enum.map(0..19_999, fn i -> m.(["i", i]) end)
         S.setprop(root, "kids", l.(items))
         {:vmap, early} = Enum.at(items, 100)
-        [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+        [{_, _, mine, _}] = :ets.lookup(:vox_struct_heap, early)
         pid = spawn(fn -> S.keep(root) end)
         ref = Process.monitor(pid)
         paused = pause.(pid, early, mine)
@@ -1049,7 +1155,7 @@ defmodule Runner do
           list = l.(items ++ Enum.to_list(1..300_000))
           {:vmap, early} = Enum.at(items, 100)
           {:vlist, lid} = list
-          [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+          [{_, _, mine, _}] = :ets.lookup(:vox_struct_heap, early)
           pid = spawn(fn -> S.keep(list) end)
           Process.put(:scope_keeper, Process.monitor(pid))
           paused = pause.(pid, early, mine)
@@ -1059,7 +1165,7 @@ defmodule Runner do
 
           moved = fn moved ->
             case :ets.lookup(:vox_struct_heap, lid) do
-              [{_, _, ^mine}] -> if Process.alive?(pid), do: moved.(moved), else: :ok
+              [{_, _, ^mine, _}] -> if Process.alive?(pid), do: moved.(moved), else: :ok
               _ -> :ok
             end
           end
@@ -1100,7 +1206,7 @@ defmodule Runner do
           Process.put(:scope_items, items)
           list = l.(items)
           {:vmap, early} = Enum.at(items, 100)
-          [{_, _, mine}] = :ets.lookup(:vox_struct_heap, early)
+          [{_, _, mine, _}] = :ets.lookup(:vox_struct_heap, early)
           pid = spawn(fn -> S.keep(list) end)
           Process.put(:scope_keeper, {pid, Process.monitor(pid)})
           Process.put(:scope_paused, pause.(pid, early, mine) == true)

@@ -1078,6 +1078,55 @@ public class StructTests
     }
 
     [Fact]
+    public void NumberTextCulture()
+    {
+        static object? Fmt(string name, object? v) =>
+            (StructUtils.Transform(null, StructUtils.Jm("x", StructUtils.Jt("`$FORMAT`", name, v)))
+                as Dictionary<string, object?>)?["x"];
+
+        static string Pack(string key) =>
+            StructUtils.Jsonify(StructUtils.Transform(
+                StructUtils.Jm("x", StructUtils.Jt(
+                    StructUtils.Jm("k", 2.5, "y", 1L),
+                    StructUtils.Jm("k", -3L, "y", 2L))),
+                StructUtils.Jm("z", StructUtils.Jm("`$PACK`", StructUtils.Jt(
+                    "x", StructUtils.Jm("`$KEY`", key, "y", "`$COPY`"))))), 0);
+
+        static int Found(object? val, string op, object? term) =>
+            StructUtils.Select(
+                StructUtils.Jt(StructUtils.Jm("a", val)),
+                StructUtils.Jm("a", StructUtils.Jm(op, term))).Count;
+
+        var saved = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            // German and Swedish write 2,5, and Swedish a minus sign that is no hyphen.
+            foreach (var culture in new[] { "de-DE", "sv-SE", "en-US" })
+            {
+                System.Globalization.CultureInfo.CurrentCulture =
+                    new System.Globalization.CultureInfo(culture);
+                Assert.Equal("en-US" == culture ? "2.5" : "2,5", 2.5.ToString());
+
+                Assert.Equal((object)"2.5", Fmt("string", 2.5));
+                Assert.Equal((object)"-2.5", Fmt("upper", -2.5));
+                Assert.Equal((object)"1000000000000000", Fmt("lower", 1e15));
+                Assert.Equal((object)"2.5/-3", Fmt("concat", StructUtils.Jt(2.5, "/", -3L)));
+
+                const string packed = "{\"z\":{\"-3\":{\"y\":2},\"2.5\":{\"y\":1}}}";
+                Assert.Equal(packed, Pack("k"));
+                Assert.Equal(packed, Pack("`k`"));
+
+                Assert.Equal(1, Found(2.5m, "`$LT`", 10L));
+                Assert.Equal(1, Found(2.5, "`$LIKE`", 2.5));
+            }
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = saved;
+        }
+    }
+
+    [Fact]
     public void TransformModify()
     {
         // Was hand-rolled: it reached into `set[0]` and returned early - silently
