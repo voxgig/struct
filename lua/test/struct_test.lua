@@ -1671,9 +1671,20 @@ describe("struct", function()
   end)
 
   test("select-nullkey", function()
-    runsetflags(selectSpec.nullkey, { null = false }, function(vin)
-      return select_fn(vin.obj, vin.query)
-    end)
+    -- A Lua table cannot give back the null member of the second record.
+    local function givesnull(entry)
+      return nil ~= entry.out[2] and isnull(entry.out[2].opt)
+    end
+    runsetflags(
+      dropentries(selectSpec.nullkey, {
+        { at = 0, why = "a null member selected by an empty $AND", is = givesnull },
+        { at = 1, why = "a null member selected by an empty query", is = givesnull },
+      }),
+      { null = false },
+      function(vin)
+        return select_fn(vin.obj, vin.query)
+      end
+    )
   end)
 
   ----------------------------------------------------------
