@@ -3892,10 +3892,22 @@ partial def selectNot : InjectorFn := fun inj _v _ref store => do
     pure .noval
   else pure .noval
 
+/-- Whether a text comes before another in the order of their UTF-16 code units,
+    as JavaScript compares text: U+E000 to U+FFFF come after every other character. -/
+def jsBefore (s t : String) : Bool :=
+  let rank := fun (c : Char) =>
+    let n := c.toNat
+    if 0xE000 <= n && n <= 0xFFFF then n + 0x110000 else n
+  let rec before : List Nat → List Nat → Bool
+    | _, [] => false
+    | [], _ => true
+    | x :: xs, y :: ys => if x == y then before xs ys else x < y
+  before (s.toList.map rank) (t.toList.map rank)
+
 /-- Text beside text compares as text, anything else as numbers. -/
 def jsCmp (a b : Value) (op : String) : Bool :=
   let (x, y) : Float × Float := match a, b with
-    | .str s, .str t => (if s < t then -1.0 else if s == t then 0.0 else 1.0, 0.0)
+    | .str s, .str t => (if s == t then 0.0 else if jsBefore s t then -1.0 else 1.0, 0.0)
     | _, _ => (jsNumber a, jsNumber b)
   match op with
   | "$GT" => x > y
@@ -3910,7 +3922,7 @@ partial def selectCmp : InjectorFn := fun inj v refstr store => do
   if d.mode == M_VAL && refstr == "$LIKE" then
     return (← validateLike inj v refstr store)
   if d.mode == M_KEYPRE then do
-    let term ← getprop d.parent d.key
+    let term ← lookupRaw d.parent d.key
     let gkey ← getelem d.path (.num (-2.0))
     let ppath ← slice d.path (start := .num (-1.0))
     let point ← getpath store ppath

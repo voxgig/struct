@@ -2457,10 +2457,17 @@ and select_not inj _v _ref store =
       ignore (setprop gp gkey point)
     end); Noval
 
-(* Text beside text compares as text, anything else as numbers. *)
+(* A text whose bytes are in the order of its UTF-16 code units, as JavaScript
+   compares text: U+E000 to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come
+   after every other character. *)
+and utf16_ranked text =
+  String.map (function '\xee' -> '\xfe' | '\xef' -> '\xff' | c -> c) text
+
+(* Text beside text compares as text, anything else as numbers. A null bound is 0. *)
 and js_cmp a b op =
   let x, y = match a, b with
-    | Str s, Str t -> float_of_int (String.compare s t), 0.0
+    | Str s, Str t -> float_of_int (String.compare (utf16_ranked s) (utf16_ranked t)), 0.0
+    | _, (Noval | Null) -> js_number a, 0.0
     | _ -> js_number a, js_number b in
   match op with `Gt -> x > y | `Lt -> x < y | `Gte -> x >= y | `Lte -> x <= y
 

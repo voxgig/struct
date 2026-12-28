@@ -3754,9 +3754,14 @@ defmodule Voxgig.Struct do
     nil
   end
 
-  # Text beside text compares as text, anything else as numbers.
+  # Text beside text compares as text, anything else as numbers. A nil bound is 0.
   defp js_cmp(a, b, op) do
-    {x, y} = if is_binary(a) and is_binary(b), do: {a, b}, else: {js_number(a), js_number(b)}
+    {x, y} =
+      cond do
+        is_binary(a) and is_binary(b) -> {utf16(a), utf16(b)}
+        b == nil -> {js_number(a), 0}
+        true -> {js_number(a), js_number(b)}
+      end
 
     case op do
       _ when x == nil or y == nil -> false
@@ -3766,6 +3771,9 @@ defmodule Voxgig.Struct do
       :lte -> x <= y
     end
   end
+
+  # JavaScript compares text by its UTF-16 code units.
+  defp utf16(text), do: :unicode.characters_to_binary(text, :utf8, {:utf16, :big})
 
   defp select_cmp(inj, v, ref, store) do
     cond do

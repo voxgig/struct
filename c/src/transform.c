@@ -963,6 +963,18 @@ static double js_to_number(const voxgig_value* v) {
   return voxgig_is_number(v) ? voxgig_as_double(v) : NAN;
 }
 
+/* strcmp in the order of UTF-16 code units, as JavaScript compares text: U+E000 to U+FFFF, which
+   0xEE or 0xEF leads in UTF-8, come after every other character. */
+static int js_strcmp(const char* a, const char* b) {
+  while (*a && *a == *b) {
+    a++;
+    b++;
+  }
+  int x = (unsigned char)*a;
+  int y = (unsigned char)*b;
+  return (0xEE == (x & 0xFE) ? x + 0x10 : x) - (0xEE == (y & 0xFE) ? y + 0x10 : y);
+}
+
 /* n | 0: NaN and the infinities are 0, and the rest is truncated and wrapped to 32 bits. */
 static int32_t js_int32(double d) {
   if (!isfinite(d))
@@ -3355,14 +3367,14 @@ static voxgig_value* sel_CMP(voxgig_injection* inj, voxgig_value* val, const cha
     voxgig_list_push(voxgig_as_list(ppath), voxgig_new_string(inj->path.data[i]));
   voxgig_value* point = voxgig_getpath(store, ppath, NULL);
 
-  /* Text beside text compares as text, anything else as numbers. */
-  double left, right;
+  /* Text beside text compares as text, anything else as numbers. A null bound is 0. */
+  double left, right = 0;
   if (voxgig_is_string(point) && voxgig_is_string(term)) {
-    left = strcmp(voxgig_as_string(point), voxgig_as_string(term));
-    right = 0;
+    left = js_strcmp(voxgig_as_string(point), voxgig_as_string(term));
   } else {
     left = js_to_number(point);
-    right = js_to_number(term);
+    if (!voxgig_is_undef(term) && !voxgig_is_null(term))
+      right = js_to_number(term);
   }
 
   bool pass = false;

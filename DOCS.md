@@ -454,10 +454,11 @@ can still name the tag, so `{ '$KEY': 'a' }` picks the record at `a`, and
 `$EXACT` compares a whole record with its tag.
 
 `$GT`, `$LT`, `$GTE` and `$LTE` compare a field with a value, as in
-`` { age: { '`$GTE`': 18 } } ``. Two strings compare as text, and anything
-else as numbers: a boolean counts as 1 or 0, and text as the number it holds,
-so `" 7 "` is 7 and `""` is 0. A field that is absent or null, or text that
-holds no number, matches none of the four.
+`` { age: { '`$GTE`': 18 } } ``. Two strings compare as text, by their UTF-16
+code units, and anything else as numbers: a boolean counts as 1 or 0, a null
+value to compare with as 0, and text as the number it holds, so `" 7 "` is 7
+and `""` is 0. A field that is absent or null, or text that holds no number,
+matches none of the four.
 
 ### Build a JSON string deterministically
 ```js

@@ -105,7 +105,7 @@ public func select_CMP(_ inj: Injection, _ val: Value, _ ref: String, _ store: V
   let ppath = slice(.list(VList(inj.path.map { Value.string($0) })), -1)
   let point = getpath(store, ppath)
   var pass = false
-  // Text beside text compares as text, anything else as numbers.
+  // Text beside text compares as text, anything else as numbers. A null bound is 0.
   var left = 0.0
   var right = 0.0
   if case .string(let a) = point, case .string(let b) = term {
@@ -113,7 +113,7 @@ public func select_CMP(_ inj: Injection, _ val: Value, _ ref: String, _ store: V
     left = x.elementsEqual(y) ? 0 : x.lexicographicallyPrecedes(y) ? -1 : 1
   } else {
     left = jsNumber(point)
-    right = jsNumber(term)
+    if case .null = term { right = 0 } else { right = jsNumber(term) }
   }
   if ref == "$GT" {
     pass = left > right

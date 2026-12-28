@@ -5860,6 +5860,20 @@ fn selectNot(
     return data_val;
 }
 
+// std.mem.order in the order of UTF-16 code units, as JavaScript compares text:
+// U+E000 to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come after every other
+// character.
+fn jsOrder(a: []const u8, b: []const u8) std.math.Order {
+    const both = @min(a.len, b.len);
+    for (a[0..both], b[0..both]) |x, y| {
+        if (x == y) continue;
+        const left = if (0xEE == x & 0xFE) x + 0x10 else x;
+        const right = if (0xEE == y & 0xFE) y + 0x10 else y;
+        return std.math.order(left, right);
+    }
+    return std.math.order(a.len, b.len);
+}
+
 fn selectCmp(
     allocator: Allocator,
     op: []const u8,
@@ -5870,18 +5884,18 @@ fn selectCmp(
 ) anyerror!JsonValue {
     _ = path;
 
-    // Text beside text compares as text, anything else as numbers.
+    // Text beside text compares as text, anything else as numbers. A null bound is 0.
     var left: f64 = 0;
     var right: f64 = 0;
     if (data_val == .string and term == .string) {
-        left = switch (std.mem.order(u8, data_val.string, term.string)) {
+        left = switch (jsOrder(data_val.string, term.string)) {
             .lt => -1,
             .eq => 0,
             .gt => 1,
         };
     } else {
         left = jsNumber(data_val);
-        right = jsNumber(term);
+        if (term != .null) right = jsNumber(term);
     }
 
     var pass = false;

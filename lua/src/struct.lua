@@ -537,11 +537,17 @@ do
   end
   clocale.lt = lt
 
-  function clocale.le(a, b)
-    if S_string ~= type(a) or S_string ~= type(b) then
-      return a <= b
+  -- A number below zero, zero or above it for a text before, equal to or after another in the
+  -- order of their UTF-16 code units, as JavaScript compares text: U+E000 to U+FFFF, which 0xEE
+  -- or 0xEF leads in UTF-8, come after every other character.
+  function clocale.jscompare(a, b)
+    for i = 1, math.min(#a, #b) do
+      local x, y = byte(a, i), byte(b, i)
+      if x ~= y then
+        return (0xEE == x & 0xFE and x + 0x10 or x) - (0xEE == y & 0xFE and y + 0x10 or y)
+      end
     end
-    return a == b or lt(a, b)
+    return #a - #b
   end
 
   -- In the C locale `<` already orders by byte, and table.sort is quicker without a function.
@@ -4247,20 +4253,22 @@ local function select_CMP(inj, val, ref, store)
     local point = getpath(store, ppath)
 
     -- Text beside text compares as text, anything else as numbers.
-    local rawpoint, rawterm = point, term
-    if "$LIKE" ~= ref and not (S_string == type(point) and S_string == type(term)) then
-      point, term = jsnumber(point) or 0 / 0, jsnumber(term) or 0 / 0
+    local left, right
+    if S_string == type(point) and S_string == type(term) then
+      left, right = clocale.jscompare(point, term), 0
+    else
+      left, right = jsnumber(point) or 0 / 0, jsnumber(term) or 0 / 0
     end
 
     local pass = false
 
-    if "$GT" == ref and clocale.lt(term, point) then
+    if "$GT" == ref and left > right then
       pass = true
-    elseif "$LT" == ref and clocale.lt(point, term) then
+    elseif "$LT" == ref and left < right then
       pass = true
-    elseif "$GTE" == ref and clocale.le(term, point) then
+    elseif "$GTE" == ref and left >= right then
       pass = true
-    elseif "$LTE" == ref and clocale.le(point, term) then
+    elseif "$LTE" == ref and left <= right then
       pass = true
     elseif "$LIKE" == ref then
       if re_test then
@@ -4272,18 +4280,18 @@ local function select_CMP(inj, val, ref, store)
 
     if pass then
       local gp = getelem(inj.nodes, -2)
-      setprop(gp, gkey, rawpoint)
+      setprop(gp, gkey, point)
     else
       table.insert(
         inj.errs,
         "CMP: "
           .. pathify(ppath)
           .. S_VIZ
-          .. stringify(rawpoint)
+          .. stringify(point)
           .. " fail:"
           .. ref
           .. " "
-          .. stringify(rawterm)
+          .. stringify(term)
       )
     end
   end

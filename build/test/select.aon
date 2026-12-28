@@ -232,6 +232,16 @@ operators: {
     { in: { query: {a:{'`$LT`':'f'}}, obj: [{a:'\u00e9'},{a:'e\u0301'},{a:'z'}] },
       out: [{a:'e\u0301','$KEY':1}] }
 
+    # In the order of UTF-16 a character past U+FFFF comes before U+E000 to U+FFFF.
+    { in: { query: {a:{'`$GT`':'ｂ'}}, obj: [{a:'😀'},{a:'z'},{a:'ｂｂ'},{a:'ｃ'}] },
+      out: [{a:'ｂｂ','$KEY':2},{a:'ｃ','$KEY':3}] }
+    { in: { query: {a:{'`$LT`':'xｂ'}}, obj: [{a:'x😀'},{a:'y'},{a:'xｂ'},{a:'xｂb'}] },
+      out: [{a:'x😀','$KEY':0}] }
+    { in: { query: {a:{'`$GTE`':'😀'}}, obj: [{a:'😀'},{a:'😁'},{a:'一'},{a:'ｂ'}] },
+      out: [{a:'😀','$KEY':0},{a:'😁','$KEY':1},{a:'ｂ','$KEY':3}] }
+    { in: { query: {a:{'`$LTE`':'😀'}}, obj: [{a:'😀'},{a:'😁'},{a:'一'},{a:'ｂ'}] },
+      out: [{a:'😀','$KEY':0},{a:'一','$KEY':2}] }
+
     # Beside a number, text is the number Number() reads in it, or none.
     { in: { query: {a:{'`$GT`':5}}, obj: [{a:'7'},{a:'abc'},{a:'1,5'},{a:' 7 '},{a:''}] },
       out: [{a:'7','$KEY':0},{a:' 7 ','$KEY':3}] }
@@ -683,5 +693,15 @@ nullkey: {
     { in: { query: {a:{'`$OR`':[{'`$GT`':'a'},{'`$LT`':'z'},{'`$GTE`':''},{'`$LTE`':'z'}]}},
             obj: {p:{a:'b'},q:{a:null}} },
       out: [{a:'b','$KEY':'p'}] }
+
+    # A null bound is 0.
+    { in: { query: {a:{'`$GT`':null}}, obj: [{a:-1},{a:0},{a:1},{a:'2'},{a:'x'},{a:true}] },
+      out: [{a:1,'$KEY':2},{a:'2','$KEY':3},{a:true,'$KEY':5}] }
+    { in: { query: {a:{'`$LT`':null}}, obj: [{a:-1},{a:0},{a:1},{a:'-2'},{a:'x'},{}] },
+      out: [{a:-1,'$KEY':0},{a:'-2','$KEY':3}] }
+    { in: { query: {a:{'`$GTE`':null}}, obj: [{a:-1},{a:0},{a:1},{a:''},{a:false},{a:null}] },
+      out: [{a:0,'$KEY':1},{a:1,'$KEY':2},{a:'','$KEY':3},{a:false,'$KEY':4}] }
+    { in: { query: {a:{'`$LTE`':null}}, obj: [{a:-1},{a:0},{a:1},{a:''},{a:false},{}] },
+      out: [{a:-1,'$KEY':0},{a:0,'$KEY':1},{a:'','$KEY':3},{a:false,'$KEY':4}] }
   ]
 }

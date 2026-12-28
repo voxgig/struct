@@ -2333,11 +2333,11 @@
         (setprop gp gkey point))))
   nil)
 
-;; Text beside text compares as text, anything else as numbers.
+;; Text beside text compares as text, anything else as numbers. A nil bound is 0.
 (defn- js-cmp [a b op]
   (let [text (and (string? a) (string? b))
         x (double (if text (compare a b) (js-number a)))
-        y (double (if text 0 (js-number b)))]
+        y (double (if (or text (nil? b)) 0 (js-number b)))]
     (case op :gt (> x y) :lt (< x y) :gte (>= x y) :lte (<= x y))))
 
 (defn- select_CMP [inj _val ref store]

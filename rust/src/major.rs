@@ -3508,10 +3508,11 @@ fn nofcount(count: &Value, numtvals: i64) -> (i64, i64, Option<String>) {
 
 // ---- select ----------------------------------------------------------
 
-/// Text beside text compares as text, anything else as numbers. NaN has no order.
+/// Text beside text compares as text, in the order of UTF-16, and anything
+/// else as numbers. NaN has no order.
 fn js_order(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
-        (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
+        (Value::Str(x), Value::Str(y)) => Some(x.encode_utf16().cmp(y.encode_utf16())),
         _ => js_to_number(a).partial_cmp(&js_to_number(b)),
     }
 }

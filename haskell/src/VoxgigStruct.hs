@@ -3030,11 +3030,18 @@ selectNot inj _ _ store = do
     _ <- setprop gp gkey point; return ()
   return VNoval
 
--- | Text beside text compares as text, anything else as numbers.
+-- | Text beside text compares as text, anything else as numbers. A null bound is 0.
 jsCmp :: Value -> Value -> (Double -> Double -> Bool) -> Bool
 jsCmp a b op = case (a, b) of
-  (Str s, Str t) -> op (case compare s t of LT -> -1; EQ -> 0; GT -> 1) 0
+  (Str s, Str t) -> op (case compare (map rank s) (map rank t) of LT -> -1; EQ -> 0; GT -> 1) 0
+  (_, VNoval) -> op (jsNumber a) 0
+  (_, VNull) -> op (jsNumber a) 0
   _ -> op (jsNumber a) (jsNumber b)
+  where
+    -- In UTF-16 code units, as JavaScript compares text, U+E000 to U+FFFF come
+    -- after every other character.
+    rank :: Char -> Int
+    rank c = let n = fromEnum c in if 0xE000 <= n && n <= 0xFFFF then n + 0x110000 else n
 
 -- | The @$LT@\/@$GT@\/@$LTE@\/@$GTE@\/@$EQ@ comparison query operators.
 selectCmp :: Injector

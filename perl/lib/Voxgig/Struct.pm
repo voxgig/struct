@@ -2287,6 +2287,14 @@ sub transform_REF {
 our $R_DECIMAL = qr/\A\s*([+-]?(?:Infinity|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))\s*\z/;
 our $R_RADIX   = qr/\A\s*0(?:([xX][0-9a-fA-F]+|[bB][01]+)|[oO]([0-7]+))\s*\z/;
 
+# cmp in the order of UTF-16 code units, as JavaScript compares text: U+E000 to
+# U+FFFF come after every other character.
+sub _jscompare {
+    my ($x, $y) = @_;
+    tr/\x{E000}-\x{FFFF}/\x{110000}-\x{111FFF}/ for $x, $y;
+    return $x cmp $y;
+}
+
 # Number() over a scalar: NaN where it holds no number.
 sub _jsnumber {
     # A copy: numifying the caller's SV would turn its text into a number.
@@ -3751,10 +3759,10 @@ sub select_CMP {
     my $ppath = slice($inj->{path}, -1);
     my $point = getpath($store, $ppath);
     my $pass = 0;
-    # Text beside text compares as text, anything else as numbers.
+    # Text beside text compares as text, anything else as numbers. A null bound is 0.
     my ($left, $right) = _is_string_sv($point) && _is_string_sv($term)
-        ? ($point cmp $term, 0)
-        : (_jsnumber($point), _jsnumber($term));
+        ? (_jscompare($point, $term), 0)
+        : (_jsnumber($point), defined $term && !is_jnull($term) ? _jsnumber($term) : 0);
     if ($ref eq '$GT') {
         $pass = $left > $right;
     }

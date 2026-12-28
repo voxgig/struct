@@ -1020,10 +1020,12 @@ def select_CMP(state, _val, ref, store):
 
         pass_test = False
 
-        # Text beside text compares as text, anything else as numbers.
-        left, right = point, term
-        if not (isinstance(point, str) and isinstance(term, str)):
-            left, right = _jsnumber(point), _jsnumber(term)
+        # Text beside text compares as text, by its UTF-16 code units, and anything
+        # else as numbers. A None bound is 0.
+        if isinstance(point, str) and isinstance(term, str):
+            left, right = (s.encode('utf-16-be', 'surrogatepass') for s in (point, term))
+        else:
+            left, right = _jsnumber(point), 0 if term is None else _jsnumber(term)
 
         if (
             (ref == '$GT' and left > right)

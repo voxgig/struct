@@ -3584,12 +3584,12 @@ object Struct {
             val gkey = getelem(inj.path, -2)
             val ppath = slice(inj.path, -1, null)
             val point = getpath(store, ppath)
-            // Text beside text compares as text, anything else as numbers.
+            // Text beside text compares as text, anything else as numbers. A null bound is 0.
             val (a, b) =
                 if (point is String && term is String) {
                     Pair(point.compareTo(term).toDouble(), 0.0)
                 } else {
-                    Pair(jsNumber(point), jsNumber(term))
+                    Pair(jsNumber(point), if (term == null) 0.0 else jsNumber(term))
                 }
             val pass =
                 when (ref) {

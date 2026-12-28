@@ -4119,10 +4119,10 @@ public class Struct {
             pass = false;
           }
         } else {
-          // Text beside text compares as text, anything else as numbers.
+          // Text beside text compares as text, anything else as numbers. A null bound is 0.
           boolean text = point instanceof String && term instanceof String;
           double a = text ? ((String) point).compareTo((String) term) : jsNumber(point);
-          double b = text ? 0 : jsNumber(term);
+          double b = text || term == null ? 0 : jsNumber(term);
           pass =
               switch (ref) {
                 case "$GT" -> a > b;

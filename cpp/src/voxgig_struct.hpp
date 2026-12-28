@@ -1039,6 +1039,17 @@ inline double _js_to_number(const Value& v) {
   return v.is_number() ? v.as_double() : std::nan("");
 }
 
+// compare() in the order of UTF-16 code units, as JavaScript compares text: U+E000 to U+FFFF,
+// which 0xEE or 0xEF leads in UTF-8, come after every other character.
+inline int _js_compare(const std::string& a, const std::string& b) {
+  const auto rank = [](char c) {
+    const int byte = static_cast<unsigned char>(c);
+    return 0xEE == (byte & 0xFE) ? byte + 0x10 : byte;
+  };
+  const auto [x, y] = std::mismatch(a.begin(), a.end(), b.begin(), b.end());
+  return (a.end() == x ? -1 : rank(*x)) - (b.end() == y ? -1 : rank(*y));
+}
+
 // Pure-C++ JSON emitter — mirrors c/src/utility.c::jsonify_inner. Map keys
 // are emitted in INSERTION order (matching TS canonical's JSON.stringify
 // behaviour), not alphabetically. Used by jsonify / stringify / partial
@@ -4880,14 +4891,14 @@ inline Value CMP_FN(Injection& inj, const Value& val, const std::string& ref, co
     ppath->push_back(Value(inj.path[i]));
   Value point = getpath_v(store, Value(ppath));
 
-  // Text beside text compares as text, anything else as numbers.
-  double left, right;
+  // Text beside text compares as text, anything else as numbers. A null bound is 0.
+  double left, right = 0;
   if (point.is_string() && term.is_string()) {
-    left = point.as_string().compare(term.as_string());
-    right = 0;
+    left = _js_compare(point.as_string(), term.as_string());
   } else {
     left = _js_to_number(point);
-    right = _js_to_number(term);
+    if (!term.is_null())
+      right = _js_to_number(term);
   }
 
   bool pass = false;

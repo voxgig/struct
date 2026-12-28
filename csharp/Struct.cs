@@ -4553,10 +4553,10 @@ namespace Voxgig.Struct
             var ppath = (List<object?>)Slice(inj.Path, -1)!;
             object? point = GetPath(store, ppath);
 
-            // Text beside text compares as text, anything else as numbers.
+            // Text beside text compares as text, anything else as numbers. A null bound is 0.
             bool text = point is string && term is string;
             double left = text ? string.CompareOrdinal((string?)point, (string?)term) : _JsNumber(point);
-            double right = text ? 0 : _JsNumber(term);
+            double right = text || term is null ? 0 : _JsNumber(term);
 
             bool pass = refStr switch
             {

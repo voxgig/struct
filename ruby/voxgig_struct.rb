@@ -1538,6 +1538,13 @@ module VoxgigStruct
   R_DECIMAL = /\A[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z/.freeze
   R_RADIX = /\A0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/.freeze
 
+  # A text whose bytes are in the order of its UTF-16 code units, as JavaScript
+  # compares text: U+E000 to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come after
+  # every other character.
+  def self._utf16ranked(text)
+    text.b.tr("\xEE\xEF".b, "\xFE\xFF".b)
+  end
+
   # Number() over a scalar: NaN where it holds no number.
   def self._jsnumber(val)
     return val if val.is_a?(Numeric)
@@ -2949,13 +2956,10 @@ module VoxgigStruct
       pass_test = false
 
       begin
-        # Text beside text has an order of its own. What has none compares as numbers.
-        left = point
-        right = term
-        unless point.is_a?(Comparable) && (point <=> term)
-          left = _jsnumber(point)
-          right = _jsnumber(term)
-        end
+        # Text beside text compares as text, anything else as numbers. A nil bound is 0.
+        text = point.is_a?(String) && term.is_a?(String)
+        left = text ? _utf16ranked(point) : _jsnumber(point)
+        right = text ? _utf16ranked(term) : _jsnumber(term || 0)
 
         if ref == '$GT' && left > right
           pass_test = true

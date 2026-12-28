@@ -2471,11 +2471,11 @@ object struct {
     Noval
   }
 
-  // Text beside text compares as text, anything else as numbers.
+  // Text beside text compares as text, anything else as numbers. A null bound is 0.
   private def jsCmp(a: Value, b: Value, op: String): Boolean = {
     val (x, y) = (a, b) match {
       case (VStr(s), VStr(t)) => (s.compareTo(t).toDouble, 0.0)
-      case _ => (jsNumber(a), jsNumber(b))
+      case _ => (jsNumber(a), if (isNullish(b)) 0.0 else jsNumber(b))
     }
     op match { case "gt" => x > y; case "lt" => x < y; case "gte" => x >= y; case "lte" => x <= y; case _ => false }
   }

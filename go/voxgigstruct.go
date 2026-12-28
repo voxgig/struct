@@ -5062,14 +5062,18 @@ var select_CMP Injector = func(
 			refStr = *ref
 		}
 
-		// Text beside text compares as text, anything else as numbers.
+		// Text beside text compares as text, anything else as numbers. A nil
+		// bound is 0.
 		var left, right float64
 		pointText, isText := point.(string)
 		termText, ok := term.(string)
 		if isText && ok {
-			left = float64(strings.Compare(pointText, termText))
+			left = float64(_jsCompare(pointText, termText))
 		} else {
-			left, right = _jsNumber(point), _jsNumber(term)
+			left = _jsNumber(point)
+			if nil != term {
+				right = _jsNumber(term)
+			}
 		}
 
 		switch refStr {
@@ -6247,6 +6251,26 @@ func _toFloat64(val any) (float64, error) {
 	default:
 		return 0, fmt.Errorf("not a numeric type")
 	}
+}
+
+// strings.Compare in the order of UTF-16, as JavaScript compares text: U+E000
+// to U+FFFF, which 0xEE or 0xEF leads in UTF-8, come after every other
+// character.
+func _jsCompare(a, b string) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		x, y := a[i], b[i]
+		if x == y {
+			continue
+		}
+		if 0xEE == x&0xFE {
+			x += 0x10
+		}
+		if 0xEE == y&0xFE {
+			y += 0x10
+		}
+		return int(x) - int(y)
+	}
+	return len(a) - len(b)
 }
 
 // Number() over a scalar: NaN where it holds no number.

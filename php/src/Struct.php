@@ -2491,6 +2491,15 @@ class Struct
     }
 
     /**
+     * strcmp in the order of UTF-16 code units, as JavaScript compares text: U+E000 to U+FFFF,
+     * which 0xEE or 0xEF leads in UTF-8, come after every other character.
+     */
+    private static function _jscompare(string $a, string $b): int
+    {
+        return strcmp(strtr($a, "\xEE\xEF", "\xFE\xFF"), strtr($b, "\xEE\xEF", "\xFE\xFF"));
+    }
+
+    /**
      * Number() over a scalar: NaN where it holds no number.
      */
     private static function _jsnumber(mixed $val): int|float
@@ -4612,13 +4621,15 @@ class Struct
             $pass = false;
 
             // Text beside text compares as text, anything else as numbers. PHP's own operators
-            // compare two numeric strings as numbers.
+            // compare two numeric strings as numbers. A null bound is 0.
+            $right = 0;
             if (is_string($point) && is_string($term)) {
-                $left = strcmp($point, $term);
-                $right = 0;
+                $left = self::_jscompare($point, $term);
             } else {
                 $left = self::_jsnumber($point);
-                $right = self::_jsnumber($term);
+                if (null !== $term) {
+                    $right = self::_jsnumber($term);
+                }
             }
 
             if ('$GT' === $ref && $left > $right) {

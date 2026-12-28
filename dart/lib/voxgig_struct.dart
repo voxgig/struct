@@ -3361,7 +3361,8 @@ dynamic _selectNot(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
   return null;
 }
 
-// Text beside text compares as text, anything else as numbers.
+// Text beside text compares as text, anything else as numbers. A null bound is
+// 0.
 bool _jsCmp(dynamic a, dynamic b, String op) {
   num left, right;
   if (a is String && b is String) {
@@ -3369,7 +3370,7 @@ bool _jsCmp(dynamic a, dynamic b, String op) {
     right = 0;
   } else {
     left = _jsNumber(a);
-    right = _jsNumber(b);
+    right = b == null ? 0 : _jsNumber(b);
   }
   switch (op) {
     case 'gt':
