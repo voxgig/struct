@@ -66,7 +66,8 @@ final class NumberTextTests: XCTestCase {
     for (key, want) in keys {
       XCTAssertEqual(want, strkey(key))
     }
-    XCTAssertEqual("a.10000000000000000000.-3", pathify(.list(VList([.string("a"), .double(1e19), .double(-2.5)]))))
+    let parts = Value.list(VList([.string("a"), .double(1e19), .double(-2.5)]))
+    XCTAssertEqual("a.10000000000000000000.-3", pathify(parts))
     XCTAssertEqual(T_scalar | T_number | T_integer, typify(.double(1e19)))
     XCTAssertEqual(T_noval, typify(.double(.nan)))
     XCTAssertEqual(Int.max, size(.double(1e19)))

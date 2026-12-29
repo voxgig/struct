@@ -4,6 +4,7 @@ package voxgigstruct
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -5963,30 +5964,31 @@ func _numcmp(a any, b any) int {
 		return 1
 	}
 
-	amag, aint := _magnitude(a)
-	bmag, bint := _magnitude(b)
-	if !aint || !bint || amag == bmag {
+	aref := reflect.ValueOf(_plain(a))
+	bref := reflect.ValueOf(_plain(b))
+	if aref.CanInt() && bref.CanInt() {
+		return cmp.Compare(aref.Int(), bref.Int())
+	}
+
+	an, aint := _unsigned(aref)
+	bn, bint := _unsigned(bref)
+	if !aint || !bint {
 		return 0
 	}
-	if (amag < bmag) == (0 < af) {
-		return -1
-	}
-	return 1
+	return cmp.Compare(an, bn)
 }
 
-// The digits of a number of an integer type, without its sign.
-func _magnitude(val any) (uint64, bool) {
-	ref := reflect.ValueOf(_plain(val))
+// The value of an integer type, where it is not negative.
+func _unsigned(ref reflect.Value) (uint64, bool) {
 	if ref.CanUint() {
 		return ref.Uint(), true
 	}
-	if !ref.CanInt() {
-		return 0, false
+	if ref.CanInt() {
+		if n := ref.Int(); 0 <= n {
+			return uint64(n), true
+		}
 	}
-	if n := ref.Int(); 0 <= n {
-		return uint64(n), true
-	}
-	return uint64(-ref.Int()), true
+	return 0, false
 }
 
 // JSON equality: numbers by value, lists in order, maps by key in any order.

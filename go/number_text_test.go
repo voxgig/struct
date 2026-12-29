@@ -51,6 +51,7 @@ func TestNeighbouringIdsStayApart(t *testing.T) {
 	for _, pair := range [][2]any{
 		{int64(9007199254740992), int64(9007199254740993)},
 		{int64(-9007199254740993), int64(-9007199254740992)},
+		{int64(math.MinInt64), int64(math.MinInt64 + 1)},
 		{namedCount(9007199254740992), json.Number("9007199254740993")},
 		{int64(math.MaxInt64), uint64(math.MaxInt64 + 1)},
 		{uint64(math.MaxUint64 - 1), uint64(math.MaxUint64)},
