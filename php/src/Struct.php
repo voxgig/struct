@@ -3040,7 +3040,7 @@ class Struct
             if (0 === ($namet & $valt)) {
                 return false;
             }
-            if (0 < (self::PLAINTYPES & $valt) && $val === $val) {
+            if (0 < (self::PLAINTYPES & $valt) && !(is_float($val) && is_nan($val))) {
                 return self::S_MT !== $val;
             }
         }

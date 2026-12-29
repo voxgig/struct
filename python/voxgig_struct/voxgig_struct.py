@@ -3740,7 +3740,7 @@ PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null
 # answer for a name the caller gave a checker.
 def _nametype(spec, store):
     namet = NAMEDTYPES.get(spec) if isinstance(spec, str) else None
-    own = validate_STRING if '`$STRING`' == spec else validate_TYPE
+    own = validate_STRING if spec == '`$STRING`' else validate_TYPE
     return namet if namet and own is store.get(spec[1:-1]) else 0
 
 
@@ -3751,10 +3751,10 @@ def _admits(val, present, spec, inj, store, meta=UNDEF):
     namet = _nametype(spec, store)
     if namet:
         valt = typify(val) if present else T_noval
-        if 0 == (namet & valt):
+        if (namet & valt) == 0:
             return False
         if PLAINTYPES & valt and val == val:
-            return S_MT != val
+            return val != S_MT
 
     terrs = []
 
