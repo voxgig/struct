@@ -272,7 +272,10 @@ in Perl form (full text in [`../UNDEF_SPEC.md`](../design/UNDEF_SPEC.md)):
 Because Perl scalars don't distinguish `"0.0"` from `0.0`, `parse_json`
 forces numbers to carry `SVf_IOK`/`SVf_NOK`; `_is_number_sv` /
 `_is_string_sv` probe those flags so `getpath` keeps TypeScript's
-`typeof path === 'number'` branch reachable.
+`typeof path === 'number'` branch reachable. Perl sets the same flags on a
+string that a program uses as a number. Such a scalar is a number only where
+it holds the number's own text, as `'12'` does, so `'007'` and `'1.50'` stay
+strings.
 
 ### Regex
 

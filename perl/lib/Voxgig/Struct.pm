@@ -99,19 +99,26 @@ sub _is_number_sv {
     my ($val) = @_;
     return 0 unless defined $val;
     return 0 if ref $val;
-    my $sv = B::svref_2object(\$val);
-    my $flags = $sv->FLAGS;
-    return ($flags & (B::SVf_NOK() | B::SVf_IOK())) ? 1 : 0;
+    my $flags = B::svref_2object(\$val)->FLAGS;
+    return 0 unless $flags & (B::SVf_NOK() | B::SVf_IOK());
+    return !($flags & B::SVf_POK()) || _is_own_text($val) ? 1 : 0;
 }
 
 sub _is_string_sv {
     my ($val) = @_;
     return 0 unless defined $val;
     return 0 if ref $val;
-    my $sv = B::svref_2object(\$val);
-    my $flags = $sv->FLAGS;
-    # POK without IOK/NOK → pure string.
-    return ($flags & B::SVf_POK()) && !($flags & (B::SVf_NOK() | B::SVf_IOK())) ? 1 : 0;
+    my $flags = B::svref_2object(\$val)->FLAGS;
+    return 0 unless $flags & B::SVf_POK();
+    return !($flags & (B::SVf_NOK() | B::SVf_IOK())) || !_is_own_text($val) ? 1 : 0;
+}
+
+# A scalar that a program uses both ways gets the flags of both. It is a number where it holds
+# the number's own text, as '12' does; '007' or '1.50' stays the text it is.
+sub _is_own_text {
+    my ($val) = @_;
+    no warnings 'numeric';
+    return $val eq 0 + $val;
 }
 
 # ============================================================================
