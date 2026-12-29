@@ -3000,12 +3000,51 @@ class Struct
         return true;
     }
 
+    /** The types each name takes that a trial can check by itself. */
+    private const NAMEDTYPES = [
+        '`$STRING`' => self::T_string,
+        '`$NUMBER`' => self::T_number,
+        '`$INTEGER`' => self::T_integer,
+        '`$DECIMAL`' => self::T_decimal,
+        '`$BOOLEAN`' => self::T_boolean,
+        '`$NIL`' => self::T_noval | self::T_null,
+        '`$MAP`' => self::T_map,
+        '`$LIST`' => self::T_list,
+        '`$FUNCTION`' => self::T_function,
+        '`$INSTANCE`' => self::T_instance,
+    ];
+    private const PLAINTYPES = self::T_string | self::T_number | self::T_boolean | self::T_noval | self::T_null;
+
+    /**
+     * The types a spec takes when it is one type name, else 0, which is also the
+     * answer for a name the caller gave a checker.
+     */
+    private static function _nametype(mixed $spec, mixed $store): int
+    {
+        $namet = is_string($spec) ? (self::NAMEDTYPES[$spec] ?? 0) : 0;
+        $own = [self::class, '`$STRING`' === $spec ? 'validate_STRING' : 'validate_TYPE'];
+
+        return 0 < $namet && $own === self::_getprop($store, substr($spec, 1, -1)) ? $namet : 0;
+    }
+
     /**
      * A spec admits a value when validating the value against it finds no error
      * and gives back the value as it is.
      */
     private static function _admits(mixed $val, mixed $spec, object $inj, mixed $store, ?object $meta = null): bool
     {
+        // A type name needs no validation, but for a node, a function and NaN.
+        $namet = self::_nametype($spec, $store);
+        if (0 < $namet) {
+            $valt = self::typify($val);
+            if (0 === ($namet & $valt)) {
+                return false;
+            }
+            if (0 < (self::PLAINTYPES & $valt) && !(is_float($val) && is_nan($val))) {
+                return self::S_MT !== $val;
+            }
+        }
+
         $vstore = array_merge((array) $store, [self::S_DTOP => $val]);
 
         $vmeta = $meta ?? $inj->meta;

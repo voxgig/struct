@@ -3708,10 +3708,45 @@ inline bool keeps(const Value& val, const Value& out, bool tagged = false) {
   return true;
 }
 
+// The types a spec takes when it is one type name that a trial can check by
+// itself, else 0, which is also the answer for a name the caller gave a checker.
+inline int nametype(const Value& spec, const Value& store) {
+  static const std::unordered_map<std::string, int> namedtypes = {
+      {"`$STRING`", T_string},     {"`$NUMBER`", T_number},   {"`$INTEGER`", T_integer},
+      {"`$DECIMAL`", T_decimal},   {"`$BOOLEAN`", T_boolean}, {"`$NIL`", T_noval | T_null},
+      {"`$MAP`", T_map},           {"`$LIST`", T_list},       {"`$FUNCTION`", T_function},
+      {"`$INSTANCE`", T_instance},
+  };
+  if (!spec.is_string())
+    return 0;
+  const std::string& name = spec.as_string();
+  auto found = namedtypes.find(name);
+  if (namedtypes.end() == found)
+    return 0;
+
+  using Checker = Value (*)(Injection&, const Value&, const std::string&, const Value&);
+  const Checker own = "`$STRING`" == name ? STRING_FN : TYPE_FN;
+  const Value held = lookup_v(store, Value(name.substr(1, name.size() - 2)));
+  const Checker* checker = held.is_injector() ? held.as_injector().target<Checker>() : nullptr;
+  return checker && own == *checker ? found->second : 0;
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
 inline bool admits(const Value& val, const Value& spec, Injection& inj, const Value& store,
                    const std::shared_ptr<Map>& meta = nullptr) {
+  // A type name needs no validation, but for a node, a function and NaN.
+  const int namet = nametype(spec, store);
+  if (0 < namet) {
+    const int valt = typify(val);
+    if (0 == (namet & valt))
+      return false;
+    if (val.is_string())
+      return !val.as_string().empty();
+    if (0 < ((T_number | T_boolean | T_null) & valt) || val.is_undef())
+      return true;
+  }
+
   auto vstore = std::shared_ptr<Map>(new Map());
   if (store.is_map()) {
     for (const auto& [k, v] : *store.as_map())

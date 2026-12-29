@@ -3720,9 +3720,42 @@ def _tagged(meta, val):
     return record is not UNDEF and haskey(val, S_DKEY) and _deepequal(val, record)
 
 
+# The types each name takes that a trial can check by itself.
+NAMEDTYPES = {
+    '`$STRING`': T_string,
+    '`$NUMBER`': T_number,
+    '`$INTEGER`': T_integer,
+    '`$DECIMAL`': T_decimal,
+    '`$BOOLEAN`': T_boolean,
+    '`$NIL`': T_noval | T_null,
+    '`$MAP`': T_map,
+    '`$LIST`': T_list,
+    '`$FUNCTION`': T_function,
+    '`$INSTANCE`': T_instance,
+}
+PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null
+
+
+# The types a spec takes when it is one type name, else 0, which is also the
+# answer for a name the caller gave a checker.
+def _nametype(spec, store):
+    namet = NAMEDTYPES.get(spec) if isinstance(spec, str) else None
+    own = validate_STRING if spec == '`$STRING`' else validate_TYPE
+    return namet if namet and own is store.get(spec[1:-1]) else 0
+
+
 # A spec admits a value when validating the value against it finds no error
 # and gives back the value as it is. An absent value has nothing to give back.
 def _admits(val, present, spec, inj, store, meta=UNDEF):
+    # A type name needs no validation, but for a node, a function and NaN.
+    namet = _nametype(spec, store)
+    if namet:
+        valt = typify(val) if present else T_noval
+        if (namet & valt) == 0:
+            return False
+        if PLAINTYPES & valt and val == val:
+            return val != S_MT
+
     terrs = []
 
     vstore = merge([{}, store], 1)

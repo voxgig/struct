@@ -1153,6 +1153,17 @@ class StructTests {
     errs.clear();
     Struct.validate("x", "`$STRING`", Struct.jm("extra", Struct.jm("$STRING", null), "errs", errs));
     assertEquals(List.of("Unknown validator $STRING at field <root>."), errs);
+
+    // A caller's own checker for a type name counts in a trial too.
+    errs.clear();
+    for (Object n : List.of(2, 3)) {
+      Struct.validate(
+          Struct.jm("n", n),
+          Struct.jm("n", Struct.jt("`$NOF`", 1, "`$NUMBER`")),
+          Struct.jm("extra", Struct.jm("$NUMBER", even), "errs", errs));
+    }
+    assertEquals(
+        List.of("Expected field n to be exactly 1 of number, but found integer: 3."), errs);
   }
 
   @Test

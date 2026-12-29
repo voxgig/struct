@@ -1886,9 +1886,42 @@ module VoxgigStruct
     keysof(val).all? { |k| (tagged && k == '$KEY') || _keeps(_getprop(val, k), _getprop(out, k)) }
   end
 
+  # The types each name takes that a trial can check by itself.
+  NAMEDTYPES = {
+    '`$STRING`' => T_string,
+    '`$NUMBER`' => T_number,
+    '`$INTEGER`' => T_integer,
+    '`$DECIMAL`' => T_decimal,
+    '`$BOOLEAN`' => T_boolean,
+    '`$NIL`' => T_noval | T_null,
+    '`$MAP`' => T_map,
+    '`$LIST`' => T_list,
+    '`$FUNCTION`' => T_function,
+    '`$INSTANCE`' => T_instance
+  }.freeze
+  PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null
+
+  # The types a spec takes when it is one type name, else 0, which is also the
+  # answer for a name the caller gave a checker.
+  def self._nametype(spec, store)
+    namet = spec.is_a?(String) ? NAMEDTYPES[spec] : nil
+    return 0 if namet.nil?
+
+    own = spec == '`$STRING`' ? method(:validate_STRING) : method(:validate_TYPE)
+    own == store[spec[1..-2]] ? namet : 0
+  end
+
   # A spec admits a value when validating the value against it finds no error
   # and gives back the value as it is.
   def self._admits(val, spec, inj, store, meta = nil)
+    # A type name needs no validation, but for a node, a function and NaN.
+    namet = _nametype(spec, store)
+    if namet.positive?
+      valt = typify(val)
+      return false if namet.nobits?(valt)
+      return val != S_MT if PLAINTYPES.anybits?(valt) && !(val.is_a?(Float) && val.nan?)
+    end
+
     terrs = []
 
     vstore = merge([{}, store], 1)

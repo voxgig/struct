@@ -227,6 +227,17 @@ static voxgig_value* verrs(voxgig_value* data, voxgig_value* spec) {
   return inj.errs;
 }
 
+static voxgig_value* even(voxgig_injection* inj, voxgig_value* val, const char* ref,
+                          voxgig_value* store, void* ud) {
+  (void)val;
+  (void)ref;
+  (void)ud;
+  voxgig_value* n = voxgig_map_get(voxgig_as_map(store), "$TOP");
+  if (0 != voxgig_as_int(n) % 2)
+    voxgig_list_push(voxgig_as_list(inj->errs), voxgig_new_string("odd"));
+  return voxgig_retain(n);
+}
+
 /* What the corpus cannot express: the number of $CHILD errors, a decimal $NOF count,
    which the corpus compiler writes as an integer, and a key too long to keep in it. */
 static void validate_checks(void) {
@@ -238,6 +249,22 @@ static void validate_checks(void) {
   };
   for (size_t i = 0; i < sizeof(child) / sizeof(child[0]); i++)
     CHECK(1 == voxgig_size(verrs(J(child[i][0]), J(child[i][1]))), child[i][1]);
+
+  /* A caller's own checker for a type name counts in a trial too. */
+  for (int n = 2; n <= 3; n++) {
+    voxgig_value* own = hold(voxgig_new_map());
+    voxgig_map_set(voxgig_as_map(own), "$NUMBER", voxgig_new_injector(even, NULL));
+    voxgig_injection inj;
+    memset(&inj, 0, sizeof inj);
+    inj.extra = own;
+    inj.errs = hold(voxgig_new_list());
+    hold(voxgig_validate(hold(voxgig_new_int(n)), J("[\"`$NOF`\",1,\"`$NUMBER`\"]"), &inj));
+    CHECK(2 == n ? 0 == voxgig_size(inj.errs)
+                 : 1 == voxgig_size(inj.errs) &&
+                       is_str(voxgig_list_get(voxgig_as_list(inj.errs), 0),
+                              "Expected exactly 1 of number, but found integer: 3."),
+          "nof: the caller's own $NUMBER");
+  }
 
   voxgig_value* nof2 = J("[\"`$NOF`\",2.0,\"`$STRING`\",\"`$STRING`\"]");
   CHECK(voxgig_is_double(voxgig_list_get(voxgig_as_list(nof2), 1)) &&

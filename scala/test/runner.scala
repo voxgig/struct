@@ -321,6 +321,27 @@ object Runner {
         errs(VNum(1), jt(VStr("`$CHILD`"), VStr("`$NUMBER`"))) == jt(VStr("Expected list, but found integer: 1."))
     }
 
+    // A caller's own checker for a type name counts in a trial too.
+    runLocal("validate-own-checker-in-a-trial") {
+      val even = VFunc((inj, _, _, store) => {
+        val n = getprop(store, VStr("$TOP"))
+        n match {
+          case VNum(x) if 0 != x % 2 => setprop(inj.errs, VNum(size(inj.errs).toDouble), VStr("odd"))
+          case _ => ()
+        }
+        n
+      })
+      def refusal(n: Double): Value = {
+        val d = new InjDef
+        d.dExtra = jm(VStr("$NUMBER"), even)
+        d.dErrs = emptyList()
+        validate(VNum(n), jt(VStr("`$NOF`"), VNum(1), VStr("`$NUMBER`")), IDef(d))
+        d.dErrs
+      }
+      refusal(2) == jt() &&
+        refusal(3) == jt(VStr("Expected exactly 1 of number, but found integer: 3."))
+    }
+
     // Function values are outside the JSON corpus, so these pin them here.
     val f = VFunc((_, v, _, _) => v)
     val sinkspec = jm(VStr("sink"), jt(VStr("`$NOF`"), jm(VStr("min"), VNum(1)), VStr("`$FUNCTION`"), VStr("`$NIL`")))

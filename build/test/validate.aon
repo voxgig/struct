@@ -675,6 +675,33 @@ nof: set: [
   # A $REF in a spec names the spec the call was given.
   { in: { data: {a:15}, spec: ['`$NOF`',1,{a:['`$REF`','3']},['`$RANGE`',{min:10}]] },
     out: {a:15} }
+
+  # A type name admits a value of its type and no other. The key y is absent, and
+  # the empty string is no `$STRING`.
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',1,'`$STRING`'],e:['`$NOF`',0,'`$STRING`'],i:['`$NOF`',0,'`$STRING`'],d:['`$NOF`',0,'`$STRING`'],b:['`$NOF`',0,'`$STRING`'],m:['`$NOF`',0,'`$STRING`'],l:['`$NOF`',0,'`$STRING`'],y:['`$NOF`',0,'`$STRING`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$NUMBER`'],e:['`$NOF`',0,'`$NUMBER`'],i:['`$NOF`',1,'`$NUMBER`'],d:['`$NOF`',1,'`$NUMBER`'],b:['`$NOF`',0,'`$NUMBER`'],m:['`$NOF`',0,'`$NUMBER`'],l:['`$NOF`',0,'`$NUMBER`'],y:['`$NOF`',0,'`$NUMBER`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$INTEGER`'],e:['`$NOF`',0,'`$INTEGER`'],i:['`$NOF`',1,'`$INTEGER`'],d:['`$NOF`',0,'`$INTEGER`'],b:['`$NOF`',0,'`$INTEGER`'],m:['`$NOF`',0,'`$INTEGER`'],l:['`$NOF`',0,'`$INTEGER`'],y:['`$NOF`',0,'`$INTEGER`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$DECIMAL`'],e:['`$NOF`',0,'`$DECIMAL`'],i:['`$NOF`',0,'`$DECIMAL`'],d:['`$NOF`',1,'`$DECIMAL`'],b:['`$NOF`',0,'`$DECIMAL`'],m:['`$NOF`',0,'`$DECIMAL`'],l:['`$NOF`',0,'`$DECIMAL`'],y:['`$NOF`',0,'`$DECIMAL`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$BOOLEAN`'],e:['`$NOF`',0,'`$BOOLEAN`'],i:['`$NOF`',0,'`$BOOLEAN`'],d:['`$NOF`',0,'`$BOOLEAN`'],b:['`$NOF`',1,'`$BOOLEAN`'],m:['`$NOF`',0,'`$BOOLEAN`'],l:['`$NOF`',0,'`$BOOLEAN`'],y:['`$NOF`',0,'`$BOOLEAN`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$NIL`'],e:['`$NOF`',0,'`$NIL`'],i:['`$NOF`',0,'`$NIL`'],d:['`$NOF`',0,'`$NIL`'],b:['`$NOF`',0,'`$NIL`'],m:['`$NOF`',0,'`$NIL`'],l:['`$NOF`',0,'`$NIL`'],y:['`$NOF`',1,'`$NIL`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$MAP`'],e:['`$NOF`',0,'`$MAP`'],i:['`$NOF`',0,'`$MAP`'],d:['`$NOF`',0,'`$MAP`'],b:['`$NOF`',0,'`$MAP`'],m:['`$NOF`',1,'`$MAP`'],l:['`$NOF`',0,'`$MAP`'],y:['`$NOF`',0,'`$MAP`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$LIST`'],e:['`$NOF`',0,'`$LIST`'],i:['`$NOF`',0,'`$LIST`'],d:['`$NOF`',0,'`$LIST`'],b:['`$NOF`',0,'`$LIST`'],m:['`$NOF`',0,'`$LIST`'],l:['`$NOF`',1,'`$LIST`'],y:['`$NOF`',0,'`$LIST`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$FUNCTION`'],e:['`$NOF`',0,'`$FUNCTION`'],i:['`$NOF`',0,'`$FUNCTION`'],d:['`$NOF`',0,'`$FUNCTION`'],b:['`$NOF`',0,'`$FUNCTION`'],m:['`$NOF`',0,'`$FUNCTION`'],l:['`$NOF`',0,'`$FUNCTION`'],y:['`$NOF`',0,'`$FUNCTION`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]}, spec: {s:['`$NOF`',0,'`$INSTANCE`'],e:['`$NOF`',0,'`$INSTANCE`'],i:['`$NOF`',0,'`$INSTANCE`'],d:['`$NOF`',0,'`$INSTANCE`'],b:['`$NOF`',0,'`$INSTANCE`'],m:['`$NOF`',0,'`$INSTANCE`'],l:['`$NOF`',0,'`$INSTANCE`'],y:['`$NOF`',0,'`$INSTANCE`']} },
+    out: {s:'a',e:'',i:2,d:1.5,b:true,m:{k:1},l:[1]} }
+  { in: { data: {a:null}, spec: {a:['`$NOF`',0,'`$NIL`']} },
+    err: 'Expected field a to be none of nil, but found no value.' }
+  { in: { data: {a:null}, spec: {a:['`$NOF`',{min:1},'`$STRING`','`$NUMBER`','`$INTEGER`','`$DECIMAL`','`$BOOLEAN`','`$MAP`','`$LIST`','`$FUNCTION`','`$INSTANCE`']} },
+    err: 'Expected field a to be at least 1 of string, number, integer, decimal, boolean, map, list, function, instance, but found no value.' }
 ]
 
 
@@ -1481,6 +1508,22 @@ if: set: [
     out: {item:{n:15}} }
   { in: { data: {item:{n:5}}, spec: {'`$DEFS`':{big:['`$RANGE`',{min:10}]},item:['`$IF`',{n:'`$NUMBER`'},{n:['`$REF`','`$DEFS`.big']}]} },
     err: 'Expected field item.n to be at least 10, but found integer: 5.' }
+
+  # A condition at a field judges an absent value too.
+  { in: { data: {}, spec: {x:['`$IF`','`$ANY`','`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`','`$NIL`','`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$NOF`',0,'`$STRING`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$NOF`',1,'`$NIL`','`$NUMBER`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$ALL`','`$NIL`','`$ANY`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$IF`','`$NIL`','`$ANY`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`','`$STRING`','`$STRING`','`$NUMBER`']} },
+    err: 'Expected field x to be number, but found no value.' }
 ]
 
 

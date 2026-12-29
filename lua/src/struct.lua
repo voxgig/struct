@@ -3620,6 +3620,7 @@ _validation = function(pval, key, parent, inj)
   local exact = getprop(inj.meta, S_BEXACT, false)
 
   -- Current val to verify.
+  pval = denoval(pval)
   local cval = denoval(getprop(inj.dparent, key))
 
   if NONE == inj or (not exact and NONE == cval) then
@@ -4600,6 +4601,33 @@ do
     end)
   end
 
+  -- The types each name takes that a trial can check by itself.
+  local NAMEDTYPES = {
+    ["`$STRING`"] = T_string,
+    ["`$NUMBER`"] = T_number,
+    ["`$INTEGER`"] = T_integer,
+    ["`$DECIMAL`"] = T_decimal,
+    ["`$BOOLEAN`"] = T_boolean,
+    ["`$NIL`"] = T_noval | T_null,
+    ["`$MAP`"] = T_map,
+    ["`$LIST`"] = T_list,
+    ["`$FUNCTION`"] = T_function,
+    ["`$INSTANCE`"] = T_instance,
+  }
+  local PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null
+
+  -- The types a spec takes when it is one type name, else 0, which is also the
+  -- answer for a name the caller gave a checker.
+  local function _nametype(spec, store)
+    local namet = S_string == type(spec) and NAMEDTYPES[spec] or 0
+    if 0 == namet then
+      return 0
+    end
+
+    local own = "`$STRING`" == spec and validate_STRING or validate_TYPE
+    return own == store[string.sub(spec, 2, -2)] and namet or 0
+  end
+
   -- A spec admits a value when validating the value against it finds no error
   -- and gives back the value as it is.
   _admits = function(val, spec, inj, store, meta)
@@ -4607,6 +4635,18 @@ do
     -- which the nested validation must see as no value: NOVAL.
     if nil == val and NONE ~= inj.prior and NONE ~= inj.prior.prior then
       val = NOVAL
+    end
+
+    -- A type name needs no validation, but for a node, a function and NaN.
+    local namet = _nametype(spec, store)
+    if 0 < namet then
+      local valt = typify(val)
+      if 0 == namet & valt then
+        return false
+      end
+      if 0 < PLAINTYPES & valt and val == val then
+        return S_MT ~= val
+      end
     end
 
     local terrs = setmetatable({}, { __jsontype = "array" })

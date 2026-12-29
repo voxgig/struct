@@ -375,9 +375,44 @@ func IsList(val any) bool {
 	return kind == reflect.Slice || kind == reflect.Array
 }
 
+// The built-in value that a value of a named type holds, such as a type ID
+// string, and the number that a json.Number holds. Any other value is itself.
+func _plain(val any) any {
+	switch v := val.(type) {
+	case nil, string, bool, int, int64, float64, map[string]any, []any, *ListRef[any]:
+		return val
+	case json.Number:
+		if n, err := v.Int64(); nil == err {
+			return n
+		}
+		if f, err := v.Float64(); nil == err {
+			return f
+		}
+	}
+
+	ref := reflect.ValueOf(val)
+	if "" == ref.Type().PkgPath() {
+		return val
+	}
+
+	switch ref.Kind() {
+	case reflect.String:
+		return ref.String()
+	case reflect.Bool:
+		return ref.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return ref.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return ref.Uint()
+	case reflect.Float32, reflect.Float64:
+		return ref.Float()
+	}
+	return val
+}
+
 // Value is a defined string (non-empty) or integer key.
 func IsKey(val any) bool {
-	switch k := val.(type) {
+	switch k := _plain(val).(type) {
 	case string:
 		return k != S_MT
 	case int, float64, int8, int16, int32, int64:
@@ -408,7 +443,7 @@ func IsEmpty(val any) bool {
 	if val == nil {
 		return true
 	}
-	switch vv := val.(type) {
+	switch vv := _plain(val).(type) {
 	case string:
 		return vv == S_MT
 	case *ListRef[any]:
@@ -439,6 +474,8 @@ func GetDef(val any, alt any) any {
 // Use bitwise AND to test: 0 < (T_string & Typify(val))
 // Use Typename to get the string name.
 func Typify(value any) int {
+	value = _plain(value)
+
 	if value == nil {
 		return T_scalar | T_null
 	}
@@ -521,7 +558,7 @@ func Size(val any) int {
 		return len(val.(map[string]any))
 	}
 
-	switch v := val.(type) {
+	switch v := _plain(val).(type) {
 	case string:
 		return len(v)
 	case bool:
@@ -543,6 +580,8 @@ func Size(val any) int {
 // full length. Negative arguments count from the end. For numbers,
 // perform min and max bounding (start inclusive, end exclusive).
 func Slice(val any, args ...any) any {
+	val = _plain(val)
+
 	var startP, endP *int
 	var mutate bool
 
@@ -815,7 +854,7 @@ func _readprop(val any, key any) any {
 // A list key's index: an integral number, or the string String(n) prints for
 // one. An index beyond int saturates, so it stays past that end of any list.
 func _listkey(key any) (int, bool) {
-	switch k := key.(type) {
+	switch k := _plain(key).(type) {
 	case int:
 		return k, true
 	case string:
@@ -847,7 +886,7 @@ func _listkey(key any) (int, bool) {
 // The string a key names in a map: a string itself, a number as String(n)
 // prints it. Anything else names no key.
 func _keystr(key any) (string, bool) {
-	switch k := key.(type) {
+	switch k := _plain(key).(type) {
 	case string:
 		return k, true
 	case *string:
@@ -865,6 +904,7 @@ func _keystr(key any) (string, bool) {
 
 // The string JavaScript's String(n) prints for a number.
 func _numstr(n any) string {
+	n = _plain(n)
 	switch n.(type) {
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%d", n)
@@ -1090,6 +1130,7 @@ var (
 func JoinUrl(parts []any) string {
 	var filtered []string
 	for _, p := range parts {
+		p = _plain(p)
 		if p != "" && p != nil {
 			ps, ok := p.(string)
 			if !ok {
@@ -1149,7 +1190,7 @@ func Join(arr []any, args ...any) string {
 	// Filter to only non-empty strings
 	filtered := Filter(arr, func(n [2]any) bool {
 		t := Typify(n[1])
-		return (0 < (T_string & t)) && S_MT != n[1]
+		return (0 < (T_string & t)) && S_MT != _plain(n[1])
 	})
 
 	// Process each element for separator handling
@@ -1164,7 +1205,7 @@ func Join(arr []any, args ...any) string {
 				idx = n
 			}
 		}
-		s, ok := kv[1].(string)
+		s, ok := _plain(kv[1]).(string)
 		if !ok {
 			continue
 		}
@@ -1309,7 +1350,7 @@ func Pathify(val any, from ...int) string {
 	if IsList(val) {
 		path = _listify(val)
 	} else {
-		str, ok := val.(string)
+		str, ok := _plain(val).(string)
 		if ok {
 			path = append(path, str)
 		} else {
@@ -1357,7 +1398,7 @@ func Pathify(val any, from ...int) string {
 		} else {
 			var filtered []any
 			for _, p := range sliced {
-				switch x := p.(type) {
+				switch x := _plain(p).(type) {
 				case string:
 					filtered = append(filtered, x)
 				case int, int8, int16, int32, int64,
@@ -1943,7 +1984,7 @@ func GetPath(store any, path any, injdefs ...*Injection) any {
 
 	// Operate on a string array: a number part reads as String(n), and any
 	// other part that is not a string makes the whole path miss.
-	switch pp := path.(type) {
+	switch pp := _plain(path).(type) {
 	case []string:
 		parts = make([]string, len(pp))
 		copy(parts, pp)
@@ -2117,7 +2158,7 @@ func SetPath(store any, path any, val any, injdefs ...map[string]any) any {
 	if 0 < (T_list & pathType) {
 		parts = _listify(path)
 	} else if 0 < (T_string & pathType) {
-		splitParts := strings.Split(path.(string), S_DT)
+		splitParts := strings.Split(_plain(path).(string), S_DT)
 		parts = make([]any, len(splitParts))
 		for i, s := range splitParts {
 			parts[i] = s
@@ -3583,7 +3624,7 @@ var validate_STRING Injector = func(
 		return _checked(inj, out)
 	}
 
-	if S_MT == out.(string) {
+	if S_MT == _plain(out) {
 		msg := "Empty string at " + Pathify(inj.Path.List, 1)
 		inj.Errs.Append(msg)
 	}
@@ -4282,7 +4323,7 @@ func _validatebound(inj *Injection, store any, name string) any {
 	}
 
 	bound := _lookup(inj.Parent, 1)
-	pattern, _ := bound.(string)
+	pattern, _ := _plain(bound).(string)
 	lo, hi, desc := 0, 0, ""
 	if islen {
 		lo, hi, desc = _lenbound(bound)
@@ -4326,12 +4367,12 @@ func _validatebound(inj *Injection, store any, name string) any {
 		if IsMap(cval) {
 			length = len(_ownkeys(inj, cval))
 		}
-		if s, ok := cval.(string); ok {
+		if s, ok := _plain(cval).(string); ok {
 			length = utf8.RuneCountInString(s)
 		}
 		inbound = lo <= length && (-1 == hi || length <= hi)
 	} else if islike {
-		inbound = ReTest(pattern, cval.(string))
+		inbound = ReTest(pattern, _plain(cval).(string))
 	} else {
 		inbound = _inrange(bound, cval)
 	}
@@ -4373,7 +4414,7 @@ func _lenbound(bound any) (int, int, string) {
 // A $LIKE pattern compiled by the port's own regex engine; nil unless it
 // compiles. ReCompile panics on a pattern regexp refuses.
 func _likere(pattern any) (like *regexp.Regexp) {
-	s, ok := pattern.(string)
+	s, ok := _plain(pattern).(string)
 	if !ok {
 		return nil
 	}
@@ -4691,7 +4732,7 @@ func makeValidation(exact bool) Modify {
 			}
 		} else if exact {
 			// Select needs exact matches for scalar values.
-			if cval != pval {
+			if !_deepequal(cval, pval) {
 				pathmsg := ""
 				if len(inj.Path.List) > 1 {
 					pathmsg = "at field " + Pathify(inj.Path.List, 1) + ": "
@@ -5065,8 +5106,8 @@ var select_CMP Injector = func(
 		// Text beside text compares as text, anything else as numbers. A nil
 		// bound is 0.
 		var left, right float64
-		pointText, isText := point.(string)
-		termText, ok := term.(string)
+		pointText, isText := _plain(point).(string)
+		termText, ok := _plain(term).(string)
 		if isText && ok {
 			left = float64(_jsCompare(pointText, termText))
 		} else {
@@ -5086,7 +5127,7 @@ var select_CMP Injector = func(
 		case "$LTE":
 			pass = left <= right
 		case "$LIKE":
-			if ts, ok := term.(string); ok {
+			if ts, ok := _plain(term).(string); ok {
 				re, err := regexp.Compile(ts)
 				if err == nil {
 					pass = re.MatchString(Stringify(point))
@@ -5338,7 +5379,7 @@ func Condense(val any) any {
 			for _, v := range _listify(n) {
 				collect(v)
 			}
-		} else if s, ok := n.(string); ok {
+		} else if s, ok := _plain(n).(string); ok {
 			symset[s] = true
 		}
 	}
@@ -5391,6 +5432,7 @@ func Condense(val any) any {
 			}
 			return intern(enc)
 		}
+		n = _plain(n)
 		if s, ok := n.(string); ok {
 			return intern([]any{CONDENSE_STR, symid[s]})
 		}
@@ -5651,7 +5693,7 @@ func _condenseParts(path any) ([]string, bool) {
 		}
 		return parts, true
 	}
-	if s, ok := path.(string); ok {
+	if s, ok := _plain(path).(string); ok {
 		if S_MT == s {
 			return nil, true
 		}
@@ -5957,7 +5999,7 @@ func _deepequal(a any, b any) bool {
 	case reflect.Func:
 		return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 	case reflect.Invalid, reflect.Bool, reflect.String, reflect.Pointer:
-		return a == b
+		return _plain(a) == _plain(b)
 	}
 
 	return false
@@ -6002,9 +6044,56 @@ func _tagged(meta map[string]any, val any) bool {
 	return nil != record && HasKey(val, S_DKEY) && _deepequal(val, record)
 }
 
+// The types each name takes that a trial can check by itself.
+var _NAMEDTYPES = map[string]int{
+	"`$STRING`":   T_string,
+	"`$NUMBER`":   T_number,
+	"`$INTEGER`":  T_integer,
+	"`$DECIMAL`":  T_decimal,
+	"`$BOOLEAN`":  T_boolean,
+	"`$NIL`":      T_noval | T_null,
+	"`$MAP`":      T_map,
+	"`$LIST`":     T_list,
+	"`$FUNCTION`": T_function,
+	"`$INSTANCE`": T_instance,
+}
+
+const _PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null
+
+// The types a spec takes when it is one type name, else 0, which is also the
+// answer for a name the caller gave a checker.
+func _nametype(spec any, store any) int {
+	name, _ := spec.(string)
+	namet := _NAMEDTYPES[name]
+	if 0 == namet {
+		return 0
+	}
+
+	own := validate_TYPE
+	if "`$STRING`" == name {
+		own = validate_STRING
+	}
+	checker, ok := _lookup(store, name[1:len(name)-1]).(Injector)
+	if !ok || reflect.ValueOf(own).Pointer() != reflect.ValueOf(checker).Pointer() {
+		return 0
+	}
+	return namet
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
 func _admits(val any, spec any, inj *Injection, store any, meta ...map[string]any) bool {
+	// A type name needs no validation, but for a node, a function and NaN.
+	if namet := _nametype(spec, store); 0 < namet {
+		valt := Typify(val)
+		if 0 == namet&valt {
+			return false
+		}
+		if 0 < _PLAINTYPES&valt && (T_noval != valt || NOVAL == val) {
+			return S_MT != _plain(val)
+		}
+	}
+
 	terrs := ListRefCreate[any]()
 
 	vstore, _ := Merge([]any{map[string]any{}, store}, 1).(map[string]any)
@@ -6121,7 +6210,7 @@ func StrKey(key any) string {
 		return S_MT
 	}
 
-	switch v := key.(type) {
+	switch v := _plain(key).(type) {
 	case string:
 		return v
 	case *string:
@@ -6133,14 +6222,12 @@ func StrKey(key any) string {
 		return strconv.Itoa(v)
 	case int64:
 		return strconv.FormatInt(v, 10)
-	case int32:
-		return strconv.FormatInt(int64(v), 10)
+	case int8, int16, int32, uint, uint8, uint16, uint32, uint64:
+		return fmt.Sprintf("%d", v)
 	case float64:
 		return strconv.FormatInt(int64(v), 10)
 	case float32:
 		return strconv.FormatInt(int64(v), 10)
-	case bool:
-		return S_MT
 	default:
 		return S_MT
 	}
@@ -6222,7 +6309,7 @@ func _listify(src any) []any {
 
 // toFloat64 helps unify numeric types for floor conversion.
 func _toFloat64(val any) (float64, error) {
-	switch n := val.(type) {
+	switch n := _plain(val).(type) {
 	case float64:
 		return n, nil
 	case float32:
@@ -6275,7 +6362,7 @@ func _jsCompare(a, b string) int {
 
 // Number() over a scalar: NaN where it holds no number.
 func _jsNumber(val any) float64 {
-	switch v := val.(type) {
+	switch v := _plain(val).(type) {
 	case bool:
 		if v {
 			return 1

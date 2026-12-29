@@ -27969,6 +27969,115 @@
                 ]
               }
             }
+          },
+          {
+            "err": "Expected field x to be string, but found no value.",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$IF`",
+                  "`$ANY`",
+                  "`$STRING`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "Expected field x to be string, but found no value.",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$IF`",
+                  "`$NIL`",
+                  "`$STRING`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "Expected field x to be string, but found no value.",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$IF`",
+                  [
+                    "`$NOF`",
+                    0,
+                    "`$STRING`"
+                  ],
+                  "`$STRING`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "Expected field x to be string, but found no value.",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$IF`",
+                  [
+                    "`$NOF`",
+                    1,
+                    "`$NIL`",
+                    "`$NUMBER`"
+                  ],
+                  "`$STRING`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "Expected field x to be string, but found no value.",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$IF`",
+                  [
+                    "`$ALL`",
+                    "`$NIL`",
+                    "`$ANY`"
+                  ],
+                  "`$STRING`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "Expected field x to be string, but found no value.",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$IF`",
+                  [
+                    "`$IF`",
+                    "`$NIL`",
+                    "`$ANY`"
+                  ],
+                  "`$STRING`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "Expected field x to be number, but found no value.",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$IF`",
+                  "`$STRING`",
+                  "`$STRING`",
+                  "`$NUMBER`"
+                ]
+              }
+            }
           }
         ]
       },
@@ -31446,6 +31555,766 @@
             },
             "out": {
               "a": 15
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$STRING`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$STRING`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$STRING`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$STRING`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$STRING`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$STRING`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  1,
+                  "`$STRING`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$STRING`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$NUMBER`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  1,
+                  "`$NUMBER`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$NUMBER`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  1,
+                  "`$NUMBER`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$NUMBER`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$NUMBER`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$NUMBER`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$NUMBER`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$INTEGER`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$INTEGER`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$INTEGER`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  1,
+                  "`$INTEGER`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$INTEGER`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$INTEGER`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$INTEGER`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$INTEGER`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$DECIMAL`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  1,
+                  "`$DECIMAL`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$DECIMAL`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$DECIMAL`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$DECIMAL`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$DECIMAL`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$DECIMAL`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$DECIMAL`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  1,
+                  "`$BOOLEAN`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$BOOLEAN`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$BOOLEAN`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$BOOLEAN`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$BOOLEAN`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$BOOLEAN`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$BOOLEAN`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$BOOLEAN`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  1,
+                  "`$NIL`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$MAP`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$MAP`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$MAP`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$MAP`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$MAP`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  1,
+                  "`$MAP`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$MAP`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$MAP`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$LIST`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$LIST`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$LIST`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$LIST`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  1,
+                  "`$LIST`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$LIST`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$LIST`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$LIST`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$FUNCTION`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "in": {
+              "data": {
+                "b": true,
+                "d": 1.5,
+                "e": "",
+                "i": 2,
+                "l": [
+                  1
+                ],
+                "m": {
+                  "k": 1
+                },
+                "s": "a"
+              },
+              "spec": {
+                "b": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ],
+                "d": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ],
+                "e": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ],
+                "i": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ],
+                "l": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ],
+                "m": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ],
+                "s": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ],
+                "y": [
+                  "`$NOF`",
+                  0,
+                  "`$INSTANCE`"
+                ]
+              }
+            },
+            "out": {
+              "b": true,
+              "d": 1.5,
+              "e": "",
+              "i": 2,
+              "l": [
+                1
+              ],
+              "m": {
+                "k": 1
+              },
+              "s": "a"
+            }
+          },
+          {
+            "err": "Expected field a to be none of nil, but found no value.",
+            "in": {
+              "data": {
+                "a": null
+              },
+              "spec": {
+                "a": [
+                  "`$NOF`",
+                  0,
+                  "`$NIL`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "Expected field a to be at least 1 of string, number, integer, decimal, boolean, map, list, function, instance, but found no value.",
+            "in": {
+              "data": {
+                "a": null
+              },
+              "spec": {
+                "a": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$STRING`",
+                  "`$NUMBER`",
+                  "`$INTEGER`",
+                  "`$DECIMAL`",
+                  "`$BOOLEAN`",
+                  "`$MAP`",
+                  "`$LIST`",
+                  "`$FUNCTION`",
+                  "`$INSTANCE`"
+                ]
+              }
             }
           }
         ]

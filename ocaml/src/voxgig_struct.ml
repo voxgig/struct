@@ -2209,16 +2209,45 @@ and tagged meta v =
   let record = getprop meta (Str s_bkey) in
   not (is_noval record) && haskey v (Str s_dkey) && deepequal v record
 
+(* The types a spec takes when it is one type name that a trial can check by
+   itself, else 0, which is also the answer for a name the caller gave a
+   checker. *)
+and nametype spec store =
+  let named name own types =
+    match lookup_ store (Str name) with
+    | Func held when held == own -> types
+    | _ -> 0 in
+  match spec with
+  | Str "`$STRING`" -> named "$STRING" validate_string t_string
+  | Str "`$NUMBER`" -> named "$NUMBER" validate_type t_number
+  | Str "`$INTEGER`" -> named "$INTEGER" validate_type t_integer
+  | Str "`$DECIMAL`" -> named "$DECIMAL" validate_type t_decimal
+  | Str "`$BOOLEAN`" -> named "$BOOLEAN" validate_type t_boolean
+  | Str "`$NIL`" -> named "$NIL" validate_type (t_noval lor t_null)
+  | Str "`$MAP`" -> named "$MAP" validate_type t_map
+  | Str "`$LIST`" -> named "$LIST" validate_type t_list
+  | Str "`$FUNCTION`" -> named "$FUNCTION" validate_type t_function
+  | Str "`$INSTANCE`" -> named "$INSTANCE" validate_type t_instance
+  | _ -> 0
+
 (* A spec admits a value when validating the value against it finds no error
-   and gives back the value as it is. *)
+   and gives back the value as it is. A type name needs no validation, but for
+   a node, a function and NaN. *)
 and admits ?meta v spec inj store =
-  let terrs = empty_list () in
-  let vstore = merge ~maxdepth:(Num 1.0) (lst [empty_map (); store]) in
-  ignore (setprop vstore (Str s_dtop) v);
-  let vmeta = Option.value ~default:inj.meta meta in
-  let idef = { (default_injdef ()) with d_extra = vstore; d_errs = terrs; d_meta = vmeta } in
-  let out = validate ~inj:(IDef idef) v spec in
-  size terrs = 0 && keeps ~tagged:(tagged vmeta v) v out
+  let namet = nametype spec store in
+  match v with
+  | _ when namet > 0 && namet land typify v = 0 -> false
+  | Str s when namet > 0 -> s <> s_mt
+  | (Noval | Null | Bool _) when namet > 0 -> true
+  | Num n when namet > 0 && not (Float.is_nan n) -> true
+  | _ ->
+    let terrs = empty_list () in
+    let vstore = merge ~maxdepth:(Num 1.0) (lst [empty_map (); store]) in
+    ignore (setprop vstore (Str s_dtop) v);
+    let vmeta = Option.value ~default:inj.meta meta in
+    let idef = { (default_injdef ()) with d_extra = vstore; d_errs = terrs; d_meta = vmeta } in
+    let out = validate ~inj:(IDef idef) v spec in
+    size terrs = 0 && keeps ~tagged:(tagged vmeta v) v out
 
 (* A condition admits a value as a select query would: its maps are open and
    its literals are what the value has to equal. *)

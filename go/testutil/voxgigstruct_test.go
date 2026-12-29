@@ -1928,6 +1928,19 @@ func TestStruct(t *testing.T) {
 		if !reflect.DeepEqual(errs.List, []any{"Unknown validator $STRING at field <root>."}) {
 			t.Errorf("Expected Error: unknown $STRING, Got: %v", errs.List)
 		}
+
+		// A caller's own checker for a type name counts in a trial too.
+		errs = voxgigstruct.ListRefCreate[any]()
+		for _, n := range []int{2, 3} {
+			_, _ = voxgigstruct.Validate(
+				map[string]any{"n": n},
+				map[string]any{"n": []any{"`$NOF`", 1, "`$NUMBER`"}},
+				&voxgigstruct.Injection{Extra: map[string]any{"$NUMBER": even}, Errs: errs},
+			)
+		}
+		if !reflect.DeepEqual(errs.List, []any{"Expected field n to be exactly 1 of number, but found integer: 3."}) {
+			t.Errorf("Expected Error: 3 refused by the caller's $NUMBER, Got: %v", errs.List)
+		}
 	})
 
 	t.Run("validate-custom", func(t *testing.T) {

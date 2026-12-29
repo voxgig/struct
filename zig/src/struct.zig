@@ -3300,9 +3300,45 @@ fn keeps(val: ?JsonValue, out: ?JsonValue, istagged: bool) bool {
     return true;
 }
 
+// The types each name takes that a trial can check by itself.
+const NAMEDTYPES = [_]struct { name: []const u8, types: i64 }{
+    .{ .name = "`$STRING`", .types = T_string },
+    .{ .name = "`$NUMBER`", .types = T_number },
+    .{ .name = "`$INTEGER`", .types = T_integer },
+    .{ .name = "`$DECIMAL`", .types = T_decimal },
+    .{ .name = "`$BOOLEAN`", .types = T_boolean },
+    .{ .name = "`$NIL`", .types = T_noval | T_null },
+    .{ .name = "`$MAP`", .types = T_map },
+    .{ .name = "`$LIST`", .types = T_list },
+    .{ .name = "`$FUNCTION`", .types = T_function },
+    .{ .name = "`$INSTANCE`", .types = T_instance },
+};
+
+// The types a spec takes when it is one type name, else 0.
+fn nametype(spec: JsonValue) i64 {
+    if (spec != .string) return 0;
+    for (NAMEDTYPES) |named| {
+        if (std.mem.eql(u8, named.name, spec.string)) return named.types;
+    }
+    return 0;
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
 fn admits(allocator: Allocator, val: ?JsonValue, spec: JsonValue, inj: *Injection, store: JsonValue, meta: ?JsonValue) anyerror!bool {
+    // A type name needs no validation, but for a node, a function and NaN.
+    const namet = nametype(spec);
+    if (0 < namet) {
+        const held = val orelse return 0 < (@as(i64, T_noval) & namet);
+        if (0 == (namet & typify(held))) return false;
+        switch (held) {
+            .string => |s| return 0 < s.len,
+            .integer, .bool, .null => return true,
+            .float => |f| if (!std.math.isNan(f)) return true,
+            else => {},
+        }
+    }
+
     var terrs = std.array_list.Managed([]const u8).init(allocator);
     const vmeta = meta orelse inj.meta;
     const out = try validateInto(allocator, val, spec, vmeta, &terrs, store);

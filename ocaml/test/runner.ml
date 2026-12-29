@@ -467,6 +467,23 @@ let rec run_all spec =
          Num 1.0, jm [Str "`$CHILD`"; Str "`$NUMBER`"];
          Num 1.0, jt [Str "`$CHILD`"; Str "`$NUMBER`"]]);
 
+  (* A caller's own checker for a type name counts in a trial too. *)
+  run_local "validate.own-checker-in-a-trial" (fun () ->
+      let even = Func (fun inj _ _ store ->
+          let n = getprop store (Str "$TOP") in
+          (match n with
+           | Num x when Float.rem x 2.0 <> 0.0 ->
+             ignore (setprop inj.errs (Num (float_of_int (size inj.errs))) (Str "odd"))
+           | _ -> ());
+          n) in
+      let refusal n =
+        let errs = empty_list () in
+        let d = { (default_injdef_pub ()) with d_extra = jm [Str "$NUMBER"; even]; d_errs = errs } in
+        ignore (validate ~inj:(IDef d) (Num n) (jt [Str "`$NOF`"; Num 1.0; Str "`$NUMBER`"]));
+        compact errs in
+      expect (refusal 2.0 = "[]") (refusal 2.0);
+      expect (refusal 3.0 = "[\"Expected exactly 1 of number, but found integer: 3.\"]") (refusal 3.0));
+
   (* Function values are outside the JSON corpus. *)
   run_local "validate.names-function-valued-key" (fun () ->
       let f = Func (fun _ v _ _ -> v) in

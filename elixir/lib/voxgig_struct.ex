@@ -3442,8 +3442,8 @@ defmodule Voxgig.Struct do
     errs = if collect, do: getprop(injdef, "errs"), else: empty_list()
     base = empty_map()
     Enum.each(["$DELETE", "$COPY", "$KEY", "$META", "$MERGE", "$EACH", "$PACK"], fn k -> setprop(base, k, nil) end)
-    setprop(base, "$STRING", &validate_string/4)
-    Enum.each(["$NUMBER", "$INTEGER", "$DECIMAL", "$BOOLEAN", "$NULL", "$NIL", "$MAP", "$LIST", "$FUNCTION", "$INSTANCE"], fn k -> setprop(base, k, &validate_type/4) end)
+    setprop(base, "$STRING", check_string_())
+    Enum.each(["$NUMBER", "$INTEGER", "$DECIMAL", "$BOOLEAN", "$NULL", "$NIL", "$MAP", "$LIST", "$FUNCTION", "$INSTANCE"], fn k -> setprop(base, k, check_type_()) end)
     setprop(base, "$ANY", &validate_any/4)
     setprop(base, "$CHILD", &validate_child/4)
     setprop(base, "$EXACT", &validate_exact/4)
@@ -3605,17 +3605,57 @@ defmodule Voxgig.Struct do
     end
   end
 
+  # The types each name takes that a trial can check by itself.
+  @namedtypes %{
+    "`$STRING`" => @t_string,
+    "`$NUMBER`" => @t_number,
+    "`$INTEGER`" => @t_integer,
+    "`$DECIMAL`" => @t_decimal,
+    "`$BOOLEAN`" => @t_boolean,
+    "`$NIL`" => Bitwise.bor(@t_noval, @t_null),
+    "`$MAP`" => @t_map,
+    "`$LIST`" => @t_list,
+    "`$FUNCTION`" => @t_function,
+    "`$INSTANCE`" => @t_instance
+  }
+  @plaintypes Enum.reduce([@t_string, @t_number, @t_boolean, @t_noval, @t_null], 0, &Bitwise.bor/2)
+
+  # One place takes each checker, so that a store shows whether it holds it still.
+  defp check_string_(), do: &validate_string/4
+  defp check_type_(), do: &validate_type/4
+
+  # The types a spec takes when it is one type name, else 0, which is also the
+  # answer for a name the caller gave a checker.
+  defp nametype_(spec, store) do
+    namet = Map.get(@namedtypes, spec, 0)
+    own = if spec == "`$STRING`", do: check_string_(), else: check_type_()
+    if namet > 0 and lookup_(store, binary_part(spec, 1, byte_size(spec) - 2)) == own, do: namet, else: 0
+  end
+
   # A spec admits a value when validating the value against it finds no error
   # and gives back the value as it is. Any output keeps an absent value, which
-  # goes down as noarg so that the nested validation reads it as no value.
+  # goes down as noarg so that the nested validation reads it as no value. A
+  # type name needs no validation, but for a node and a function.
   defp admits_(val, held, spec, inj, store, meta \\ nil) do
     tval = if held, do: val, else: @noarg
-    terrs = empty_list()
-    vstore = merge(vlist_new([empty_map(), store]), 1)
-    setprop(vstore, @s_dtop, tval)
-    vmeta = if meta == nil, do: ig(inj, :meta), else: meta
-    out = validate(tval, spec, vmap_new([{"extra", vstore}, {"errs", terrs}, {"meta", vmeta}]))
-    size(terrs) == 0 and (not held or keeps_(val, out, tagged_(vmeta, val)))
+    namet = nametype_(spec, store)
+    valt = if namet > 0, do: typify(tval), else: 0
+
+    cond do
+      namet > 0 and Bitwise.band(namet, valt) == 0 ->
+        false
+
+      namet > 0 and Bitwise.band(@plaintypes, valt) > 0 ->
+        tval != ""
+
+      true ->
+        terrs = empty_list()
+        vstore = merge(vlist_new([empty_map(), store]), 1)
+        setprop(vstore, @s_dtop, tval)
+        vmeta = if meta == nil, do: ig(inj, :meta), else: meta
+        out = validate(tval, spec, vmap_new([{"extra", vstore}, {"errs", terrs}, {"meta", vmeta}]))
+        size(terrs) == 0 and (not held or keeps_(val, out, tagged_(vmeta, val)))
+    end
   end
 
   # A condition admits a value as a select query would: its maps are open and

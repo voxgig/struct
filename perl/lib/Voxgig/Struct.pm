@@ -2627,10 +2627,46 @@ sub _tagged {
     return (defined $record && haskey($val, S_DKEY) && _deepequal($val, $record)) ? 1 : 0;
 }
 
+# The types each name takes that a trial can check by itself.
+my %NAMEDTYPES = (
+    '`$STRING`'   => T_string,
+    '`$NUMBER`'   => T_number,
+    '`$INTEGER`'  => T_integer,
+    '`$DECIMAL`'  => T_decimal,
+    '`$BOOLEAN`'  => T_boolean,
+    '`$NIL`'      => T_noval | T_null,
+    '`$MAP`'      => T_map,
+    '`$LIST`'     => T_list,
+    '`$FUNCTION`' => T_function,
+    '`$INSTANCE`' => T_instance,
+);
+my $PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null;
+
+# The types a spec takes when it is one type name, else 0, which is also the
+# answer for a name the caller gave a checker.
+sub _nametype {
+    my ($spec, $store) = @_;
+    my $namet = defined $spec && !ref $spec ? $NAMEDTYPES{$spec} : undef;
+    return 0 if !defined $namet;
+
+    my $own = '`$STRING`' eq $spec ? \&validate_STRING : \&validate_TYPE;
+    my $checker = $store->{ substr($spec, 1, -1) };
+    return 'CODE' eq ref $checker && $own == $checker ? $namet : 0;
+}
+
 # A spec admits a value when validating the value against it finds no error
 # and gives back the value as it is.
 sub _admits {
     my ($val, $spec, $inj, $store, $meta) = @_;
+
+    # A type name needs no validation, but for a node, a function and NaN.
+    if (my $namet = _nametype($spec, $store)) {
+        my $valt = typify($val);
+        return 0 if !($namet & $valt);
+        return S_MT ne $val if $valt & T_string;
+        return 1 if $PLAINTYPES & $valt && !($valt & T_number && $val != $val);
+    }
+
     my $terrs = [];
     my $vstore = merge([_mkmap(), $store], 1);
     $vstore->{ S_DTOP() } = $val;

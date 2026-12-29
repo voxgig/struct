@@ -3153,7 +3153,7 @@ pub fn validate(
     ] {
         vmap.insert(k.to_string(), Value::Null);
     }
-    vmap.insert("$STRING".to_string(), Value::func(validate_string));
+    vmap.insert("$STRING".to_string(), CHECK_STRING.with(Value::clone));
     for k in [
         "$NUMBER",
         "$INTEGER",
@@ -3166,7 +3166,7 @@ pub fn validate(
         "$FUNCTION",
         "$INSTANCE",
     ] {
-        vmap.insert(k.to_string(), Value::func(validate_type));
+        vmap.insert(k.to_string(), CHECK_TYPE.with(Value::clone));
     }
     vmap.insert("$ANY".to_string(), Value::func(validate_any));
     vmap.insert("$CHILD".to_string(), Value::func(validate_child));
@@ -3412,9 +3412,64 @@ fn tagged(meta: &Value, val: &Value) -> bool {
     !record.is_noval() && has_key(val, &Value::str(S_DKEY)) && deepequal(val, &record)
 }
 
+// One value for each checker, so that a store shows whether it holds it still.
+thread_local! {
+    static CHECK_STRING: Value = Value::func(validate_string);
+    static CHECK_TYPE: Value = Value::func(validate_type);
+}
+
+// The types each name takes that a trial can check by itself.
+fn namedtype(name: &str) -> u32 {
+    match name {
+        "`$STRING`" => T_STRING,
+        "`$NUMBER`" => T_NUMBER,
+        "`$INTEGER`" => T_INTEGER,
+        "`$DECIMAL`" => T_DECIMAL,
+        "`$BOOLEAN`" => T_BOOLEAN,
+        "`$NIL`" => T_NOVAL | T_NULL,
+        "`$MAP`" => T_MAP,
+        "`$LIST`" => T_LIST,
+        "`$FUNCTION`" => T_FUNCTION,
+        "`$INSTANCE`" => T_INSTANCE,
+        _ => 0,
+    }
+}
+
+// The types a spec takes when it is one type name, else 0, which is also the
+// answer for a name the caller gave a checker.
+fn nametype(spec: &Value, store: &Value) -> u32 {
+    let name = match spec {
+        Value::Str(name) if 0 < namedtype(name) => name,
+        _ => return 0,
+    };
+    let own = if "`$STRING`" == name {
+        CHECK_STRING.with(Value::clone)
+    } else {
+        CHECK_TYPE.with(Value::clone)
+    };
+    match (&own, &lookup(store, &Value::str(&name[1..name.len() - 1]))) {
+        (Value::Func(a), Value::Func(b)) if Rc::ptr_eq(a, b) => namedtype(name),
+        _ => 0,
+    }
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
 fn admits(val: &Value, spec: &Value, inj: &Inj, store: &Value, meta: Option<&Value>) -> bool {
+    // A type name needs no validation, but for a node, a function and NaN.
+    let namet = nametype(spec, store) as i64;
+    if 0 < namet {
+        if 0 == namet & typify(val) {
+            return false;
+        }
+        match val {
+            Value::Str(s) => return !s.is_empty(),
+            Value::Noval | Value::Null | Value::Bool(_) => return true,
+            Value::Num(n) if !n.is_nan() => return true,
+            _ => {}
+        }
+    }
+
     let terrs = Value::empty_list();
 
     let vstore = match merge(

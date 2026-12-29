@@ -1415,10 +1415,29 @@ class StructTest extends TestCase
 
     public function testValidateCustom(): void
     {
-        // Was `$this->assertTrue(true)` with a TODO comment - a test that
-        // passed while asserting nothing. Marked incomplete instead, so it
-        // shows up as work rather than as coverage.
-        $this->markTestIncomplete('custom validator integration has no corpus group; needs a bespoke test');
+        $even = function ($inj) {
+            $n = Struct::getprop($inj->dparent, $inj->key);
+            if (0 !== $n % 2) {
+                $inj->errs[] = 'Odd at ' . implode('.', array_slice($inj->path, 1)) . ': ' . $n;
+            }
+            return $n;
+        };
+        $errsof = function (int $n, mixed $spec) use ($even): array {
+            $opts = (object) ['extra' => (object) ['$NUMBER' => $even], 'errs' => []];
+            Struct::validate((object) ['n' => $n], (object) ['n' => $spec], $opts);
+            return (array) $opts->errs;
+        };
+
+        $this->assertSame([], $errsof(2, '`$NUMBER`'));
+        $this->assertSame(['Odd at n: 3'], $errsof(3, '`$NUMBER`'));
+
+        // It counts in a trial too.
+        $one = ['`$NOF`', 1, '`$NUMBER`'];
+        $this->assertSame([], $errsof(2, $one));
+        $this->assertSame(
+            ['Expected field n to be exactly 1 of number, but found integer: 3.'],
+            $errsof(3, $one)
+        );
     }
 
     // ——— transform-funcval ———

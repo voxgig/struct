@@ -572,6 +572,22 @@
                  ["the refusal names the key"
                   (raises? #(s/validate (m "a" (m "snk" f)) spec) "found map: {snk:<function>}")]])))
 
+    ;; A caller's own checker for a type name counts in a trial too.
+    (checks "validate-own-checker-in-a-trial"
+            (fn []
+              (let [even (fn [_inj _val _ref ^java.util.Map store]
+                           (let [n (.get store "$TOP")]
+                             (when (odd? n) (.add ^java.util.List (.get store "$ERRS") "odd"))
+                             n))
+                    refusal (fn [n]
+                              (let [errs (ArrayList.)]
+                                (s/validate n (l "`$NOF`" 1 "`$NUMBER`")
+                                            (omap "extra" (omap "$NUMBER" even) "errs" errs))
+                                (vec errs)))]
+                [["it admits" (= [] (refusal 2))]
+                 ["it refuses"
+                  (= ["Expected exactly 1 of number, but found integer: 3."] (refusal 3))]])))
+
     ;; The corpus cannot carry 2.0, which JavaScript reads as 2.
     (checks "validate-nof-integral-decimal-count"
             (fn []

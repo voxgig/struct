@@ -2241,16 +2241,49 @@ object struct {
     !isNoval(record) && haskey(v, VStr(S_DKEY)) && deepequal(v, record)
   }
 
+  // The types a spec takes when it is one type name that a trial can check by
+  // itself, else 0, which is also the answer for a name the caller gave a
+  // checker.
+  private def nametype(spec: Value, store: Value): Int = {
+    def named(name: String, own: Injector, types: Int): Int =
+      lookup_(store, VStr(name)) match {
+        case VFunc(held) if held eq own => types
+        case _ => 0
+      }
+    spec match {
+      case VStr("`$STRING`") => named("$STRING", validateString, T_string)
+      case VStr("`$NUMBER`") => named("$NUMBER", validateType, T_number)
+      case VStr("`$INTEGER`") => named("$INTEGER", validateType, T_integer)
+      case VStr("`$DECIMAL`") => named("$DECIMAL", validateType, T_decimal)
+      case VStr("`$BOOLEAN`") => named("$BOOLEAN", validateType, T_boolean)
+      case VStr("`$NIL`") => named("$NIL", validateType, T_noval | T_null)
+      case VStr("`$MAP`") => named("$MAP", validateType, T_map)
+      case VStr("`$LIST`") => named("$LIST", validateType, T_list)
+      case VStr("`$FUNCTION`") => named("$FUNCTION", validateType, T_function)
+      case VStr("`$INSTANCE`") => named("$INSTANCE", validateType, T_instance)
+      case _ => 0
+    }
+  }
+
   // A spec admits a value when validating the value against it finds no error
-  // and gives back the value as it is.
+  // and gives back the value as it is. A type name needs no validation, but for
+  // a node, a function and NaN.
   private def admits(v: Value, spec: Value, inj: Inj, store: Value, meta: Value = Noval): Boolean = {
-    val terrs = emptyList()
-    val vstore = merge(mkList(Seq(emptyMap(), store)), VNum(1.0))
-    setprop(vstore, VStr(S_DTOP), v)
-    val vmeta = getdef(meta, inj.meta)
-    val d = new InjDef; d.dExtra = vstore; d.dErrs = terrs; d.dMeta = vmeta
-    val out = validate(v, spec, IDef(d))
-    size(terrs) == 0 && keeps(v, out, tagged(vmeta, v))
+    val namet = nametype(spec, store)
+    v match {
+      case _ if 0 < namet && 0 == (namet & typify(v)) => false
+      case VStr(s) if 0 < namet => s != S_MT
+      case Noval | VNull | VBool(_) if 0 < namet => true
+      case VNum(n) if 0 < namet && !n.isNaN => true
+      case _ =>
+        val terrs = emptyList()
+        val vstore = merge(mkList(Seq(emptyMap(), store)), VNum(1.0))
+        setprop(vstore, VStr(S_DTOP), v)
+        val vmeta = getdef(meta, inj.meta)
+        val d = new InjDef; d.dExtra = vstore; d.dErrs = terrs; d.dMeta = vmeta
+        val out = validate(v, spec, IDef(d))
+        size(terrs) == 0 && keeps(v, out, tagged(vmeta, v))
+    }
   }
 
   // A condition admits a value as a select query would: its maps are open and

@@ -1620,6 +1620,17 @@ describe("struct", function()
     errs = array()
     validate("x", "`$STRING`", { extra = { ["$STRING"] = false }, errs = errs })
     assert.same(array("Unknown validator $STRING at field <root>."), errs)
+
+    -- A caller's own checker for a type name counts in a trial too.
+    errs = array()
+    for _, n in ipairs({ 2, 3 }) do
+      validate(
+        object({ n = n }),
+        object({ n = array("`$NOF`", 1, "`$NUMBER`") }),
+        { extra = { ["$NUMBER"] = even }, errs = errs }
+      )
+    end
+    assert.same(array("Expected field n to be exactly 1 of number, but found integer: 3."), errs)
   end)
 
   test("validate-child-one-error-per-failure", function()

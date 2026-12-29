@@ -1791,6 +1791,17 @@ public class StructTests
         StructUtils.Validate("x", "`$STRING`",
             new InjectState { Extra = new Dictionary<string, object?> { ["$STRING"] = null }, Errs = errs });
         Assert.Equal(new List<object?> { "Unknown validator $STRING at field <root>." }, errs);
+
+        // A caller's own checker for a type name counts in a trial too.
+        errs = [];
+        foreach (long n in new[] { 2L, 3L })
+        {
+            StructUtils.Validate(
+                new Dictionary<string, object?> { ["n"] = n },
+                new Dictionary<string, object?> { ["n"] = new List<object?> { "`$NOF`", 1L, "`$NUMBER`" } },
+                new InjectState { Extra = new Dictionary<string, object?> { ["$NUMBER"] = even }, Errs = errs });
+        }
+        Assert.Equal(new List<object?> { "Expected field n to be exactly 1 of number, but found integer: 3." }, errs);
     }
 
     // A null that $ANY, $NULL or $NIL accepts stays in place, beside other
