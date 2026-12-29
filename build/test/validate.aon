@@ -1481,6 +1481,22 @@ if: set: [
     out: {item:{n:15}} }
   { in: { data: {item:{n:5}}, spec: {'`$DEFS`':{big:['`$RANGE`',{min:10}]},item:['`$IF`',{n:'`$NUMBER`'},{n:['`$REF`','`$DEFS`.big']}]} },
     err: 'Expected field item.n to be at least 10, but found integer: 5.' }
+
+  # A condition at a field judges an absent value too.
+  { in: { data: {}, spec: {x:['`$IF`','`$ANY`','`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`','`$NIL`','`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$NOF`',0,'`$STRING`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$NOF`',1,'`$NIL`','`$NUMBER`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$ALL`','`$NIL`','`$ANY`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`',['`$IF`','`$NIL`','`$ANY`'],'`$STRING`']} },
+    err: 'Expected field x to be string, but found no value.' }
+  { in: { data: {}, spec: {x:['`$IF`','`$STRING`','`$STRING`','`$NUMBER`']} },
+    err: 'Expected field x to be number, but found no value.' }
 ]
 
 

@@ -3620,6 +3620,7 @@ _validation = function(pval, key, parent, inj)
   local exact = getprop(inj.meta, S_BEXACT, false)
 
   -- Current val to verify.
+  pval = denoval(pval)
   local cval = denoval(getprop(inj.dparent, key))
 
   if NONE == inj or (not exact and NONE == cval) then
