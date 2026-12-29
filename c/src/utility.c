@@ -333,7 +333,8 @@ int voxgig_typify(const voxgig_value* v) {
     double d = voxgig_as_double(v);
     if (isnan(d))
       return VOXGIG_T_NOVAL;
-    return VOXGIG_T_SCALAR | VOXGIG_T_NUMBER | VOXGIG_T_DECIMAL;
+    return VOXGIG_T_SCALAR | VOXGIG_T_NUMBER |
+           (isfinite(d) && floor(d) == d ? VOXGIG_T_INTEGER : VOXGIG_T_DECIMAL);
   }
   if (voxgig_is_string(v))
     return VOXGIG_T_SCALAR | VOXGIG_T_STRING;
@@ -408,9 +409,11 @@ int64_t voxgig_size(const voxgig_value* v) {
   if (voxgig_is_string(v))
     return (int64_t)voxgig_string_len(v);
   if (voxgig_is_int(v))
-    return (int64_t)floor((double)voxgig_as_int(v));
-  if (voxgig_is_double(v))
-    return (int64_t)floor(voxgig_as_double(v));
+    return voxgig_as_int(v);
+  if (voxgig_is_double(v)) {
+    double d = voxgig_as_double(v);
+    return isnan(d) ? 0 : d < -0x1p63 ? INT64_MIN : 0x1p63 <= d ? INT64_MAX : (int64_t)floor(d);
+  }
   if (voxgig_is_bool(v))
     return voxgig_as_bool(v) ? 1 : 0;
   return 0;
@@ -422,16 +425,24 @@ int64_t voxgig_size(const voxgig_value* v) {
 
 voxgig_value* voxgig_slice(voxgig_value* v, voxgig_value* start, voxgig_value* end, bool mutate) {
   if (voxgig_is_number(v)) {
-    int64_t s =
-        (voxgig_is_int(start) || voxgig_is_double(start)) ? voxgig_as_int(start) : INT64_MIN / 2;
-    int64_t e = (voxgig_is_int(end) || voxgig_is_double(end)) ? voxgig_as_int(end) : INT64_MAX / 2;
-    e -= 1;
-    int64_t val = voxgig_as_int(v);
-    if (val < s)
-      val = s;
-    if (val > e)
-      val = e;
-    return voxgig_new_int(val);
+    bool low = voxgig_is_number(start);
+    bool high = voxgig_is_number(end);
+    int64_t s = voxgig_as_int(start);
+    int64_t e = voxgig_as_int(end) - 1;
+    if (voxgig_is_int(v)) {
+      int64_t n = voxgig_as_int(v);
+      if (low && n < s)
+        n = s;
+      if (high && n > e)
+        n = e;
+      return voxgig_new_int(n);
+    }
+    double d = voxgig_as_double(v);
+    if (low && d < (double)s)
+      d = (double)s;
+    if (high && d > (double)e)
+      d = (double)e;
+    return floor(d) == d && fabs(d) < 0x1p53 ? voxgig_new_int((int64_t)d) : voxgig_new_double(d);
   }
 
   int64_t vlen = voxgig_size(v);

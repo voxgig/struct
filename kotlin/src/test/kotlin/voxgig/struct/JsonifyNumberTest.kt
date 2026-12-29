@@ -100,6 +100,33 @@ class JsonifyNumberTest {
     }
 
     @Test
+    fun neighbouringIdsStayApart() {
+        val big = BigInteger("18446744073709551615")
+        val pairs =
+            listOf<Pair<Number, Number>>(
+                Pair(9007199254740992L, 9007199254740993L),
+                Pair(-9007199254740993L, -9007199254740992L),
+                Pair(Long.MAX_VALUE, BigInteger("9223372036854775808")),
+                Pair(big, big.add(BigInteger.ONE)),
+            )
+        for ((low, high) in pairs) {
+            val queries =
+                listOf(high, mutableMapOf("`\$GT`" to low), mutableListOf("`\$RANGE`", mutableMapOf("gt" to low)))
+            for (query in queries) {
+                val records = mutableListOf(mutableMapOf<String, Any?>("id" to low), mutableMapOf<String, Any?>("id" to high))
+                val found = Struct.select(records, mutableMapOf("id" to query))
+                assertEquals(1, found.size, query.toString())
+                assertEquals(high, Struct.getprop(found[0], "id"))
+            }
+            assertEquals(high, Struct.slice(high, null, null))
+            val ids = mutableListOf(low, high)
+            assertEquals<Any?>(ids, Struct.validate(ids, mutableListOf("`\$UNIQUE`")))
+        }
+        assertEquals(1766995200000L, Struct.slice(1766995200000L, 0, null))
+        assertEquals(9.0, Struct.slice(9007199254740993L, 0, 10))
+    }
+
+    @Test
     fun localeDoesNotChangeTheText() {
         val saved = Locale.getDefault()
         try {

@@ -505,13 +505,14 @@ private func _rangedesc(_ bound: Value) -> String? {
 
 // A number within a valid $RANGE bound.
 private func _inrange(_ bound: Value, _ val: Value) -> Bool {
-  guard let v = val.asDouble else { return false }
-  let min = lookup(bound, .string("min")).asDouble
-  let max = lookup(bound, .string("max")).asDouble
-  let gt = lookup(bound, .string("gt")).asDouble
-  let lt = lookup(bound, .string("lt")).asDouble
-  return (nil == min || min! <= v) && (nil == max || v <= max!)
-    && (nil == gt || gt! < v) && (nil == lt || v < lt!)
+  let min = lookup(bound, .string("min"))
+  let max = lookup(bound, .string("max"))
+  let gt = lookup(bound, .string("gt"))
+  let lt = lookup(bound, .string("lt"))
+  return (nil == min.asDouble || ordered(min, val, orEqual: true))
+    && (nil == max.asDouble || ordered(val, max, orEqual: true))
+    && (nil == gt.asDouble || ordered(gt, val, orEqual: false))
+    && (nil == lt.asDouble || ordered(val, lt, orEqual: false))
 }
 
 // MARK: - validate_KEYS / MATCH / DEFS

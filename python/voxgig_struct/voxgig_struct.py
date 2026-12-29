@@ -364,11 +364,9 @@ def slice(val: Any, start: int = UNDEF, end: int = UNDEF, mutate: bool = False) 
     # "number" in the canonical TypeScript, so a boolean must fall through
     # to the container path and be returned unchanged.
     if isinstance(val, (int, float)) and not isinstance(val, bool):
-        if start is None:
-            start = float('-inf')
+        low = val if start is None else max(val, start)
         # TypeScript uses exclusive end, so subtract 1 when bounded.
-        end = float('inf') if end is None else end - 1
-        return max(start, min(val, end))
+        return low if end is None else min(low, end - 1)
 
     if islist(val) or isinstance(val, str):
         vlen = size(val)

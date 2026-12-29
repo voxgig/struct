@@ -413,7 +413,7 @@ object struct {
     case VNum(n) =>
       val lo = start match { case VNum(s) => s; case _ => Double.NegativeInfinity }
       val hi = stop match { case VNum(e) => e - 1.0; case _ => Double.PositiveInfinity }
-      VNum(Math.max(lo, Math.min(n, hi)))
+      VNum(Math.min(Math.max(n, lo), hi))
     case VList(_) | VStr(_) =>
       val vlen = size(v)
       val start2 = (start, stop) match { case (Noval, x) if !isNoval(x) => VNum(0.0); case _ => start }

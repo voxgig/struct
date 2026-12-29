@@ -328,7 +328,9 @@ class Struct
             return self::T_scalar | self::T_number | self::T_integer;
         }
         if (is_float($value)) {
-            return self::T_scalar | self::T_number | self::T_decimal;
+            // The JSON reader gives a whole number past an int as a float.
+            $whole = 2 ** 63 <= abs($value) && is_finite($value);
+            return self::T_scalar | self::T_number | ($whole ? self::T_integer : self::T_decimal);
         }
         if (is_string($value)) {
             return self::T_scalar | self::T_string;
@@ -867,8 +869,13 @@ class Struct
 
         if (is_string($val)) {
             return strlen($val);
-        } elseif (is_numeric($val)) {
-            return (int) floor((float) $val);
+        } elseif (is_int($val)) {
+            return $val;
+        } elseif (is_float($val)) {
+            if (is_nan($val)) {
+                return 0;
+            }
+            return abs($val) < 2 ** 63 ? (int) floor($val) : (0 < $val ? PHP_INT_MAX : PHP_INT_MIN);
         } elseif (is_bool($val)) {
             return $val ? 1 : 0;
         } else {
@@ -884,12 +891,9 @@ class Struct
      */
     public static function slice(mixed $val, ?int $start = null, ?int $end = null, ?bool $mutate = null): mixed
     {
-        if (is_numeric($val)) {
-            $start = $start ?? PHP_INT_MIN;
-            $end = ($end ?? PHP_INT_MAX) - 1;
-            $result = min(max((float) $val, $start), $end);
-            // Return integer if the original value was an integer
-            return is_int($val) ? (int) $result : $result;
+        if (is_int($val) || is_float($val)) {
+            $low = $start === null ? $val : max($val, $start);
+            return $end === null ? $low : min($low, $end - 1);
         }
 
         $vlen = self::size($val);

@@ -485,11 +485,7 @@ sub size {
         if (ismap($val))  { return _map_count($val) }
         return 0;
     }
-    if (looks_like_number($val) && "$val" !~ /[^0-9eE.+\-]/) {
-        # Number: floor.
-        my $n = 0 + $val;
-        return _floor($n);
-    }
+    return _floor($val) if _is_number_sv($val);
     return length($val);
 }
 
@@ -497,14 +493,11 @@ sub size {
 # When `mutate` is set, mutates the list in place.
 sub slice {
     my ($val, $start, $end, $mutate) = @_;
-    if (defined $val && !ref($val) && looks_like_number($val) && $val !~ /[^0-9eE.+\-]/ && $val ne '') {
+    if (_is_number_sv($val)) {
         # Number → clamp.
-        my $lo = (defined $start && looks_like_number($start)) ? 0 + $start : -2**52;
-        my $hi = (defined $end && looks_like_number($end)) ? (0 + $end) - 1 : 2**52;
-        my $v = 0 + $val;
-        $v = $lo if $v < $lo;
-        $v = $hi if $v > $hi;
-        return $v;
+        $val = $start if defined $start && looks_like_number($start) && $val < $start;
+        $val = $end - 1 if defined $end && looks_like_number($end) && $val > $end - 1;
+        return $val;
     }
     my $vlen = size($val);
     if (defined $end && !defined $start) { $start = 0 }
@@ -583,10 +576,10 @@ sub typify {
     }
     # Scalar.
     if (_is_number_sv($value)) {
-        if ($value =~ /[.eE]/ || (int($value) != $value)) {
-            return T_scalar | T_number | T_decimal;
-        }
-        return T_scalar | T_number | T_integer;
+        return T_noval if $value != $value;
+        # $value - $value is 0 only when $value is finite.
+        my $whole = 0 == $value - $value && $value == _floor($value);
+        return T_scalar | T_number | ($whole ? T_integer : T_decimal);
     }
     return T_scalar | T_string;
 }

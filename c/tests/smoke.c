@@ -404,6 +404,20 @@ static void number_checks(void) {
     free(key);
     voxgig_release(keys[i].num);
   }
+
+  const char* queries[] = {
+      "{\"id\":9007199254740993}",
+      "{\"id\":{\"`$GT`\":9007199254740992}}",
+      "{\"id\":[\"`$RANGE`\",{\"gt\":9007199254740992}]}",
+  };
+  for (size_t i = 0; i < sizeof(queries) / sizeof(queries[0]); i++) {
+    voxgig_value* found = hold(
+        voxgig_select(J("[{\"id\":9007199254740992},{\"id\":9007199254740993}]"), J(queries[i])));
+    CHECK(1 == voxgig_size(found) &&
+              9007199254740993LL == voxgig_as_int(voxgig_map_get(
+                                        voxgig_as_map(voxgig_as_list(found)->items[0]), "id")),
+          queries[i]);
+  }
 }
 
 /* $FORMAT name applied to one value, which it takes. */

@@ -432,9 +432,10 @@ namespace Voxgig.Struct
                 Dictionary<string, object?> d => d.Count,
                 string s => s.Length,
                 int i => i,
-                long lg => (int)lg,
-                double d => (int)Math.Floor(d),
-                float f => (int)Math.Floor(f),
+                long lg => (int)Math.Clamp(lg, int.MinValue, int.MaxValue),
+                double.NaN or float.NaN => 0,
+                double d => (int)Math.Clamp(Math.Floor(d), int.MinValue, int.MaxValue),
+                float f => (int)Math.Clamp(Math.Floor((double)f), int.MinValue, int.MaxValue),
                 bool b => b ? 1 : 0,
                 _ => 0,
             };
@@ -444,12 +445,18 @@ namespace Voxgig.Struct
         // For numbers: clamp between start (inclusive) and end (exclusive).
         public static object? Slice(object? val, int? start = null, int? end = null, bool mutate = false)
         {
-            if (val is int or long or double or float)
+            if (val is int or long)
             {
-                long lv = Convert.ToInt64(val, CultureInfo.InvariantCulture);
-                long lo = start ?? long.MinValue;
-                long hi = end.HasValue ? (long)end.Value - 1 : long.MaxValue;
-                return Math.Min(Math.Max(lv, lo), hi);
+                long n = Convert.ToInt64(val, CultureInfo.InvariantCulture);
+                return Math.Min(Math.Max(n, start ?? long.MinValue), end - 1L ?? long.MaxValue);
+            }
+
+            if (val is double or float)
+            {
+                double d = Convert.ToDouble(val, CultureInfo.InvariantCulture);
+                d = Math.Max(d, start ?? double.NegativeInfinity);
+                d = Math.Min(d, end - 1.0 ?? double.PositiveInfinity);
+                return Math.Floor(d) == d && Math.Abs(d) < 9007199254740992 ? (long)d : (object)d;
             }
 
             int vlen = Size(val);
@@ -3461,12 +3468,26 @@ namespace Voxgig.Struct
             object? max = Lookup(bound, "max");
             object? gt = Lookup(bound, "gt");
             object? lt = Lookup(bound, "lt");
-            double v = _BoundNum(val);
 
-            return (ReferenceEquals(min, NONE) || _BoundNum(min) <= v) &&
-                (ReferenceEquals(max, NONE) || v <= _BoundNum(max)) &&
-                (ReferenceEquals(gt, NONE) || _BoundNum(gt) < v) &&
-                (ReferenceEquals(lt, NONE) || v < _BoundNum(lt));
+            return (ReferenceEquals(min, NONE) || _NumOrder(min, val) <= 0) &&
+                (ReferenceEquals(max, NONE) || _NumOrder(val, max) <= 0) &&
+                (ReferenceEquals(gt, NONE) || _NumOrder(gt, val) < 0) &&
+                (ReferenceEquals(lt, NONE) || _NumOrder(val, lt) < 0);
+        }
+
+        // -1, 0 or 1 as a is below, at or above b, NaN where one is no number. A double may hold
+        // two longs as one, so they compare as longs.
+        private static double _NumOrder(object? a, object? b)
+        {
+            if (a is int or long && b is int or long)
+            {
+                long n = Convert.ToInt64(a, CultureInfo.InvariantCulture);
+                return n.CompareTo(Convert.ToInt64(b, CultureInfo.InvariantCulture));
+            }
+
+            double x = _BoundNum(a);
+            double y = _BoundNum(b);
+            return x < y ? -1 : x > y ? 1 : x == y ? 0 : double.NaN;
         }
 
         // Typify flags a type it does not know as any, number included: NaN puts it out of range.
@@ -3960,9 +3981,10 @@ namespace Voxgig.Struct
             }
             else if (exact)
             {
-                // TS getprop answers NONE for an absent key and a null alike.
+                // TS getprop answers NONE for an absent key and a null alike. Numbers compare by
+                // value, so an int equals a parsed 3 of any type.
                 object? cExact = cKeyExists && cval != null ? cval : NONE;
-                if (!Equals(cExact, pval))
+                if (!_DeepEqual(cExact, pval) && !Equals(cExact, pval))
                 {
                     string pathmsg = 1 < Size(inj.Path)
                         ? "at field " + Pathify(inj.Path, 1) + S_VIZ
@@ -4246,8 +4268,7 @@ namespace Voxgig.Struct
 
             if (a is int or long or double or float && b is int or long or double or float)
             {
-                return Convert.ToDouble(a, CultureInfo.InvariantCulture) ==
-                    Convert.ToDouble(b, CultureInfo.InvariantCulture);
+                return 0 == _NumOrder(a, b);
             }
 
             if (a is string or bool)
@@ -4584,8 +4605,10 @@ namespace Voxgig.Struct
 
             // Text beside text compares as text, anything else as numbers. A null bound is 0.
             bool text = point is string && term is string;
-            double left = text ? string.CompareOrdinal((string?)point, (string?)term) : _JsNumber(point);
-            double right = text || term is null ? 0 : _JsNumber(term);
+            bool whole = point is int or long && term is int or long;
+            double left = text ? string.CompareOrdinal((string?)point, (string?)term)
+                : whole ? _NumOrder(point, term) : _JsNumber(point);
+            double right = text || whole || term is null ? 0 : _JsNumber(term);
 
             bool pass = refStr switch
             {

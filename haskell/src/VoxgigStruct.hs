@@ -710,9 +710,8 @@ clone v = case v of
 sliceM :: Value -> Value -> Value -> Bool -> IO Value
 sliceM v start stop mutate = case v of
   VNum n -> do
-    let lo = case start of VNum s -> s; _ -> -(1 / 0)
-        hi = case stop of VNum e -> e - 1; _ -> 1 / 0
-    return (VNum (max lo (min n hi)))
+    let low = case start of VNum s | n < s -> s; _ -> n
+    return (VNum (case stop of VNum e | e - 1 < low -> e - 1; _ -> low))
   _ | islist v || isStr v -> do
         vlen <- size v
         let start' = case (start, stop) of (VNoval, x) | not (isNoval x) -> VNum 0; _ -> start

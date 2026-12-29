@@ -391,12 +391,9 @@
   ([val start end mutate]
    (cond
      (and (number? val) (not (jbool? val)))
-     (let [lo start
+     (let [low (if (and (some? start) (< val start)) start val)
            hi (when (some? end) (dec (long end)))]
-       (cond
-         (and (some? hi) (> (double val) (double hi))) hi
-         (and (some? lo) (< (double val) (double lo))) lo
-         :else val))
+       (if (and (some? hi) (> low hi)) hi low))
 
      (or (islist val) (string? val))
      (let [vlen (size val)

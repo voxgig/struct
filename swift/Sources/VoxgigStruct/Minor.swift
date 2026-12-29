@@ -34,7 +34,10 @@ public func typify(_ v: Value) -> Int {
   case .null: return T_scalar | T_null
   case .bool: return T_scalar | T_boolean
   case .int: return T_scalar | T_number | T_integer
-  case .double: return T_scalar | T_number | T_decimal
+  case .double(let d):
+    if d.isNaN { return T_noval }
+    let whole = d.isFinite && d == d.rounded(.down)
+    return T_scalar | T_number | (whole ? T_integer : T_decimal)
   case .string: return T_scalar | T_string
   case .list: return T_node | T_list
   case .map, .sentinel: return T_node | T_map
@@ -91,14 +94,14 @@ public func slice(_ val: Value, _ start: Int? = nil, _ end: Int? = nil, mutate: 
   -> Value
 {
   // Numeric input: clamp.
-  if val.isInt || val.isDouble {
-    let nv: Double = val.asDouble ?? 0
-    let lo = start.map(Double.init) ?? -Double.greatestFiniteMagnitude
-    let hi = end.map { Double($0) - 1 } ?? Double.greatestFiniteMagnitude
-    var v = nv
-    if v < lo { v = lo }
-    if v > hi { v = hi }
-    return val.isInt ? .int(Int64(v)) : .double(v)
+  if case .int(let n) = val {
+    let low = max(n, Int64(start ?? .min))
+    guard let end = end else { return .int(low) }
+    return .int(low < Int64(end) ? low : Int64(end) &- 1)
+  }
+  if case .double(let d) = val {
+    let low = start.map { max(d, Double($0)) } ?? d
+    return .double(end.map { min(low, Double($0) - 1) } ?? low)
   }
   let vlen = size(val)
   var s = start
@@ -184,6 +187,14 @@ func numtext(_ n: Value) -> String {
     return JSON.formatDouble(d)
   default: return ""
   }
+}
+
+// Whether two numbers stand in an order. A Double may hold two integers as
+// one, so they compare as integers. False where one is no number.
+func ordered(_ a: Value, _ b: Value, orEqual: Bool) -> Bool {
+  if case .int(let x) = a, case .int(let y) = b { return orEqual ? x <= y : x < y }
+  guard let x = a.asDouble, let y = b.asDouble else { return false }
+  return orEqual ? x <= y : x < y
 }
 
 // JavaScript's Number(v) over a scalar: NaN where it holds no number.

@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -97,6 +99,35 @@ class JsonifyNumberTest {
       Object spec = Map.of("n", List.of("`$FORMAT`", "number", "`id`"), "s", List.of("`$FORMAT`", "string", "`id`"));
       assertEquals(Map.of("n", num, "s", Struct.stringify(num)), Struct.transform(Map.of("id", num), spec));
     }
+  }
+
+  private static Map<String, Object> one(String key, Object val) {
+    return new LinkedHashMap<>(Map.of(key, val));
+  }
+
+  @Test
+  void neighbouringIdsStayApart() {
+    BigInteger big = new BigInteger("18446744073709551615");
+    Number[][] pairs = {
+        {9007199254740992L, 9007199254740993L},
+        {-9007199254740993L, -9007199254740992L},
+        {Long.MAX_VALUE, new BigInteger("9223372036854775808")},
+        {big, big.add(BigInteger.ONE)},
+    };
+    for (Number[] pair : pairs) {
+      List<Object> range = List.of("`$RANGE`", one("gt", pair[0]));
+      for (Object query : List.of(pair[1], one("`$GT`", pair[0]), range)) {
+        Object records = new ArrayList<>(List.of(one("id", pair[0]), one("id", pair[1])));
+        List<Object> found = Struct.select(records, one("id", query));
+        assertEquals(1, found.size(), query.toString());
+        assertEquals(pair[1], Struct.getprop(found.get(0), "id"));
+      }
+      assertEquals(pair[1], Struct.slice(pair[1], null, null));
+      List<Object> ids = new ArrayList<>(List.of(pair[0], pair[1]));
+      assertEquals(ids, Struct.validate(ids, List.of("`$UNIQUE`")));
+    }
+    assertEquals(1766995200000L, Struct.slice(1766995200000L, 0, null));
+    assertEquals(9.0, Struct.slice(9007199254740993L, 0, 10));
   }
 
   @Test

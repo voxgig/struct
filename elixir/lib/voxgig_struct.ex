@@ -704,7 +704,8 @@ defmodule Voxgig.Struct do
       ismap(v) -> length(map_pairs(v))
       is_binary(v) -> String.length(v)
       is_boolean(v) -> if v, do: 1, else: 0
-      is_number(v) -> trunc(Float.floor(v / 1))
+      is_integer(v) -> v
+      is_float(v) -> trunc(Float.floor(v))
       true -> 0
     end
   end
@@ -940,14 +941,8 @@ defmodule Voxgig.Struct do
   def slice(val, start \\ nil, stop \\ nil, mutate \\ false) do
     cond do
       is_number(val) and not is_boolean(val) ->
-        lo = if is_number(start), do: start, else: nil
-        hi = if is_number(stop), do: stop - 1, else: nil
-
-        cond do
-          hi != nil and val > hi -> hi
-          lo != nil and val < lo -> lo
-          true -> val
-        end
+        low = if is_number(start) and val < start, do: start, else: val
+        if is_number(stop) and low > stop - 1, do: stop - 1, else: low
 
       islist(val) or is_binary(val) ->
         slice_seq(val, start, stop, mutate)

@@ -413,11 +413,8 @@ dynamic clone([dynamic v]) {
 
 dynamic slice(dynamic val, [dynamic start, dynamic end, bool mutate = false]) {
   if (val is num) {
-    num? lo = start is num ? start : null;
-    num? hi = end is num ? (end - 1) : null;
-    if (hi != null && val > hi) return hi;
-    if (lo != null && val < lo) return lo;
-    return val;
+    num low = start is num && val < start ? start : val;
+    return end is num && low > end - 1 ? end - 1 : low;
   }
   if (val is List || val is String) {
     var vlen = size(val);

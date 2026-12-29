@@ -455,7 +455,7 @@ and slice ?(start = Noval) ?(stop = Noval) ?(mutate = false) v =
   | Num n ->
     let lo = (match start with Num s -> s | _ -> neg_infinity) in
     let hi = (match stop with Num e -> e -. 1.0 | _ -> infinity) in
-    Num (Float.max lo (Float.min n hi))
+    Num (Float.min (Float.max n lo) hi)
   | List _ | Str _ ->
     let vlen = size v in
     let start = (match start, stop with Noval, x when not (is_noval x) -> Num 0.0 | _ -> start) in

@@ -2067,6 +2067,17 @@ static bool _inlength(voxgig_injection* inj, voxgig_value* val, int64_t lo, int6
   return lo <= len && (-1 == hi || len <= hi);
 }
 
+/* -1, 0 or 1 as a is below, at or above b. A double may hold two integers as one, so
+   they compare as integers. */
+static int _numcmp(const voxgig_value* a, const voxgig_value* b) {
+  if (voxgig_is_int(a) && voxgig_is_int(b)) {
+    int64_t x = voxgig_as_int(a), y = voxgig_as_int(b);
+    return (x > y) - (x < y);
+  }
+  double x = voxgig_as_double(a), y = voxgig_as_double(b);
+  return (x > y) - (x < y);
+}
+
 /* A number within a valid $RANGE bound. */
 static bool _inrange(voxgig_value* bound, voxgig_value* val) {
   voxgig_map* bm = voxgig_as_map(bound);
@@ -2074,10 +2085,9 @@ static bool _inrange(voxgig_value* bound, voxgig_value* val) {
   voxgig_value* max = _given(voxgig_map_get(bm, "max"));
   voxgig_value* gt = _given(voxgig_map_get(bm, "gt"));
   voxgig_value* lt = _given(voxgig_map_get(bm, "lt"));
-  double v = voxgig_as_double(val);
 
-  return (!min || voxgig_as_double(min) <= v) && (!max || v <= voxgig_as_double(max)) &&
-         (!gt || voxgig_as_double(gt) < v) && (!lt || v < voxgig_as_double(lt));
+  return (!min || _numcmp(min, val) <= 0) && (!max || _numcmp(val, max) <= 0) &&
+         (!gt || _numcmp(gt, val) < 0) && (!lt || _numcmp(val, lt) < 0);
 }
 
 /* A $LIKE pattern compiled by the in-tree engine in regex.c. NULL unless it
@@ -3420,6 +3430,8 @@ static voxgig_value* sel_CMP(voxgig_injection* inj, voxgig_value* val, const cha
   double left, right = 0;
   if (voxgig_is_string(point) && voxgig_is_string(term)) {
     left = js_strcmp(voxgig_as_string(point), voxgig_as_string(term));
+  } else if (voxgig_is_int(point) && voxgig_is_int(term)) {
+    left = _numcmp(point, term);
   } else {
     left = js_to_number(point);
     if (!voxgig_is_undef(term) && !voxgig_is_null(term))

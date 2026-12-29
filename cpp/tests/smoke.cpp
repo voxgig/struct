@@ -477,6 +477,14 @@ int main() {
   const Value ids = jt({keys[0].first, Value(static_cast<int64_t>(9007199254740992LL))});
   CHECK(jsonify(expand(condense(ids)), 0) == "[9007199254740993,9007199254740992]");
 
+  const Value low = getprop(ids, 1), high = getprop(ids, 0);
+  for (const Value& query : {high, jm({"`$GT`", low}), jt({"`$RANGE`", jm({"gt", low})})}) {
+    const auto found = select(jt({jm({"id", low}), jm({"id", high})}), jm({"id", query}));
+    CHECK(1 == found.size() && getprop(found[0], "id") == high);
+  }
+  CHECK(slice(high) == high);
+  CHECK(size(validate(ids, jt({"`$UNIQUE`"}))) == 2);
+
   // A backtick and 8,000 digits is no injection, and is read in one pass. Other
   // ports take 64,000: std::regex recurses once per character, and at that
   // length overflows the stack in R_INJECTION_PARTIAL and R_META_PATH.

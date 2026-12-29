@@ -47,7 +47,11 @@
     and Clojure write all the digits of a float from 2^53 on, where
     JavaScript ends them in zeros: 2^60 is `1152921504606846976` there and
     `1152921504606847000` in JavaScript. An integer type a host has beside
-    its float keeps its own digits.
+    its float keeps its own digits, and two of its numbers compare by them:
+    2^53 + 1 is another number than 2^53 there, and the same one in
+    JavaScript.
+  - `size` returns an `int` in Java, Kotlin and C#, so the size of a number
+    past its end is that end.
   - `$COPY` of a null in the single-null ports (Elixir and boru at least):
     `transform([null,1], ['$COPY','$COPY'])` loses the null that TypeScript
     keeps.
@@ -61,8 +65,7 @@
     top-level `$NOF`, `$ALL`, `$LEN` or `$RANGE` with a spec reports the spec
     where TypeScript reports the type. A field behaves the same everywhere.
   - Bounds and numbers in messages: Python and Ruby print a `2.0` bound as
-    `2.0` where TypeScript prints `2`; C types every double as a decimal, so
-    data `1e3` is "decimal: 1000" there. NaN and Infinity, which JSON cannot
+    `2.0` where TypeScript prints `2`. NaN and Infinity, which JSON cannot
     hold, read as no value in TypeScript, while Lua, Java and Kotlin report
     NaN as nil and take Infinity as a number.
   - `size` of a string counts UTF-16 units in TypeScript, JavaScript and
@@ -82,6 +85,8 @@
     a `select` query or an `$IF` condition that gives `1.0` refuses data `1`,
     and the other way round. Clojure does the same when a caller hands it a
     Double beside a Long. `$UNIQUE` counts the two as equal in every port.
+    PHP's JSON reader gives a whole number past 64 bits as a float, which is
+    typed as the integer it is.
   - A `$LIKE` or `$MATCH` pattern an engine cannot read is an invalid pattern
     only where the engine refuses it. The in-tree engines refuse few: in
     OCaml, Haskell and Lean an unclosed `(` or `[` runs to the end and a stray

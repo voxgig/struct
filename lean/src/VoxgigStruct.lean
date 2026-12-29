@@ -1257,10 +1257,9 @@ partial def slice (v : Value) (start : Value := .noval) (stop : Value := .noval)
     (mutate : Bool := false) : SIO Value := do
   match v with
   | .num n =>
-    let lo : Float := match start with | .num s => s | _ => -(1.0 / 0.0)
-    let hi : Float := match stop with | .num e => e - 1.0 | _ => 1.0 / 0.0
-    let x := if n < hi then n else hi
-    return .num (if lo > x then lo else x)
+    let low : Float := match start with | .num s => if n < s then s else n | _ => n
+    let out : Float := match stop with | .num e => if e - 1.0 < low then e - 1.0 else low | _ => low
+    return .num out
   | .list _ | .str _ => do
     let vlen ← size v
     let start := match start with

@@ -727,9 +727,10 @@ object Struct {
         var end = if (endObj is Number) floor(endObj.toDouble()).toInt() else null
 
         if (value is Number) {
-            val min = start ?: Int.MIN_VALUE
-            val max = (end ?: Int.MAX_VALUE) - 1
-            return value.toDouble().coerceIn(min.toDouble(), max.toDouble())
+            val d = value.toDouble()
+            val low = start?.let { Math.max(d, it.toDouble()) } ?: d
+            val clamped = end?.let { Math.min(low, it - 1.0) } ?: low
+            return if (clamped == d && isint(value)) value else clamped
         }
 
         val vlen = size(value)
@@ -2691,7 +2692,7 @@ object Struct {
             } else if (islike) {
                 reTest(like!!, cval as String)
             } else {
-                _inrange(bound, (cval as Number).toDouble())
+                _inrange(bound, cval as Number)
             }
 
         if (!inbound) {
@@ -2775,17 +2776,17 @@ object Struct {
     // A number within a valid $RANGE bound.
     private fun _inrange(
         bound: Any?,
-        value: Double,
+        value: Number,
     ): Boolean {
-        val min = lookup(bound, "min")
-        val max = lookup(bound, "max")
-        val gt = lookup(bound, "gt")
-        val lt = lookup(bound, "lt")
+        fun against(
+            name: String,
+            absent: Int,
+        ): Int {
+            val limit = lookup(bound, name)
+            return if (UNDEF === limit) absent else numcmp(value, limit as Number)
+        }
 
-        return (UNDEF === min || (min as Number).toDouble() <= value) &&
-            (UNDEF === max || value <= (max as Number).toDouble()) &&
-            (UNDEF === gt || (gt as Number).toDouble() < value) &&
-            (UNDEF === lt || value < (lt as Number).toDouble())
+        return 0 <= against("min", 0) && against("max", 0) <= 0 && 0 < against("gt", 1) && against("lt", -1) < 0
     }
 
     // Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
@@ -3152,18 +3153,33 @@ object Struct {
         return if (null == prior) inj.dparent else lookup(prior.dparent, prior.key)
     }
 
+    // -1, 0 or 1 as a is below, at or above b. Two integers that a double holds as one are told
+    // apart by their own digits.
+    private fun numcmp(
+        a: Number,
+        b: Number,
+    ): Int {
+        val x = a.toDouble()
+        val y = b.toDouble()
+        if (x != y) return if (x < y) -1 else 1
+        if (Math.abs(x) < 1e15 || !isint(a) || !isint(b)) return 0
+        return BigInteger(a.toString()).compareTo(BigInteger(b.toString()))
+    }
+
+    private fun isint(n: Number): Boolean = n is Long || n is Int || n is BigInteger
+
     // JSON equality: numbers by value, lists in order, maps by key in any order.
     private fun _deepequal(
         a: Any?,
         b: Any?,
     ): Boolean {
         // TS ===: identity, or value equality for numbers, strings and booleans.
-        if (a === b || (a is Number && b is Number && a.toDouble() == b.toDouble()) || ((a is String || a is Boolean) && a == b)) {
-            return true
-        }
+        if (a === b || ((a is String || a is Boolean) && a == b)) return true
 
         val atype = typify(a)
-        if (atype != typify(b) || 0 == ((T_LIST or T_MAP) and atype)) return false
+        val btype = typify(b)
+        if (0 != (T_NUMBER and atype and btype)) return 0 == numcmp(a as Number, b as Number)
+        if (atype != btype || 0 == ((T_LIST or T_MAP) and atype)) return false
 
         val akeys = keysof(a)
         val bkeys = keysof(b)
@@ -3401,7 +3417,7 @@ object Struct {
                 }
             } else if (exact) {
                 // TS !==: numbers compare by value, so a Long tag equals a Double literal.
-                if (cval != pval && !(cval is Number && pval is Number && cval.toDouble() == pval.toDouble())) {
+                if (cval != pval && !_deepequal(cval, pval)) {
                     val pathmsg = if (size(inj.path) > 1) "at field " + pathify(inj.path, 1) + ": " else ""
                     inj.errs.add("Value " + pathmsg + jsString(cval) + " should equal " + jsString(pval) + ".")
                 }
@@ -3628,6 +3644,8 @@ object Struct {
             val (a, b) =
                 if (point is String && term is String) {
                     Pair(point.compareTo(term).toDouble(), 0.0)
+                } else if (0 != (T_NUMBER and typify(point) and typify(term))) {
+                    Pair(numcmp(point as Number, term as Number).toDouble(), 0.0)
                 } else {
                     Pair(jsNumber(point), if (term == null) 0.0 else jsNumber(term))
                 }

@@ -2093,6 +2093,42 @@ public class StructTests
     }
 
     [Fact]
+    public void NeighbouringIdsStayApart()
+    {
+        const long low = 9007199254740992L;
+        const long high = 9007199254740993L;
+        object[] queries =
+        [
+            high,
+            StructUtils.Jm("`$GT`", low),
+            StructUtils.Jt("`$RANGE`", StructUtils.Jm("gt", low)),
+        ];
+        foreach (var query in queries)
+        {
+            var records = StructUtils.Jt(StructUtils.Jm("id", low), StructUtils.Jm("id", high));
+            var found = StructUtils.Select(records, StructUtils.Jm("id", query));
+            Assert.Equal(high, StructUtils.GetProp(Assert.Single(found), "id"));
+        }
+
+        Assert.Null(Record.Exception(() => StructUtils.Validate(StructUtils.Jt(low, high), StructUtils.Jt("`$UNIQUE`"))));
+        object[] threes = [3, 3L, 3.0, 3f];
+        foreach (var data in threes)
+        {
+            foreach (var query in threes)
+            {
+                Assert.Single(StructUtils.Select(StructUtils.Jt(StructUtils.Jm("n", data)), StructUtils.Jm("n", query)));
+            }
+        }
+
+        Assert.Equal(high, StructUtils.Slice(high));
+        Assert.Equal(9L, StructUtils.Slice(high, 0, 10));
+        Assert.Equal(5L, StructUtils.Slice(5.0));
+        Assert.Equal(1e19, StructUtils.Slice(1e19, 0));
+        Assert.Equal(int.MaxValue, StructUtils.Size(3000000000L));
+        Assert.Equal(int.MinValue, StructUtils.Size(-1e19));
+    }
+
+    [Fact]
     public void CondenseInvalidKeyMutationsStayNoOps()
     {
         var cond = StructUtils.Condense(StructUtils.Jm("a", 1));

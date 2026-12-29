@@ -67,8 +67,30 @@ final class NumberTextTests: XCTestCase {
       XCTAssertEqual(want, strkey(key))
     }
     XCTAssertEqual("a.10000000000000000000.-3", pathify(.list(VList([.string("a"), .double(1e19), .double(-2.5)]))))
+    XCTAssertEqual(T_scalar | T_number | T_integer, typify(.double(1e19)))
+    XCTAssertEqual(T_noval, typify(.double(.nan)))
     XCTAssertEqual(Int.max, size(.double(1e19)))
     XCTAssertEqual(Int.min, size(.double(-1e19)))
+  }
+
+  func testNeighbouringIdsStayApart() {
+    let low = Value.int(9_007_199_254_740_992)
+    let high = Value.int(9_007_199_254_740_993)
+    let queries: [Value] = [
+      high,
+      .map(VMap([("`$GT`", low)])),
+      .list(VList([.string("`$RANGE`"), .map(VMap([("gt", low)]))])),
+    ]
+    for query in queries {
+      let records = Value.list(VList([.map(VMap([("id", low)])), .map(VMap([("id", high)]))]))
+      let found = select(records, .map(VMap([("id", query)])))
+      XCTAssertEqual(1, size(found), stringify(query))
+      XCTAssertEqual(high, getpath(found, .string("0.id")))
+    }
+    XCTAssertNoThrow(try validate(.list(VList([low, high])), .list(VList([.string("`$UNIQUE`")]))))
+    XCTAssertEqual(high, slice(high))
+    XCTAssertEqual(.int(.max), slice(.int(.max), 0))
+    XCTAssertEqual(.int(9), slice(high, 0, 10))
   }
 
   // Whatever the notation, the text must read back as the same double.
