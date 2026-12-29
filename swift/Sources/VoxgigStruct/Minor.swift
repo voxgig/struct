@@ -97,7 +97,7 @@ public func slice(_ val: Value, _ start: Int? = nil, _ end: Int? = nil, mutate: 
   if case .int(let n) = val {
     let low = max(n, Int64(start ?? .min))
     guard let end = end else { return .int(low) }
-    return .int(low < Int64(end) ? low : Int64(end) &- 1)
+    return .int(low < Int64(end) ? low : max(Int64(end), .min + 1) - 1)
   }
   if case .double(let d) = val {
     let low = start.map { max(d, Double($0)) } ?? d

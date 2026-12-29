@@ -819,15 +819,15 @@ public class Struct {
   }
 
   public static Object slice(Object val, Object startObj, Object endObj) {
-    Integer start = (startObj instanceof Number) ? (int) Math.floor(((Number) startObj).doubleValue()) : null;
-    Integer end = (endObj instanceof Number) ? (int) Math.floor(((Number) endObj).doubleValue()) : null;
-
     if (val instanceof Number n) {
       double d = n.doubleValue();
-      double low = start == null ? d : Math.max(d, start);
-      double clamped = end == null ? low : Math.min(low, end - 1);
+      double low = startObj instanceof Number from ? Math.max(d, from.doubleValue()) : d;
+      double clamped = endObj instanceof Number to ? Math.min(low, to.doubleValue() - 1) : low;
       return clamped == d && isint(n) ? val : (Object) clamped;
     }
+
+    Integer start = (startObj instanceof Number) ? (int) Math.floor(((Number) startObj).doubleValue()) : null;
+    Integer end = (endObj instanceof Number) ? (int) Math.floor(((Number) endObj).doubleValue()) : null;
 
     int vlen = size(val);
     if (end != null && start == null) {
@@ -1168,6 +1168,9 @@ public class Struct {
     double d = n.doubleValue();
     if (Double.isInfinite(d)) {
       return 0 < d ? "Infinity" : "-Infinity";
+    }
+    if (n instanceof BigDecimal b) {
+      return b.setScale(0, RoundingMode.FLOOR).toString();
     }
     return Math.floor(d) == d ? numstr(n) : numstr(Math.floor(d));
   }

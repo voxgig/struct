@@ -690,6 +690,9 @@ describe("struct", function()
     }, function(vin)
       return slice(vin.val, vin.start, vin["end"])
     end)
+    if math.mininteger then
+      assert.equal(math.mininteger, slice(0, nil, math.mininteger))
+    end
   end)
 
   test("minor-pad", function()

@@ -418,6 +418,13 @@ static void number_checks(void) {
                                         voxgig_as_map(voxgig_as_list(found)->items[0]), "id")),
           queries[i]);
   }
+
+  voxgig_value* least = hold(voxgig_new_int(INT64_MIN));
+  voxgig_value* sliced = hold(voxgig_slice(hold(voxgig_new_int(0)), NULL, least, false));
+  CHECK(INT64_MIN == voxgig_as_int(sliced), "slice(0, , INT64_MIN)");
+  voxgig_value* id = hold(voxgig_new_int(9007199254740993LL));
+  sliced = hold(voxgig_slice(id, NULL, hold(voxgig_new_double(1e19)), false));
+  CHECK(9007199254740993LL == voxgig_as_int(sliced), "slice(9007199254740993, , 1e19)");
 }
 
 /* $FORMAT name applied to one value, which it takes. */

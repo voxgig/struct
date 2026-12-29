@@ -723,15 +723,15 @@ object Struct {
         startObj: Any?,
         endObj: Any?,
     ): Any? {
-        var start = if (startObj is Number) floor(startObj.toDouble()).toInt() else null
-        var end = if (endObj is Number) floor(endObj.toDouble()).toInt() else null
-
         if (value is Number) {
             val d = value.toDouble()
-            val low = start?.let { Math.max(d, it.toDouble()) } ?: d
-            val clamped = end?.let { Math.min(low, it - 1.0) } ?: low
+            val low = if (startObj is Number) Math.max(d, startObj.toDouble()) else d
+            val clamped = if (endObj is Number) Math.min(low, endObj.toDouble() - 1) else low
             return if (clamped == d && isint(value)) value else clamped
         }
+
+        var start = if (startObj is Number) floor(startObj.toDouble()).toInt() else null
+        var end = if (endObj is Number) floor(endObj.toDouble()).toInt() else null
 
         val vlen = size(value)
         if (end != null && start == null) start = 0
@@ -1054,6 +1054,7 @@ object Struct {
     private fun floorstr(n: Number): String {
         val d = n.toDouble()
         if (d.isInfinite()) return if (0 < d) "Infinity" else "-Infinity"
+        if (n is BigDecimal) return n.setScale(0, RoundingMode.FLOOR).toString()
         return if (floor(d) == d) numstr(n) else numstr(floor(d))
     }
 

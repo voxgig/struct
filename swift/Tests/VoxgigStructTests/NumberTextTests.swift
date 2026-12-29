@@ -92,6 +92,7 @@ final class NumberTextTests: XCTestCase {
     XCTAssertEqual(high, slice(high))
     XCTAssertEqual(.int(.max), slice(.int(.max), 0))
     XCTAssertEqual(.int(9), slice(high, 0, 10))
+    XCTAssertEqual(.int(.min), slice(.int(0), nil, .min))
   }
 
   // Whatever the notation, the text must read back as the same double.

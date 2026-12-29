@@ -74,6 +74,8 @@ class JsonifyNumberTest {
                 Triple(9007199254740993L, "9007199254740993", "9007199254740993"),
                 Triple(Long.MIN_VALUE, "-9223372036854775808", "-9223372036854775808"),
                 Triple(BigInteger("18446744073709551615"), "18446744073709551615", "18446744073709551615"),
+                Triple(BigDecimal("1000000000000000.01"), "1000000000000000", "1000000000000000.01"),
+                Triple(BigDecimal("9007199254740993.5"), "9007199254740993", "9007199254740993.5"),
                 Triple(1e19, "10000000000000000000", "10000000000000000000"),
                 Triple(-1e19, "-10000000000000000000", "-10000000000000000000"),
                 Triple(1e21, "1e+21", "1e+21"),
@@ -124,6 +126,9 @@ class JsonifyNumberTest {
         }
         assertEquals(1766995200000L, Struct.slice(1766995200000L, 0, null))
         assertEquals(9.0, Struct.slice(9007199254740993L, 0, 10))
+        assertEquals(5000000000L, Struct.slice(5000000000L, 4000000000L, 10000000000L))
+        assertEquals(4000000000.0, Struct.slice(5, 4000000000L, null))
+        assertEquals(-2147483649.0, Struct.slice(0, null, Int.MIN_VALUE))
     }
 
     @Test

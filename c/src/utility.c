@@ -425,24 +425,24 @@ int64_t voxgig_size(const voxgig_value* v) {
 
 voxgig_value* voxgig_slice(voxgig_value* v, voxgig_value* start, voxgig_value* end, bool mutate) {
   if (voxgig_is_number(v)) {
-    bool low = voxgig_is_number(start);
-    bool high = voxgig_is_number(end);
-    int64_t s = voxgig_as_int(start);
-    int64_t e = voxgig_as_int(end) - 1;
-    if (voxgig_is_int(v)) {
+    if (voxgig_is_int(v) && !voxgig_is_double(start) && !voxgig_is_double(end)) {
       int64_t n = voxgig_as_int(v);
-      if (low && n < s)
-        n = s;
-      if (high && n > e)
-        n = e;
+      int64_t e = voxgig_as_int(end);
+      if (voxgig_is_int(start) && n < voxgig_as_int(start))
+        n = voxgig_as_int(start);
+      if (voxgig_is_int(end) && n >= e)
+        n = INT64_MIN < e ? e - 1 : e;
       return voxgig_new_int(n);
     }
     double d = voxgig_as_double(v);
-    if (low && d < (double)s)
-      d = (double)s;
-    if (high && d > (double)e)
-      d = (double)e;
-    return floor(d) == d && fabs(d) < 0x1p53 ? voxgig_new_int((int64_t)d) : voxgig_new_double(d);
+    double n = d;
+    if (voxgig_is_number(start) && n < voxgig_as_double(start))
+      n = voxgig_as_double(start);
+    if (voxgig_is_number(end) && n > voxgig_as_double(end) - 1)
+      n = voxgig_as_double(end) - 1;
+    if (n == d && voxgig_is_int(v))
+      return voxgig_new_int(voxgig_as_int(v));
+    return floor(n) == n && fabs(n) < 0x1p53 ? voxgig_new_int((int64_t)n) : voxgig_new_double(n);
   }
 
   int64_t vlen = voxgig_size(v);

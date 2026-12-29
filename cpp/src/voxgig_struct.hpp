@@ -527,14 +527,21 @@ inline Value filter(const Value& v, const ItemCheck& check) {
 inline Value slice(const Value& val, const Value& start_v, const Value& end_v) {
   // Number case: bound between start and end-1.
   if (val.is_number()) {
-    const auto clamp = [&](auto n) {
-      if (start_v.is_number())
-        n = std::max(n, static_cast<decltype(n)>(start_v.as_int()));
-      if (end_v.is_number())
-        n = std::min(n, static_cast<decltype(n)>(end_v.as_int() - 1));
+    if (val.is_int() && !start_v.is_double() && !end_v.is_double()) {
+      int64_t n = val.as_int();
+      if (start_v.is_int())
+        n = std::max(n, start_v.as_int());
+      if (end_v.is_int())
+        n = std::min(n, std::max<int64_t>(end_v.as_int(), INT64_MIN + 1) - 1);
       return Value(n);
-    };
-    return val.is_int() ? clamp(val.as_int()) : clamp(val.as_double());
+    }
+    const double d = val.as_double();
+    const double low = start_v.is_number() ? std::max(d, start_v.as_double()) : d;
+    const double n = end_v.is_number() ? std::min(low, end_v.as_double() - 1) : low;
+    if (n == d)
+      return val;
+    const bool whole = val.is_int() && std::floor(n) == n && std::fabs(n) < 0x1p53;
+    return whole ? Value(static_cast<int64_t>(n)) : Value(n);
   }
 
   int vlen = static_cast<int>(size(val));

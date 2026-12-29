@@ -657,13 +657,16 @@
           (fn []
             [["a long keeps its digits" (= "9007199254740993" (s/strkey 9007199254740993))]
              ["2^64 - 1" (= "18446744073709551615" (s/strkey 18446744073709551615N))]
+             ["a decimal's whole part" (= "9007199254740993" (s/strkey 9007199254740993.5M))]
              ["1e19" (= "10000000000000000000" (s/strkey 1e19))]
              ["-1e19" (= "-10000000000000000000" (s/strkey -1e19))]
              ["-0.0" (= "0" (s/strkey -0.0))]
              ["NaN is no key" (= "" (s/strkey Double/NaN))]
              ["Infinity" (= "Infinity" (s/strkey Double/POSITIVE_INFINITY))]
              ["a path" (= "a.18446744073709551615.-3" (s/pathify (olist "a" 18446744073709551615N -2.5)))]
-             ["the size of 1e19" (== 1e19 (s/size 1e19))]]))
+             ["the size of 1e19" (== 1e19 (s/size 1e19))]
+             ["a slice below 1e19" (== 5 (s/slice 5 nil 1e19))]
+             ["a slice below the smallest long" (== -9223372036854775809N (s/slice 0 nil Long/MIN_VALUE))]]))
   (checks "a-double-is-the-whole-number-it-holds"
           (fn []
             (let [ids #(count (s/select (olist (omap "id" %1)) (omap "id" %2)))

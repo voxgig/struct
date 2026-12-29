@@ -288,6 +288,7 @@ void runAll(o.RunPack pack, dynamic spec) {
           s.jsonify(s.expand(s.condense([9007199254740992, 9007199254740993, 5, 5.0])), {'indent': 0}) ==
               '[9007199254740992,9007199254740993,5,5]'
         ],
+        ['slice', s.slice(0, null, -9223372036854775808) == -9223372036854775808],
       ]);
   rs('minor.getelem', mg('getelem'), arg1((vin) {
     final alt = vget(vin, 'alt');

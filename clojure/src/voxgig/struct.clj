@@ -243,6 +243,7 @@
                      (cond
                        (Double/isNaN d) S-MT
                        (Double/isInfinite d) (if (pos? d) "Infinity" "-Infinity")
+                       (decimal? key) (str (.setScale ^BigDecimal key 0 java.math.RoundingMode/FLOOR))
                        :else (num->json d)))
      :else S-MT)))
 
@@ -395,7 +396,7 @@
    (cond
      (and (number? val) (not (jbool? val)))
      (let [low (if (and (some? start) (< val start)) start val)
-           hi (when (some? end) (dec (long end)))]
+           hi (when (some? end) (-' end 1))]
        (if (and (some? hi) (> low hi)) hi low))
 
      (or (islist val) (string? val))

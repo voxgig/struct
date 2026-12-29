@@ -483,6 +483,9 @@ int main() {
     CHECK(1 == found.size() && getprop(found[0], "id") == high);
   }
   CHECK(slice(high) == high);
+  const Value least(static_cast<int64_t>(INT64_MIN));
+  CHECK(slice(low, Value::undef(), least) == least);
+  CHECK(slice(high, Value(0), Value(1e19)) == high);
   CHECK(size(validate(ids, jt({"`$UNIQUE`"}))) == 2);
 
   // A backtick and 8,000 digits is no injection, and is read in one pass. Other
