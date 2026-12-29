@@ -32,6 +32,7 @@ make smoke       # just the smoke test
 make regex       # just the regex engine's own checks
 make corpus      # just the corpus driver
 make sanitize    # build + run with ASan + UBSan; fails on a leak on Linux
+make threads     # threads side by side with ThreadSanitizer; part of sanitize
 make check_leak  # build + run under valgrind; fails on a leak
 ```
 
@@ -91,6 +92,9 @@ explicitly reference-counted:
 
 `voxgig_list` and `voxgig_map` are reference-stable containers — mutation on
 one alias is visible through every alias.
+
+Threads may call the library side by side, each with values of its own. The
+count of a value isn't atomic, so use a value on one thread at a time.
 
 
 ## Function reference
@@ -734,7 +738,8 @@ make build      # compile the library alone
 make test       # the smoke and regex tests, the shared corpus, the client test
 make smoke      # the API smoke test
 make regex      # the regex engine's own checks
-make sanitize   # corpus driver with ASan + UBSan
+make sanitize   # make threads, then the corpus driver with ASan + UBSan
+make threads    # threads side by side with ThreadSanitizer
 make check_leak # corpus driver under valgrind
 make lint       # clang-format --dry-run + clang-tidy
 make format     # apply clang-format in place

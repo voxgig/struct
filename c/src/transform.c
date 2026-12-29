@@ -2993,17 +2993,13 @@ static const char* const VALIDATE_NAMES[] = {"$TOP",  "$SPEC", "$BT",     "$DS",
                                              "$ANNO", "$REF",  "$FORMAT", "$APPLY", "$OPEN"};
 
 static voxgig_regex* R_INJECTION_FULL_re(void) {
-  static voxgig_regex* re = NULL;
-  if (!re)
-    re = voxgig_re_compile("^`(\\$[A-Z]+|[^`]*)[0-9]*`$");
-  return re;
+  static _Atomic(voxgig_regex*) re = NULL;
+  return voxgig_regex_once(&re, "^`(\\$[A-Z]+|[^`]*)[0-9]*`$");
 }
 
 static voxgig_regex* R_CHECKER_NAME_re(void) {
-  static voxgig_regex* re = NULL;
-  if (!re)
-    re = voxgig_re_compile("^\\$[A-Z]+$");
-  return re;
+  static _Atomic(voxgig_regex*) re = NULL;
+  return voxgig_regex_once(&re, "^\\$[A-Z]+$");
 }
 
 static char* _upper(const char* s) {

@@ -42,7 +42,7 @@ $(OMNI_OBJ_DIR)/%.o: $(OMNI_DIR)/c/src/%.c
 # and failed outright with no checkout. Say the default explicitly.
 .DEFAULT_GOAL := build
 
-.PHONY: build smoke regex test bench corpus client check_leak sanitize lint tidy format format-check clean reset inspect publish omni-check
+.PHONY: build smoke regex test bench corpus client check_leak sanitize threads lint tidy format format-check clean reset inspect publish omni-check
 
 # Fail with the reason rather than a page of "omni.h: No such file".
 omni-check:
@@ -81,7 +81,12 @@ bench:
 check_leak: corpus
 	valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./corpus.out
 
-sanitize: omni-check $(OMNI_OBJS)
+# ThreadSanitizer stops at once where the system places memory at random addresses.
+threads:
+	$(CC) tests/threads_test.c $(C_SOURCES) $(CFLAGS_COMMON) -fsanitize=thread -pthread -g -I ./src $(EXTRA_INC) -o threads.out $(LDLIBS)
+	$(shell command -v setarch >/dev/null 2>&1 && echo "setarch -R") ./threads.out
+
+sanitize: threads omni-check $(OMNI_OBJS)
 	$(CC) tests/struct_corpus_test.c $(C_SOURCES) $(OMNI_OBJS) $(CFLAGS_COMMON) -fsanitize=address,undefined -g -I ./src $(OMNI_INC) $(EXTRA_INC) -o sanitize.out $(LDLIBS) && ./sanitize.out
 
 # Code quality: clang-tidy (static analysis) + clang-format check.
@@ -98,7 +103,7 @@ format-check:
 	clang-format --dry-run --Werror $(ALL_SOURCES)
 
 clean:
-	rm -rf smoke.out regex.out corpus.out client.out sanitize.out corpus-scoreboard.json $(OMNI_OBJ_DIR)
+	rm -rf smoke.out regex.out corpus.out client.out sanitize.out threads.out corpus-scoreboard.json $(OMNI_OBJ_DIR)
 
 reset: clean
 

@@ -41,6 +41,12 @@ voxgig_regex* voxgig_regex_compile(const char* pattern, char** err);
 /* Free a compiled regex. */
 void voxgig_regex_free(voxgig_regex* re);
 
+#ifndef __cplusplus
+/* The pattern compiled into `held` at the first call, for every thread of the
+ * program. It stays until the program ends. */
+voxgig_regex* voxgig_regex_once(_Atomic(voxgig_regex*)* held, const char* pattern);
+#endif
+
 /* Find the first match in `input[0..ilen)`. On success returns true and (if
  * `caps` non-NULL) fills caps with up to `ncaps` capture pairs:
  *   caps[2*i+0] = start offset (inclusive)
