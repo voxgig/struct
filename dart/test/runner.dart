@@ -821,6 +821,21 @@ void runValidateLocal() {
     ];
   });
 
+  // JSON cannot say that two places hold one node.
+  checks('stringify-value-held-twice', () {
+    final item = m(['a', l([1])]);
+    final loop = m(['a', 1]);
+    s.setprop(loop, 'self', loop);
+    return [
+      [
+        'a node held twice',
+        s.stringify(m(['p', item, 'q', l([item, item])])) ==
+            '{p:{a:[1]},q:[{a:[1]},{a:[1]}]}'
+      ],
+      ['a node that holds itself', s.stringify(loop) == '__STRINGIFY_FAILED__'],
+    ];
+  });
+
   // A caller's own checker for a type name counts in a trial too.
   checks('validate-own-checker-in-a-trial', () {
     dynamic even(dynamic inj, dynamic val, dynamic ref, dynamic store) {

@@ -669,21 +669,15 @@ String jsonEncode(dynamic v, {bool sort = false, int? indent, String? func}) {
   return b.toString();
 }
 
+// Whether a value holds itself. One that is held twice does not.
 bool _hasCycle(dynamic v) {
-  // Identity set: O(1) membership. `add` returns false if already present,
-  // which is exactly the previous "seen before" test (same add-never-remove
-  // semantics as the old linear-scan list, but O(n) overall instead of O(n^2)).
-  var seen = Set<dynamic>.identity();
+  final path = Set<dynamic>.identity();
   bool go(dynamic v) {
-    if (v is List) {
-      if (!seen.add(v)) return true;
-      return v.any(go);
-    }
-    if (v is Map) {
-      if (!seen.add(v)) return true;
-      return v.values.any(go);
-    }
-    return false;
+    if (v is! List && v is! Map) return false;
+    if (!path.add(v)) return true;
+    final found = v is List ? v.any(go) : (v as Map).values.any(go);
+    path.remove(v);
+    return found;
   }
 
   return go(v);
