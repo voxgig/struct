@@ -1022,8 +1022,14 @@ class TestStruct(unittest.TestCase):
         # A caller's own checker for a type name counts in a trial too.
         errs = []
         for n in [2, 3]:
-            validate({'n': n}, {'n': ['`$NOF`', 1, '`$NUMBER`']}, {'extra': {'$NUMBER': even}, 'errs': errs})
-        self.assertEqual(errs, ['Expected field n to be exactly 1 of number, but found integer: 3.'])
+            validate(
+                {'n': n},
+                {'n': ['`$NOF`', 1, '`$NUMBER`']},
+                {'extra': {'$NUMBER': even}, 'errs': errs},
+            )
+        self.assertEqual(
+            errs, ['Expected field n to be exactly 1 of number, but found integer: 3.']
+        )
 
     def test_validate_null_kept(self):
         # A null the data holds is a value: a checker that accepts it keeps it,
