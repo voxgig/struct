@@ -437,6 +437,14 @@ describe("struct", function()
     runset(minorSpec.islist, islist)
   end)
 
+  test("minor-edge-islist", function()
+    -- A table whose keys do not start at 1 is outside the JSON corpus.
+    assert.is_false(islist({ [2] = "b" }))
+    assert.is_false(islist({ [0] = "a", [2] = "b" }))
+    assert.is_true(islist({ "a", "b" }))
+    assert.is_false(islist({ "a", [3] = "c" }))
+  end)
+
   test("minor-iskey", function()
     runsetflags(minorSpec.iskey, {
       null = false,
@@ -880,6 +888,67 @@ describe("struct", function()
   ----------------------------------------------------------
   -- Merge Tests
   ----------------------------------------------------------
+
+  test("walk-merge-inject-key-reads", function()
+    -- Plain tables: the corpus marks each of its maps, which reads no keys.
+    local width = 200
+    local function plain(value)
+      local map = { list = { 1, 2 }, sub = { x = 1 } }
+      for i = 1, width do
+        map["k" .. i] = value or "v" .. i
+      end
+      return map
+    end
+
+    local cases = {
+      walk = function()
+        walk(plain(), function(_, v)
+          return v
+        end)
+      end,
+      merge = function()
+        merge({ {}, plain(), plain("w") })
+      end,
+      ["merge to a depth"] = function()
+        merge({ {}, plain(), plain("w") }, 1)
+      end,
+      inject = function()
+        inject(plain("`a`"), { a = 1 })
+      end,
+      transform = function()
+        transform(plain(), plain("`$COPY`"))
+      end,
+      delete = function()
+        transform(plain(), plain("`$DELETE`"))
+      end,
+      validate = function()
+        validate(plain(), plain("`$STRING`"))
+      end,
+      ["validate defaults"] = function()
+        validate(plain(), plain())
+      end,
+      ["validate children"] = function()
+        validate({ in_ = plain() }, { in_ = { ["`$CHILD`"] = "`$ANY`" } })
+      end,
+    }
+
+    local real = pairs
+    for name, call in real(cases) do
+      local read = 0
+      rawset(_G, "pairs", function(t)
+        local step, state, first = real(t)
+        return function(at, key)
+          read = read + 1
+          return step(at, key)
+        end, state, first
+      end)
+      local ok, err = pcall(call)
+      rawset(_G, "pairs", real)
+
+      assert.is_true(ok, name .. ": " .. tostring(err))
+      assert.is_true(read < 60 * width, name .. ": " .. read .. " keys read")
+    end
+  end)
 
   test("merge-basic", function()
     local test = clone(mergeSpec.basic)
