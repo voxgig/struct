@@ -378,6 +378,15 @@ object Runner {
         stringify(jm(VStr("b"), VNum(1), VStr("a"), f)) == "{a:<function>,b:1}" &&
         stringify(jt(f, jm(VStr("c"), f))) == "[<function>,{c:<function>}]"
     }
+
+    // JSON cannot say that two places hold one node.
+    runLocal("stringify-value-held-twice") {
+      val item = jm(VStr("a"), jt(VNum(1)))
+      val loop = jm(VStr("a"), VNum(1))
+      setprop(loop, VStr("self"), loop)
+      stringify(jm(VStr("p"), item, VStr("q"), jt(item, item))) == "{p:{a:[1]},q:[{a:[1]},{a:[1]}]}" &&
+        stringify(loop) == "__STRINGIFY_FAILED__"
+    }
   }
 
   // ---------------- case mapping: the default locale must not reach it ----------------
