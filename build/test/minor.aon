@@ -570,6 +570,9 @@ escurl: {
     { in: 'a+b c', out: 'a%2Bb%20c' }
     { in: "it's (ok)!", out: "it's%20(ok)!" }
     { in: '&=/#@', out: '%26%3D%2F%23%40' }
+
+    # A character outside ASCII goes out by the bytes of its UTF-8.
+    { in: 'é€日😀', out: '%C3%A9%E2%82%AC%E6%97%A5%F0%9F%98%80' }
   ]
 }
 

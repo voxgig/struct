@@ -46,7 +46,7 @@ module VoxgigStruct where
 import Control.Exception (Exception, evaluate, throwIO)
 import Control.Monad (filterM, foldM, forM, forM_, when)
 import qualified Data.Array as A
-import Data.Bits (shiftL, (.&.), (.|.))
+import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (digitToInt, isDigit, isHexDigit, isOctDigit, isSpace, toLower, toUpper)
 import Data.IORef
 import Data.List (findIndex, intercalate, isInfixOf, isPrefixOf, sort)
@@ -793,13 +793,20 @@ escre s = do
   str <- case s of Str x -> return x; VNoval -> return s_mt; _ -> jsString s
   return $ Str $ concatMap (\c -> if c `elem` ".*+?^${}()|[]\\" then ['\\', c] else [c]) str
 
--- | Percent-encode a string for use in a URL.
+-- | Percent-encode a string for use in a URL, by the bytes of its UTF-8.
 escurl :: Value -> IO Value
 escurl s = do
   str <- case s of Str x -> return x; VNoval -> return s_mt; _ -> jsString s
   return $ Str $ concatMap enc str
   where
-    enc c = if unreserved c then [c] else '%' : (printf "%02X" (fromEnum c) :: String)
+    enc c = if unreserved c then [c] else concatMap (printf "%%%02X") (utf8 (fromEnum c))
+    utf8 :: Int -> [Int]
+    utf8 n
+      | n < 0x80 = [n]
+      | n < 0x800 = [0xC0 .|. shiftR n 6, low n]
+      | n < 0x10000 = [0xE0 .|. shiftR n 12, low (shiftR n 6), low n]
+      | otherwise = [0xF0 .|. shiftR n 18, low (shiftR n 12), low (shiftR n 6), low n]
+    low n = 0x80 .|. (n .&. 0x3F)
     unreserved c = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
                 || (c >= '0' && c <= '9') || c `elem` "-_.!~*'()"
 
