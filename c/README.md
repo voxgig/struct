@@ -94,7 +94,9 @@ explicitly reference-counted:
 one alias is visible through every alias.
 
 Threads may call the library side by side, each with values of its own. The
-count of a value isn't atomic, so use a value on one thread at a time.
+count of a value isn't atomic, so use a value on one thread at a time. A value
+that threads only read may be shared once `voxgig_pin(v)` has pinned it, for the
+rest of the program.
 
 
 ## Function reference

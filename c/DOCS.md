@@ -263,6 +263,9 @@ the top of [`voxgig_struct.h`](./src/voxgig_struct.h) and holds uniformly:
   value (and its container) when the count hits zero.
 - **One thread at a time uses a value.** Its count isn't atomic. Threads may
   call the library side by side, each with values of its own.
+- **`voxgig_pin(v)` lets threads share a value they only read**, such as a
+  configuration. Call it once, before the threads start. The library then writes
+  no count of the value, or of anything it holds, and never frees them.
 - **Containers add a reference.** `voxgig_map_set` / `voxgig_list_push` (and the
   ordered-`Map` setters in [`value.h`](./src/value.h)) **take ownership** of
   the one reference you pass in — do not release it afterwards. Reads like
