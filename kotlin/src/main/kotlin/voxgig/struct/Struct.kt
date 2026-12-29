@@ -3216,6 +3216,34 @@ object Struct {
         return UNDEF !== record && haskey(value, S_DKEY) && _deepequal(value, record)
     }
 
+    // The types each name takes that a trial can check by itself.
+    private val NAMED_TYPES =
+        mapOf(
+            "`\$STRING`" to T_STRING,
+            "`\$NUMBER`" to T_NUMBER,
+            "`\$INTEGER`" to T_INTEGER,
+            "`\$DECIMAL`" to T_DECIMAL,
+            "`\$BOOLEAN`" to T_BOOLEAN,
+            "`\$NIL`" to (T_NOVAL or T_NULL),
+            "`\$MAP`" to T_MAP,
+            "`\$LIST`" to T_LIST,
+            "`\$FUNCTION`" to T_FUNCTION,
+            "`\$INSTANCE`" to T_INSTANCE,
+        )
+    private const val PLAIN_TYPES = T_STRING or T_NUMBER or T_BOOLEAN or T_NOVAL or T_NULL
+
+    // The types a spec takes when it is one type name, else 0, which is also the
+    // answer for a name the caller gave a checker.
+    private fun _nametype(
+        spec: Any?,
+        store: Any?,
+    ): Int {
+        val name = spec as? String ?: return 0
+        val namet = NAMED_TYPES[name] ?: return 0
+        val own = if ("`\$STRING`" == name) validate_STRING else validate_TYPE
+        return if (own === lookup(store, name.substring(1, name.length - 1))) namet else 0
+    }
+
     // A spec admits a value when validating the value against it finds no error
     // and gives back the value as it is.
     private fun _admits(
@@ -3225,6 +3253,16 @@ object Struct {
         store: Any?,
         meta: Map<String, Any?>? = null,
     ): Boolean {
+        // A type name needs no validation, but for a node, a function and NaN.
+        val namet = _nametype(spec, store)
+        if (0 < namet) {
+            val valt = typify(value)
+            if (0 == (namet and valt)) return false
+            if (0 < (PLAIN_TYPES and valt) && (T_NOVAL != valt || UNDEF === value)) {
+                return "" != value
+            }
+        }
+
         val terrs = mutableListOf<Any?>()
 
         @Suppress("UNCHECKED_CAST")

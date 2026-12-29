@@ -886,7 +886,7 @@ fn validate_unknown_edge() {
 
     let n3 = Value::map_of([("n".to_string(), Value::Num(3.0))]);
     let d = InjectDef {
-        extra: Some(Value::map_of([("$even".to_string(), even)])),
+        extra: Some(Value::map_of([("$even".to_string(), even.clone())])),
         errs: Some(errs.clone()),
         ..Default::default()
     };
@@ -905,6 +905,27 @@ fn validate_unknown_edge() {
     assert_eq!(
         strs(&errs),
         vec!["Unknown validator $STRING at field <root>."]
+    );
+
+    // A caller's own checker for a type name counts in a trial too.
+    let errs = Value::empty_list();
+    let one = Value::list(vec![
+        Value::str("`$NOF`"),
+        Value::Num(1.0),
+        Value::str("`$NUMBER`"),
+    ]);
+    let spec = Value::map_of([("n".to_string(), one)]);
+    for data in [&n2, &n3] {
+        let d = InjectDef {
+            extra: Some(Value::map_of([("$NUMBER".to_string(), even.clone())])),
+            errs: Some(errs.clone()),
+            ..Default::default()
+        };
+        let _ = validate(data, &spec, Some(&d));
+    }
+    assert_eq!(
+        strs(&errs),
+        vec!["Expected field n to be exactly 1 of number, but found integer: 3."]
     );
 }
 

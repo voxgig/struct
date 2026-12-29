@@ -1412,6 +1412,27 @@ defmodule Runner do
       ]
     end)
 
+    # A caller's own checker for a type name counts in a trial too.
+    checks("validate-own-checker-in-a-trial", fn ->
+      even = fn _inj, _val, _ref, store ->
+        n = S.getprop(store, "$TOP")
+        errs = S.getprop(store, "$ERRS")
+        if rem(n, 2) != 0, do: S.setprop(errs, S.size(errs), "odd")
+        n
+      end
+
+      refusal = fn n ->
+        errs = l.([])
+        S.validate(n, l.(["`$NOF`", 1, "`$NUMBER`"]), m.(["extra", m.(["$NUMBER", even]), "errs", errs]))
+        velems(errs)
+      end
+
+      [
+        {"it admits", refusal.(2) == []},
+        {"it refuses", refusal.(3) == ["Expected exactly 1 of number, but found integer: 3."]}
+      ]
+    end)
+
     # The corpus cannot carry 2.0, which JavaScript reads as 2.
     checks("validate-nof-integral-decimal-count", fn ->
       nof = fn count -> l.(["`$NOF`", count, "`$NUMBER`", "`$INTEGER`"]) end

@@ -801,6 +801,31 @@ void runValidateLocal() {
     ];
   });
 
+  // A caller's own checker for a type name counts in a trial too.
+  checks('validate-own-checker-in-a-trial', () {
+    dynamic even(dynamic inj, dynamic val, dynamic ref, dynamic store) {
+      final n = s.getprop(store, '\$TOP');
+      if (n % 2 != 0) inj.errs.add('odd');
+      return n;
+    }
+
+    dynamic refusal(dynamic n) {
+      final errs = <dynamic>[];
+      final own = m(['\$NUMBER', even]);
+      s.validate(
+          n, l(['`\$NOF`', 1, '`\$NUMBER`']), m(['extra', own, 'errs', errs]));
+      return errs.join('; ');
+    }
+
+    return [
+      ['it admits', refusal(2) == ''],
+      [
+        'it refuses',
+        refusal(3) == 'Expected exactly 1 of number, but found integer: 3.'
+      ],
+    ];
+  });
+
   // The corpus cannot carry 2.0, which JavaScript reads as 2.
   checks('validate-nof-integral-decimal-count', () {
     dynamic nof(dynamic count) =>

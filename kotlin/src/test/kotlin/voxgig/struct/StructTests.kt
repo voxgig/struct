@@ -440,6 +440,15 @@ class StructTests {
         errs.clear()
         Struct.validate("x", "`\$STRING`", linkedMapOf("extra" to linkedMapOf<String, Any?>("\$STRING" to null), "errs" to errs))
         assertEquals(listOf<Any?>("Unknown validator \$STRING at field <root>."), errs)
+
+        // A caller's own checker for a type name counts in a trial too.
+        errs.clear()
+        for (n in listOf(2, 3)) {
+            extra = linkedMapOf("\$NUMBER" to even)
+            val one = mapOf("n" to listOf("`\$NOF`", 1, "`\$NUMBER`"))
+            Struct.validate(mapOf("n" to n), one, linkedMapOf("extra" to extra, "errs" to errs))
+        }
+        assertEquals(listOf<Any?>("Expected field n to be exactly 1 of number, but found integer: 3."), errs)
     }
 
     @Test

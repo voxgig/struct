@@ -380,6 +380,24 @@ runset( 'merge-depth', $spec->{merge}{depth},
     is( scalar(@$found), 1, 'merge-cycle: select over a map that refers back to itself' );
 }
 
+# A caller's own checker for a type name counts in a trial too.
+{
+    my $even = sub {
+        my ( $inj, undef, undef, $store ) = @_;
+        my $n = $store->{'$TOP'};
+        push @{ $inj->{errs} }, 'odd' if $n % 2;
+        return $n;
+    };
+    my $refusal = sub {
+        my $errs = [];
+        Voxgig::Struct::validate( shift, [ '`$NOF`', 1, '`$NUMBER`' ], { extra => { '$NUMBER' => $even }, errs => $errs } );
+        return $errs;
+    };
+    is_deeply( $refusal->(2), [], 'validate: a trial takes what the own checker takes' );
+    is_deeply( $refusal->(3), ['Expected exactly 1 of number, but found integer: 3.'],
+        'validate: a trial refuses what the own checker refuses' );
+}
+
 # A blessed hash is a class instance, as an instance of a class is in
 # canonical, and the JSON corpus cannot carry one.
 {

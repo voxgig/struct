@@ -1662,6 +1662,24 @@
                          (and (_holds out k) (_keeps (_lookup val k) (_lookup out k)))))
              (keysof val)))))
 
+;; The types each name takes that a trial can check by itself.
+(def ^:private NAMEDTYPES
+  {"`$STRING`" T_string "`$NUMBER`" T_number "`$INTEGER`" T_integer "`$DECIMAL`" T_decimal
+   "`$BOOLEAN`" T_boolean "`$NIL`" (bit-or T_noval T_null) "`$MAP`" T_map "`$LIST`" T_list
+   "`$FUNCTION`" T_function "`$INSTANCE`" T_instance})
+
+(def ^:private PLAINTYPES (bit-or T_string T_number T_boolean T_noval T_null))
+
+;; The types a spec takes when it is one type name, else 0, which is also the
+;; answer for a name the caller gave a checker.
+(defn- _nametype [spec store]
+  (let [namet (if (string? spec) (get NAMEDTYPES spec 0) 0)
+        own (if (= "`$STRING`" spec) validate_STRING validate_TYPE)]
+    (if (and (pos? namet)
+             (identical? own (_lookup store (subs spec 1 (dec (count spec))))))
+      namet
+      0)))
+
 ;; A spec admits a value when validating the value against it finds no error
 ;; and gives back the value as it is. Any output keeps an absent value, which
 ;; goes down as NOARG so that the nested validation reads it as no value.
@@ -1669,13 +1687,25 @@
   ([val held spec inj store] (_admits val held spec inj store nil))
   ([val held spec inj store meta]
    (let [tval (if held val NOARG)
-         terrs (alist)
-         vstore (merge (alist-of [(lhm) store]) 1)]
-     (.put ^Map vstore S-DTOP tval)
-     (let [vmeta (getdef meta (ig inj :meta))
-           out (validate tval spec (doto (lhm) (.put "extra" vstore) (.put "errs" terrs)
-                                     (.put "meta" vmeta)))]
-       (and (zero? (size terrs)) (or (not held) (_keeps val out (_tagged vmeta val))))))))
+         namet (_nametype spec store)
+         valt (if (pos? namet) (typify tval) 0)]
+     (cond
+       ;; A type name needs no validation, but for a node, a function and NaN.
+       (and (pos? namet) (zero? (bit-and namet valt)))
+       false
+
+       (and (pos? namet) (pos? (bit-and PLAINTYPES valt))
+            (or (not= T_noval valt) (identical? NOARG tval)))
+       (not= S-MT tval)
+
+       :else
+       (let [terrs (alist)
+             vstore (merge (alist-of [(lhm) store]) 1)
+             _ (.put ^Map vstore S-DTOP tval)
+             vmeta (getdef meta (ig inj :meta))
+             out (validate tval spec (doto (lhm) (.put "extra" vstore) (.put "errs" terrs)
+                                       (.put "meta" vmeta)))]
+         (and (zero? (size terrs)) (or (not held) (_keeps val out (_tagged vmeta val)))))))))
 
 ;; A condition admits a value as a select query would: its maps are open and
 ;; its literals are what the value has to equal.

@@ -954,6 +954,14 @@ class TestVoxgigStruct < Minitest::Test
     errs = []
     VoxgigStruct.validate('x', '`$STRING`', { 'extra' => { '$STRING' => nil }, 'errs' => errs })
     assert_equal ['Unknown validator $STRING at field <root>.'], errs
+
+    # A caller's own checker for a type name counts in a trial too.
+    errs = []
+    [2, 3].each do |n|
+      VoxgigStruct.validate({ 'n' => n }, { 'n' => ['`$NOF`', 1, '`$NUMBER`'] },
+                            { 'extra' => { '$NUMBER' => even }, 'errs' => errs })
+    end
+    assert_equal ['Expected field n to be exactly 1 of number, but found integer: 3.'], errs
   end
 
   def test_validate_edge

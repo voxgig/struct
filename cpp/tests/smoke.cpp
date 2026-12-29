@@ -362,6 +362,26 @@ int main() {
     CHECK(thrown == "boom");
   }
 
+  // A caller's own checker for a type name counts in a trial too.
+  auto evenextra = std::shared_ptr<Map>(new Map());
+  evenextra->set("$NUMBER", Value(Injector([](Injection& inj, const Value&, const std::string&,
+                                              const Value& store) {
+                   const Value n = getprop(store, Value("$TOP"));
+                   if (0 != n.as_int() % 2)
+                     inj.errs->push_back(Value("odd"));
+                   return n;
+                 })));
+  for (int n = 2; n <= 3; n++) {
+    auto errs = std::make_shared<List>();
+    auto opts = std::shared_ptr<Map>(new Map());
+    opts->set("extra", Value(evenextra));
+    opts->set("errs", Value(errs));
+    validate(Value(n), jt({"`$NOF`", 1, "`$NUMBER`"}), Value(opts));
+    CHECK(2 == n ? errs->empty()
+                 : 1 == errs->size() &&
+                       (*errs)[0] == Value("Expected exactly 1 of number, but found integer: 3."));
+  }
+
   auto verrs = [](const Value& data, const Value& spec) {
     auto errs = std::make_shared<List>();
     auto opts = std::shared_ptr<Map>(new Map());

@@ -4337,11 +4337,56 @@ namespace Voxgig.Struct
             return !ReferenceEquals(NONE, record) && HasKey(val, S_DKEY) && _DeepEqual(val, record);
         }
 
+        // The types each name takes that a trial can check by itself.
+        private static readonly Dictionary<string, int> _NamedTypes = new()
+        {
+            ["`$STRING`"] = T.Str,
+            ["`$NUMBER`"] = T.Number,
+            ["`$INTEGER`"] = T.Integer,
+            ["`$DECIMAL`"] = T.Decimal,
+            ["`$BOOLEAN`"] = T.Boolean,
+            ["`$NIL`"] = T.NoVal | T.Null,
+            ["`$MAP`"] = T.Map,
+            ["`$LIST`"] = T.List,
+            ["`$FUNCTION`"] = T.Func,
+            ["`$INSTANCE`"] = T.Instance,
+        };
+
+        private static readonly int _PlainTypes = T.Str | T.Number | T.Boolean | T.NoVal | T.Null;
+
+        // The types a spec takes when it is one type name, else 0, which is also
+        // the answer for a name the caller gave a checker.
+        private static int _NameType(object? spec, object? store)
+        {
+            if (spec is not string name || !_NamedTypes.TryGetValue(name, out int namet))
+            {
+                return 0;
+            }
+            Injector own = "`$STRING`" == name ? _ValidateString : _ValidateType;
+            return ReferenceEquals(own, Lookup(store, name[1..^1])) ? namet : 0;
+        }
+
         // A spec admits a value when validating the value against it finds no error
         // and gives back the value as it is.
         private static bool _Admits(
             object? val, object? spec, InjectState inj, object? store, Dictionary<string, object?>? meta = null)
         {
+            // A type name needs no validation, but for a node, a function, NaN and
+            // a value of a type that Typify does not know.
+            int namet = _NameType(spec, store);
+            if (0 < namet)
+            {
+                int valt = Typify(val);
+                if (0 == (namet & valt))
+                {
+                    return false;
+                }
+                if (T.Any != valt && 0 < (_PlainTypes & valt) && (T.NoVal != valt || ReferenceEquals(NONE, val)))
+                {
+                    return !S_MT.Equals(val);
+                }
+            }
+
             var terrs = new List<object?>();
 
             var vstore = (Dictionary<string, object?>)Merge(

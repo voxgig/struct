@@ -3772,6 +3772,31 @@ public class Struct {
     return UNDEF != record && haskey(val, S_DKEY) && _deepequal(val, record);
   }
 
+  // The types each name takes that a trial can check by itself.
+  private static final Map<String, Integer> NAMEDTYPES =
+      Map.of(
+          "`$STRING`", T_string,
+          "`$NUMBER`", T_number,
+          "`$INTEGER`", T_integer,
+          "`$DECIMAL`", T_decimal,
+          "`$BOOLEAN`", T_boolean,
+          "`$NIL`", T_noval | T_null,
+          "`$MAP`", T_map,
+          "`$LIST`", T_list,
+          "`$FUNCTION`", T_function,
+          "`$INSTANCE`", T_instance);
+  private static final int PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null;
+
+  // The types a spec takes when it is one type name, else 0, which is also the
+  // answer for a name the caller gave a checker.
+  private static int _nametype(Object spec, Object store) {
+    if (!(spec instanceof String name) || !NAMEDTYPES.containsKey(name)) {
+      return 0;
+    }
+    Injector own = "`$STRING`".equals(name) ? validate_STRING : validate_TYPE;
+    return own == lookup(store, name.substring(1, name.length() - 1)) ? NAMEDTYPES.get(name) : 0;
+  }
+
   // A spec admits a value when validating the value against it finds no error
   // and gives back the value as it is.
   private static boolean _admits(Object val, Object spec, Injection inj, Object store) {
@@ -3780,6 +3805,18 @@ public class Struct {
 
   private static boolean _admits(
       Object val, Object spec, Injection inj, Object store, Map<String, Object> meta) {
+    // A type name needs no validation, but for a node, a function and NaN.
+    int namet = _nametype(spec, store);
+    if (0 < namet) {
+      int valt = typify(val);
+      if (0 == (namet & valt)) {
+        return false;
+      }
+      if (0 < (PLAINTYPES & valt) && (T_noval != valt || UNDEF == val)) {
+        return !S_MT.equals(val);
+      }
+    }
+
     List<Object> terrs = new ArrayList<>();
 
     List<Object> mergeList = new ArrayList<>();

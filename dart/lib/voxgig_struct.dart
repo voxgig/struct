@@ -3195,6 +3195,30 @@ bool _keeps(dynamic val, dynamic out, [bool tagged = false]) {
   return true;
 }
 
+// The types each name takes that a trial can check by itself.
+const _NAMEDTYPES = <String, int>{
+  '`\$STRING`': T_string,
+  '`\$NUMBER`': T_number,
+  '`\$INTEGER`': T_integer,
+  '`\$DECIMAL`': T_decimal,
+  '`\$BOOLEAN`': T_boolean,
+  '`\$NIL`': T_noval | T_null,
+  '`\$MAP`': T_map,
+  '`\$LIST`': T_list,
+  '`\$FUNCTION`': T_function,
+  '`\$INSTANCE`': T_instance,
+};
+const _PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null;
+
+// The types a spec takes when it is one type name, else 0, which is also the
+// answer for a name the caller gave a checker.
+int _nametype(dynamic spec, dynamic store) {
+  final namet = _NAMEDTYPES[spec];
+  if (namet == null) return 0;
+  final own = '`\$STRING`' == spec ? _validateString : _validateType;
+  return own == _lookup(store, spec.substring(1, spec.length - 1)) ? namet : 0;
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is. An absent value has nothing to give
 // back, and goes down as _noarg so that the nested validation reads it as no
@@ -3202,6 +3226,18 @@ bool _keeps(dynamic val, dynamic out, [bool tagged = false]) {
 bool _admits(dynamic val, bool has, dynamic spec, Inj inj, dynamic store,
     [dynamic meta]) {
   final tval = has ? val : _noarg;
+
+  // A type name needs no validation, but for a node, a function and NaN.
+  final namet = _nametype(spec, store);
+  if (0 < namet) {
+    final valt = typify(tval);
+    if (0 == (namet & valt)) return false;
+    if (0 < (_PLAINTYPES & valt) &&
+        (T_noval != valt || identical(_noarg, tval))) {
+      return S_MT != tval;
+    }
+  }
+
   var terrs = <dynamic>[];
   var vstore = merge([<String, dynamic>{}, store], 1);
   setprop(vstore, S_DTOP, tval);

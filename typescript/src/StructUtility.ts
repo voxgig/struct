@@ -3440,9 +3440,44 @@ function _tagged(meta: any, val: any): boolean {
   return NONE !== record && haskey(val, S_DKEY) && _deepequal(val, record)
 }
 
+// The types each name takes that a trial can check by itself.
+const NAMEDTYPES = new Map<any, number>([
+  ['`$STRING`', T_string],
+  ['`$NUMBER`', T_number],
+  ['`$INTEGER`', T_integer],
+  ['`$DECIMAL`', T_decimal],
+  ['`$BOOLEAN`', T_boolean],
+  ['`$NIL`', T_noval | T_null],
+  ['`$MAP`', T_map],
+  ['`$LIST`', T_list],
+  ['`$FUNCTION`', T_function],
+  ['`$INSTANCE`', T_instance],
+])
+const PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null
+
+// The types a spec takes when it is one type name, else 0, which is also the
+// answer for a name the caller gave a checker.
+function _nametype(spec: any, store: any): number {
+  const namet = NAMEDTYPES.get(spec)
+  const own = '`$STRING`' === spec ? validate_STRING : validate_TYPE
+  return namet && own === store[spec.slice(1, -1)] ? namet : 0
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
 function _admits(val: any, spec: any, inj: Injection, store: any, meta?: any): boolean {
+  // A type name needs no validation, but for a node, a function and NaN.
+  const namet = _nametype(spec, store)
+  if (0 < namet) {
+    const valt = typify(val)
+    if (0 === (namet & valt)) {
+      return false
+    }
+    if (0 < (PLAINTYPES & valt) && val === val) {
+      return S_MT !== val
+    }
+  }
+
   const terrs: any[] = []
 
   const vstore = merge([{}, store], 1)

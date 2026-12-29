@@ -1564,10 +1564,59 @@ static bool _keeps(voxgig_value* val, voxgig_value* out, bool tagged) {
   return kept;
 }
 
+/* The types each name takes that a trial can check by itself. */
+static const struct {
+  const char* key;
+  int type;
+} NAMEDTYPES[] = {
+    {"$STRING", VOXGIG_T_STRING},     {"$NUMBER", VOXGIG_T_NUMBER},
+    {"$INTEGER", VOXGIG_T_INTEGER},   {"$DECIMAL", VOXGIG_T_DECIMAL},
+    {"$BOOLEAN", VOXGIG_T_BOOLEAN},   {"$NIL", VOXGIG_T_NOVAL | VOXGIG_T_NULL},
+    {"$MAP", VOXGIG_T_MAP},           {"$LIST", VOXGIG_T_LIST},
+    {"$FUNCTION", VOXGIG_T_FUNCTION}, {"$INSTANCE", VOXGIG_T_INSTANCE},
+};
+
+/* The types a spec takes when it is one type name, else 0, which is also the
+   answer for a name the caller gave a checker. */
+static int _nametype(const voxgig_value* spec, const voxgig_value* store) {
+  if (!voxgig_is_string(spec))
+    return 0;
+
+  const char* name = voxgig_as_string(spec);
+  size_t len = voxgig_string_len(spec);
+  if (len < 3 || '`' != name[0] || '`' != name[len - 1])
+    return 0;
+
+  for (size_t i = 0; i < sizeof(NAMEDTYPES) / sizeof(NAMEDTYPES[0]); i++) {
+    const char* key = NAMEDTYPES[i].key;
+    if (strlen(key) != len - 2 || 0 != memcmp(key, name + 1, len - 2))
+      continue;
+
+    const voxgig_value* held = voxgig_map_get(voxgig_as_map(store), key);
+    if (!held || !voxgig_is_func(held) || VOXGIG_FUNC_INJECTOR != held->as.fn.kind)
+      return 0;
+    return (0 == i ? va_STRING : va_TYPE) == held->as.fn.fn.inj ? NAMEDTYPES[i].type : 0;
+  }
+  return 0;
+}
+
 /* A spec admits a value when validating the value against it finds no error
    and gives back the value as it is. */
 static bool _admits(voxgig_value* val, voxgig_value* spec, voxgig_injection* inj,
                     voxgig_value* store, voxgig_value* meta) {
+  /* A type name needs no validation, but for a node, a function and NaN. */
+  int namet = _nametype(spec, store);
+  if (0 < namet) {
+    int valt = voxgig_typify(val);
+    if (0 == (namet & valt))
+      return false;
+    if (voxgig_is_string(val))
+      return 0 < voxgig_string_len(val);
+    if (0 < ((VOXGIG_T_NUMBER | VOXGIG_T_BOOLEAN | VOXGIG_T_NULL) & valt) || !val ||
+        voxgig_is_undef(val))
+      return true;
+  }
+
   voxgig_value* mlist = voxgig_new_list();
   voxgig_list_push(voxgig_as_list(mlist), voxgig_new_map());
   voxgig_list_push(voxgig_as_list(mlist), voxgig_retain(store));

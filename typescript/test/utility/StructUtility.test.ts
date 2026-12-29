@@ -1065,6 +1065,13 @@ describe('StructUtility', async () => {
     errs = []
     validate('x', '`$STRING`', { extra: { $STRING: null }, errs })
     deepEqual(errs, ['Unknown validator $STRING at field <root>.'])
+
+    // A caller's own checker for a type name counts in a trial too.
+    errs = []
+    for (const n of [2, 3]) {
+      validate({ n }, { n: ['`$NOF`', 1, '`$NUMBER`'] }, { extra: { $NUMBER: even }, errs })
+    }
+    deepEqual(errs, ['Expected field n to be exactly 1 of number, but found integer: 3.'])
   })
 
   test('validate-edge', async () => {

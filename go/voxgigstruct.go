@@ -6044,9 +6044,56 @@ func _tagged(meta map[string]any, val any) bool {
 	return nil != record && HasKey(val, S_DKEY) && _deepequal(val, record)
 }
 
+// The types each name takes that a trial can check by itself.
+var _NAMEDTYPES = map[string]int{
+	"`$STRING`":   T_string,
+	"`$NUMBER`":   T_number,
+	"`$INTEGER`":  T_integer,
+	"`$DECIMAL`":  T_decimal,
+	"`$BOOLEAN`":  T_boolean,
+	"`$NIL`":      T_noval | T_null,
+	"`$MAP`":      T_map,
+	"`$LIST`":     T_list,
+	"`$FUNCTION`": T_function,
+	"`$INSTANCE`": T_instance,
+}
+
+const _PLAINTYPES = T_string | T_number | T_boolean | T_noval | T_null
+
+// The types a spec takes when it is one type name, else 0, which is also the
+// answer for a name the caller gave a checker.
+func _nametype(spec any, store any) int {
+	name, _ := spec.(string)
+	namet := _NAMEDTYPES[name]
+	if 0 == namet {
+		return 0
+	}
+
+	own := validate_TYPE
+	if "`$STRING`" == name {
+		own = validate_STRING
+	}
+	checker, ok := _lookup(store, name[1:len(name)-1]).(Injector)
+	if !ok || reflect.ValueOf(own).Pointer() != reflect.ValueOf(checker).Pointer() {
+		return 0
+	}
+	return namet
+}
+
 // A spec admits a value when validating the value against it finds no error
 // and gives back the value as it is.
 func _admits(val any, spec any, inj *Injection, store any, meta ...map[string]any) bool {
+	// A type name needs no validation, but for a node, a function and NaN.
+	if namet := _nametype(spec, store); 0 < namet {
+		valt := Typify(val)
+		if 0 == namet&valt {
+			return false
+		}
+		if 0 < _PLAINTYPES&valt && (T_noval != valt || NOVAL == val) {
+			return S_MT != _plain(val)
+		}
+	}
+
 	terrs := ListRefCreate[any]()
 
 	vstore, _ := Merge([]any{map[string]any{}, store}, 1).(map[string]any)
