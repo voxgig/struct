@@ -204,11 +204,7 @@ public class Struct {
       return (String) key;
     }
     if ((t & T_number) != 0) {
-      double d = ((Number) key).doubleValue();
-      if (Math.floor(d) == d) {
-        return Long.toString((long) d);
-      }
-      return Long.toString((long) Math.floor(d));
+      return floorstr((Number) key);
     }
     return S_MT;
   }
@@ -823,15 +819,15 @@ public class Struct {
   }
 
   public static Object slice(Object val, Object startObj, Object endObj) {
+    if (val instanceof Number n) {
+      double d = n.doubleValue();
+      double low = startObj instanceof Number from ? Math.max(d, from.doubleValue()) : d;
+      double clamped = endObj instanceof Number to ? Math.min(low, to.doubleValue() - 1) : low;
+      return clamped == d && isint(n) ? val : (Object) clamped;
+    }
+
     Integer start = (startObj instanceof Number) ? (int) Math.floor(((Number) startObj).doubleValue()) : null;
     Integer end = (endObj instanceof Number) ? (int) Math.floor(((Number) endObj).doubleValue()) : null;
-
-    if (val instanceof Number n) {
-      int min = start == null ? Integer.MIN_VALUE : start;
-      int max = (end == null ? Integer.MAX_VALUE : end - 1);
-      double d = n.doubleValue();
-      return Math.min(Math.max(d, min), max);
-    }
 
     int vlen = size(val);
     if (end != null && start == null) {
@@ -1152,20 +1148,31 @@ public class Struct {
   }
 
 
+  // An integer type past 2^53 has more digits than a double holds, so it writes its own.
   private static String numstr(Number n) {
     double d = n.doubleValue();
-    if (Double.isFinite(d) && Math.floor(d) == d) {
+    boolean whole = Double.isFinite(d) && Math.floor(d) == d;
+    if (whole && Math.abs(d) < 1e15) {
       return Long.toString((long) d);
+    }
+    if (whole && (n instanceof Double || n instanceof Float)) {
+      StringBuilder out = new StringBuilder();
+      _jsonDouble(d, out);
+      return out.toString();
     }
     return n.toString().toLowerCase(Locale.ROOT);
   }
 
-  private static Number jsonNumber(Number n) {
+  // String(Math.floor(n)).
+  private static String floorstr(Number n) {
     double d = n.doubleValue();
-    if (Double.isFinite(d) && Math.floor(d) == d) {
-      return (long) d;
+    if (Double.isInfinite(d)) {
+      return 0 < d ? "Infinity" : "-Infinity";
     }
-    return d;
+    if (n instanceof BigDecimal b) {
+      return b.setScale(0, RoundingMode.FLOOR).toString();
+    }
+    return Math.floor(d) == d ? numstr(n) : numstr(Math.floor(d));
   }
 
   public static String pathify(Object val) {
@@ -1197,7 +1204,7 @@ public class Struct {
       for (Object p : use) {
         if (iskey(p)) {
           if (p instanceof Number n) {
-            parts.add(Long.toString((long) Math.floor(n.doubleValue())));
+            parts.add(floorstr(n));
           } else {
             parts.add(Objects.toString(p).replace(".", ""));
           }
@@ -2072,10 +2079,7 @@ public class Struct {
     if (v == null) return "null";
     if (v instanceof Number n) {
       double d = n.doubleValue();
-      if (Double.isFinite(d) && Math.floor(d) == d) {
-        return Long.toString((long) d);
-      }
-      return n.toString();
+      return Double.isFinite(d) && Math.floor(d) == d ? numstr(n) : n.toString();
     }
     if (v instanceof Boolean b) return b ? "true" : "false";
     return v.toString();
@@ -2116,10 +2120,10 @@ public class Struct {
     f.put(
         "number",
         (k, v, p, t) -> {
-          if (isnode(v)) return v;
+          if (isnode(v) || v instanceof Long || v instanceof BigInteger) return v;
           double d = jsNumber(v);
           if (Double.isNaN(d)) return 0L;
-          if (Math.floor(d) == d) return (long) d;
+          if (Math.floor(d) == d && Math.abs(d) < Long.MAX_VALUE) return (long) d;
           return d;
         });
     f.put("integer", (k, v, p, t) -> isnode(v) ? v : (long) jsNumber(v));
@@ -3157,7 +3161,7 @@ public class Struct {
     } else if (islike) {
       inbound = reTest(like, (String) cval);
     } else {
-      inbound = _inrange(bound, ((Number) cval).doubleValue());
+      inbound = _inrange(bound, (Number) cval);
     }
 
     if (!inbound) {
@@ -3254,16 +3258,16 @@ public class Struct {
   }
 
   // A number within a valid $RANGE bound.
-  private static boolean _inrange(Object bound, double val) {
-    Object min = lookup(bound, "min");
-    Object max = lookup(bound, "max");
-    Object gt = lookup(bound, "gt");
-    Object lt = lookup(bound, "lt");
+  private static boolean _inrange(Object bound, Number val) {
+    return 0 <= _limitcmp(bound, "min", val, 0)
+        && _limitcmp(bound, "max", val, 0) <= 0
+        && 0 < _limitcmp(bound, "gt", val, 1)
+        && _limitcmp(bound, "lt", val, -1) < 0;
+  }
 
-    return (UNDEF == min || ((Number) min).doubleValue() <= val)
-        && (UNDEF == max || val <= ((Number) max).doubleValue())
-        && (UNDEF == gt || ((Number) gt).doubleValue() < val)
-        && (UNDEF == lt || val < ((Number) lt).doubleValue());
+  private static int _limitcmp(Object bound, String name, Number val, int absent) {
+    Object limit = lookup(bound, name);
+    return UNDEF == limit ? absent : numcmp(val, (Number) limit);
   }
 
   private static boolean _isnum(Object n) {
@@ -3700,11 +3704,28 @@ public class Struct {
     return null == prior ? inj.dparent : lookup(prior.dparent, prior.key);
   }
 
+  // -1, 0 or 1 as a is below, at or above b. Two integers that a double holds as one are told
+  // apart by their own digits.
+  private static int numcmp(Number a, Number b) {
+    double x = a.doubleValue();
+    double y = b.doubleValue();
+    if (x != y) {
+      return x < y ? -1 : 1;
+    }
+    return Math.abs(x) < 1e15 || !isint(a) || !isint(b)
+        ? 0
+        : new BigInteger(a.toString()).compareTo(new BigInteger(b.toString()));
+  }
+
+  private static boolean isint(Number n) {
+    return n instanceof Long || n instanceof Integer || n instanceof BigInteger;
+  }
+
   // JSON equality: numbers by value, lists in order, maps by key in any order.
   private static boolean _deepequal(Object a, Object b) {
     // TS ===: identity, or value equality for numbers, strings and booleans.
     if (a == b
-        || (a instanceof Number an && b instanceof Number bn && an.doubleValue() == bn.doubleValue())
+        || (0 != (T_number & typify(a) & typify(b)) && 0 == numcmp((Number) a, (Number) b))
         || ((a instanceof String || a instanceof Boolean) && a.equals(b))) {
       return true;
     }
@@ -3981,11 +4002,7 @@ public class Struct {
           }
         } else if (exact) {
           // TS !==: numbers compare by value, so a Long $KEY equals a parsed 1.0.
-          boolean numeq =
-              cval instanceof Number cn
-                  && pval instanceof Number pn
-                  && cn.doubleValue() == pn.doubleValue();
-          if (!numeq && !Objects.equals(cval, pval)) {
+          if (!_deepequal(cval, pval) && !Objects.equals(cval, pval)) {
             String pathmsg =
                 size(inj.path) > 1
                     ? "at field " + pathify(inj.path, 1) + ": "
@@ -4158,8 +4175,12 @@ public class Struct {
         } else {
           // Text beside text compares as text, anything else as numbers. A null bound is 0.
           boolean text = point instanceof String && term instanceof String;
-          double a = text ? ((String) point).compareTo((String) term) : jsNumber(point);
-          double b = text || term == null ? 0 : jsNumber(term);
+          boolean num = 0 != (T_number & typify(point) & typify(term));
+          double a =
+              text
+                  ? ((String) point).compareTo((String) term)
+                  : num ? numcmp((Number) point, (Number) term) : jsNumber(point);
+          double b = text || num || term == null ? 0 : jsNumber(term);
           pass =
               switch (ref) {
                 case "$GT" -> a > b;

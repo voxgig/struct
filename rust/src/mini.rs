@@ -13,9 +13,6 @@ use crate::re::{Captures, Regex, RegexError};
 use crate::consts::*;
 use crate::value::{is_integer_f64, js_string, num_to_string, Value};
 
-const MIN_SAFE_INTEGER: i64 = -9007199254740991;
-const MAX_SAFE_INTEGER: i64 = 9007199254740991;
-
 // ---- type names / type codes ------------------------------------------
 
 /// `typename(t)` — human name for a type bit-flag.
@@ -134,11 +131,8 @@ pub fn size(val: &Value) -> i64 {
 /// truncated/shifted in place (and the same list value is returned).
 pub fn slice(val: Value, start: Option<i64>, end: Option<i64>, mutate: bool) -> Value {
     if let Value::Num(n) = val {
-        let s = start.unwrap_or(MIN_SAFE_INTEGER);
-        let e = end.unwrap_or(MAX_SAFE_INTEGER) - 1;
-        let lo = n.max(s as f64);
-        let r = lo.min(e as f64);
-        return Value::Num(r);
+        let low = start.map_or(n, |s| n.max(s as f64));
+        return Value::Num(end.map_or(low, |e| low.min(e as f64 - 1.0)));
     }
 
     let vlen = size(&val);

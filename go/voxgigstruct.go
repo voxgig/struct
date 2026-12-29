@@ -4,6 +4,7 @@ package voxgigstruct
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -606,16 +607,18 @@ func Slice(val any, args ...any) any {
 	// Number case: clamp between start (inclusive) and end-1 (exclusive->inclusive).
 	if _, ok := val.(string); !ok && !IsNode(val) {
 		if f, err := _toFloat64(val); err == nil {
-			start := math.MinInt64
+			result := f
 			if startP != nil {
-				start = *startP
+				result = math.Max(result, float64(*startP))
 			}
-			end := math.MaxInt64
 			if endP != nil {
-				end = *endP - 1
+				result = math.Min(result, float64(*endP)-1)
 			}
-			result := int(math.Min(math.Max(f, float64(start)), float64(end)))
-			return result
+			// An int may not hold it, and a float64 not all of a large one's digits.
+			if math.IsNaN(f) || (result == f && (math.Floor(f) != f || 1<<53 <= math.Abs(f))) {
+				return val
+			}
+			return int(result)
 		}
 	}
 
@@ -1354,9 +1357,8 @@ func Pathify(val any, from ...int) string {
 		if ok {
 			path = append(path, str)
 		} else {
-			num, err := _toFloat64(val)
-			if nil == err {
-				path = append(path, strconv.FormatInt(int64(math.Floor(num)), 10))
+			if _, err := _toFloat64(val); nil == err {
+				path = append(path, StrKey(val))
 			}
 		}
 	}
@@ -1414,9 +1416,8 @@ func Pathify(val any, from ...int) string {
 					replaced := strings.ReplaceAll(x, S_DT, S_MT)
 					mapped = append(mapped, replaced)
 				default:
-					numVal, err := _toFloat64(x)
-					if err == nil {
-						mapped = append(mapped, S_MT+strconv.FormatInt(int64(math.Floor(numVal)), 10))
+					if _, err := _toFloat64(x); nil == err {
+						mapped = append(mapped, StrKey(x))
 					}
 				}
 			}
@@ -4486,21 +4487,16 @@ func _rangedesc(bound any) string {
 
 // A number within a valid $RANGE bound.
 func _inrange(bound any, val any) bool {
-	v, _ := _toFloat64(val)
-	limit := func(key string) (float64, bool) {
-		b, err := _toFloat64(_lookup(bound, key))
-		return b, nil == err
+	against := func(key string, absent int) int {
+		limit := _lookup(bound, key)
+		if _, err := _toFloat64(limit); nil != err {
+			return absent
+		}
+		return _numcmp(val, limit)
 	}
 
-	cmin, hasmin := limit("min")
-	cmax, hasmax := limit("max")
-	gt, hasgt := limit("gt")
-	lt, haslt := limit("lt")
-
-	return (!hasmin || cmin <= v) &&
-		(!hasmax || v <= cmax) &&
-		(!hasgt || gt < v) &&
-		(!haslt || v < lt)
+	return 0 <= against("min", 0) && against("max", 0) <= 0 &&
+		0 < against("gt", 1) && against("lt", -1) < 0
 }
 
 // A spec as an error message shows it.
@@ -5110,6 +5106,8 @@ var select_CMP Injector = func(
 		termText, ok := _plain(term).(string)
 		if isText && ok {
 			left = float64(_jsCompare(pointText, termText))
+		} else if 0 < (T_number & Typify(point) & Typify(term)) {
+			left = float64(_numcmp(point, term))
 		} else {
 			left = _jsNumber(point)
 			if nil != term {
@@ -5570,11 +5568,7 @@ func (v *CondensedView) resolve(path []any) int {
 func _condenseKey(enc []any) string {
 	parts := make([]string, len(enc))
 	for i, e := range enc {
-		f, _ := _toFloat64(e)
-		if 0 == f {
-			f = 0 // Negative zero keys as zero.
-		}
-		parts[i] = strconv.FormatFloat(f, 'g', -1, 64)
+		parts[i] = _numstr(e)
 	}
 	return strings.Join(parts, ",")
 }
@@ -5958,15 +5952,52 @@ func _valdesc(tvals []any) string {
 		func(m string) string { return strings.ToLower(m[2 : len(m)-1]) })
 }
 
+// -1, 0 or 1 as the number a is below, at or above b. A float64 may hold
+// neighbouring integers as one, so those compare by their own digits.
+func _numcmp(a any, b any) int {
+	af, _ := _toFloat64(a)
+	bf, _ := _toFloat64(b)
+	if af != bf {
+		if af < bf {
+			return -1
+		}
+		return 1
+	}
+
+	aref := reflect.ValueOf(_plain(a))
+	bref := reflect.ValueOf(_plain(b))
+	if aref.CanInt() && bref.CanInt() {
+		return cmp.Compare(aref.Int(), bref.Int())
+	}
+
+	an, aint := _unsigned(aref)
+	bn, bint := _unsigned(bref)
+	if !aint || !bint {
+		return 0
+	}
+	return cmp.Compare(an, bn)
+}
+
+// The value of an integer type, where it is not negative.
+func _unsigned(ref reflect.Value) (uint64, bool) {
+	if ref.CanUint() {
+		return ref.Uint(), true
+	}
+	if ref.CanInt() {
+		if n := ref.Int(); 0 <= n {
+			return uint64(n), true
+		}
+	}
+	return 0, false
+}
+
 // JSON equality: numbers by value, lists in order, maps by key in any order.
 func _deepequal(a any, b any) bool {
 	atype := Typify(a)
 	btype := Typify(b)
 
-	if 0 < (T_number&atype) && 0 < (T_number&btype) {
-		af, aerr := _toFloat64(a)
-		bf, berr := _toFloat64(b)
-		return nil == aerr && nil == berr && af == bf
+	if 0 < (T_number & atype & btype) {
+		return 0 == _numcmp(a, b)
 	}
 
 	if atype != btype {
@@ -6225,12 +6256,20 @@ func StrKey(key any) string {
 	case int8, int16, int32, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%d", v)
 	case float64:
-		return strconv.FormatInt(int64(v), 10)
+		return _floorstr(v)
 	case float32:
-		return strconv.FormatInt(int64(v), 10)
+		return _floorstr(float64(v))
 	default:
 		return S_MT
 	}
+}
+
+// String(Math.floor(f)), and nothing for a NaN, which is no key.
+func _floorstr(f float64) string {
+	if math.IsNaN(f) {
+		return S_MT
+	}
+	return _numstr(math.Floor(f))
 }
 
 // Extract a bare []any from either a []any or a *ListRef[any].

@@ -285,8 +285,7 @@ pub fn islist(val: JsonValue) bool {
 pub fn iskey(val: JsonValue) bool {
     return switch (val) {
         .string => |s| s.len > 0,
-        .integer => true,
-        .float => true,
+        .integer, .float, .number_string => true,
         else => false,
     };
 }
@@ -328,7 +327,7 @@ pub fn typename(t: i64) []const u8 {
 
 // Determine the type of a value as a bit code.
 pub fn typify(val: JsonValue) i64 {
-    return switch (val) {
+    return switch (numof(val)) {
         .object => @as(i64, T_node | T_map),
         .array => @as(i64, T_node | T_list),
         .integer => @as(i64, T_scalar | T_number | T_integer),
@@ -344,14 +343,14 @@ pub fn typify(val: JsonValue) i64 {
         .string => @as(i64, T_scalar | T_string),
         .bool => @as(i64, T_scalar | T_boolean),
         .null => @as(i64, T_scalar | T_null),
-        .number_string => @as(i64, T_scalar | T_number),
+        .number_string => @as(i64, T_scalar | T_number | T_integer),
         .function => @as(i64, T_scalar | T_function),
     };
 }
 
 // Get the integer size of a value.
 pub fn size(val: JsonValue) i64 {
-    return switch (val) {
+    return switch (numof(val)) {
         .array => |a| @intCast(a.data.items.len),
         .object => |o| @intCast(o.count()),
         .string => |s| @intCast(s.len),
@@ -359,7 +358,7 @@ pub fn size(val: JsonValue) i64 {
         .float => |f| wholeToI64(@floor(f)),
         .bool => |b| if (b) @as(i64, 1) else @as(i64, 0),
         .null => 0,
-        .number_string => 0,
+        .number_string => |s| pasti64(s),
         .function => 0,
     };
 }
@@ -370,10 +369,35 @@ pub fn size(val: JsonValue) i64 {
 pub fn strkey(allocator: Allocator, key: JsonValue) ![]const u8 {
     return switch (key) {
         .string => |s| s,
-        .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
-        .float => |f| if (std.math.isNan(f)) S_MT else try numtext(allocator, .{ .float = @floor(f) }),
+        .float => |f| if (std.math.isNan(f)) S_MT else try wholetext(allocator, key),
+        .integer, .number_string => try wholetext(allocator, key),
         else => S_MT,
     };
+}
+
+// std.json keeps a number that no i64 or finite f64 holds as its text. A whole
+// one keeps its digits; any other is read as a float.
+fn numof(val: JsonValue) JsonValue {
+    if (val != .number_string) return val;
+    const s = val.number_string;
+    const start: usize = if (std.mem.startsWith(u8, s, "-")) 1 else 0;
+    for (s[start..]) |c| {
+        if (c < '0' or '9' < c) {
+            return .{ .float = std.fmt.parseFloat(f64, s) catch std.math.nan(f64) };
+        }
+    }
+    return .{ .integer = std.fmt.parseInt(i64, s, 10) catch return val };
+}
+
+// The end of an i64 that the digits of a whole number lie past.
+fn pasti64(digits: []const u8) i64 {
+    return if (std.mem.startsWith(u8, digits, "-")) std.math.minInt(i64) else std.math.maxInt(i64);
+}
+
+// The text of a number's whole part.
+fn wholetext(allocator: Allocator, val: JsonValue) ![]const u8 {
+    const n = numof(val);
+    return numtext(allocator, if (n == .float) JsonValue{ .float = @floor(n.float) } else n);
 }
 
 // A whole float as an i64, saturating past either end, as listkey does; NaN is 0.
@@ -387,7 +411,7 @@ fn wholeToI64(f: f64) i64 {
 // The string String(n) prints for a number, as a map key or a path part, but
 // with no exponent: a float that is not a small integer is in Zig's decimal form.
 fn numtext(allocator: Allocator, n: JsonValue) ![]const u8 {
-    return switch (n) {
+    return switch (numof(n)) {
         .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
         .float => |f| blk: {
             if (std.math.isNan(f)) break :blk "NaN";
@@ -397,6 +421,7 @@ fn numtext(allocator: Allocator, n: JsonValue) ![]const u8 {
             }
             break :blk try std.fmt.allocPrint(allocator, "{d}", .{f});
         },
+        .number_string => |s| s,
         else => S_MT,
     };
 }
@@ -405,7 +430,7 @@ fn numtext(allocator: Allocator, n: JsonValue) ![]const u8 {
 // one, so "01", "+1" and "-0" are not. An index beyond i64 saturates, so it
 // stays past that end of any list.
 fn listkey(key: JsonValue) ?i64 {
-    return switch (key) {
+    return switch (numof(key)) {
         .integer => |i| i,
         .float => |f| blk: {
             if (std.math.isNan(f) or std.math.isInf(f) or f != @trunc(f)) break :blk null;
@@ -420,9 +445,9 @@ fn listkey(key: JsonValue) ?i64 {
             for (digits) |c| {
                 if (c < '0' or '9' < c) break :blk null;
             }
-            const past: i64 = if (neg) std.math.minInt(i64) else std.math.maxInt(i64);
-            break :blk std.fmt.parseInt(i64, s, 10) catch past;
+            break :blk std.fmt.parseInt(i64, s, 10) catch pasti64(s);
         },
+        .number_string => |s| pasti64(s),
         else => null,
     };
 }
@@ -469,7 +494,7 @@ pub fn getprop(allocator: Allocator, val: JsonValue, key: JsonValue, alt: JsonVa
         // Only a string or a number names a map key.
         const ks: []const u8 = switch (key) {
             .string => |s| s,
-            .integer, .float => try numtext(allocator, key),
+            .integer, .float, .number_string => try numtext(allocator, key),
             else => return alt,
         };
         if (val.object.get(ks)) |v| {
@@ -1347,18 +1372,16 @@ pub fn pathify(allocator: Allocator, val: JsonValue, from: usize, end: usize) ![
         for (val.array.data.items) |item| {
             switch (item) {
                 .string => |s| try path.?.append(s),
-                .integer => |i| try path.?.append(try std.fmt.allocPrint(allocator, "{d}", .{i})),
-                .float => |f| try path.?.append(try numtext(allocator, .{ .float = @floor(f) })),
+                .integer, .float, .number_string => try path.?.append(try wholetext(allocator, item)),
                 else => {},
             }
         }
     } else if (val == .string) {
         path = std.array_list.Managed([]const u8).init(allocator);
         try path.?.append(val.string);
-    } else if (val == .integer or val == .float) {
+    } else if (val == .integer or val == .float or val == .number_string) {
         path = std.array_list.Managed([]const u8).init(allocator);
-        const num: JsonValue = if (val == .integer) val else .{ .float = @floor(val.float) };
-        try path.?.append(try numtext(allocator, num));
+        try path.?.append(try wholetext(allocator, val));
     }
 
     if (path) |p| {
@@ -1411,18 +1434,11 @@ pub fn sliceMut(allocator: Allocator, val: JsonValue, start_in: ?i64, end_in: ?i
     _ = mutate;
     // Number case: clamp
     if (val != .string and val != .array and val != .object) {
-        if (val == .integer or val == .float) {
-            const f: f64 = if (val == .integer) @floatFromInt(val.integer) else val.float;
+        if (numval(val)) |f| {
             if (std.math.isNan(f)) return val;
-            var lo: f64 = -std.math.floatMax(f64);
-            var hi: f64 = std.math.floatMax(f64);
-            if (start_in) |s| {
-                lo = @floatFromInt(s);
-            }
-            if (end_in) |e| {
-                hi = @floatFromInt(e - 1);
-            }
-            const clamped = @min(@max(f, lo), hi);
+            const low = if (start_in) |s| @max(f, @as(f64, @floatFromInt(s))) else f;
+            const clamped = if (end_in) |e| @min(low, @as(f64, @floatFromInt(e)) - 1) else low;
+            if (clamped == f and val != .float) return val;
             if (clamped == @trunc(clamped) and -9.0e18 < clamped and clamped < 9.0e18) {
                 return JsonValue{ .integer = @intFromFloat(clamped) };
             }
@@ -1818,7 +1834,7 @@ pub fn getpathInj(allocator: Allocator, path_val: JsonValue, store_in: JsonValue
             for (arr.data.items) |item| {
                 const part: []const u8 = switch (item) {
                     .string => |s| s,
-                    .integer, .float => try numtext(allocator, item),
+                    .integer, .float, .number_string => try numtext(allocator, item),
                     else => return .null,
                 };
                 if (numparts < parts_buf.len) {
@@ -1827,7 +1843,7 @@ pub fn getpathInj(allocator: Allocator, path_val: JsonValue, store_in: JsonValue
                 }
             }
         },
-        .integer, .float => {
+        .integer, .float, .number_string => {
             parts_buf[0] = try numtext(allocator, path_val);
             numparts = 1;
         },
@@ -2089,8 +2105,8 @@ pub fn setpathWith(allocator: Allocator, store: JsonValue, path_val: JsonValue, 
                             parts_buf[numparts] = s;
                             is_numeric[numparts] = false;
                         },
-                        .integer => |i| {
-                            parts_buf[numparts] = std.fmt.allocPrint(allocator, "{d}", .{i}) catch "";
+                        .integer, .float, .number_string => {
+                            parts_buf[numparts] = try numtext(allocator, item);
                             is_numeric[numparts] = true;
                         },
                         else => {
@@ -3171,12 +3187,16 @@ fn rangedesc(allocator: Allocator, bound: JsonValue) anyerror!?[]const u8 {
 
 // A number within a valid $RANGE bound.
 fn inrange(bound: JsonValue, val: JsonValue) bool {
-    const v = numval(val) orelse return false;
-    const min = rangenum(bound.object.get("min"));
-    const max = rangenum(bound.object.get("max"));
-    const gt = rangenum(bound.object.get("gt"));
-    const lt = rangenum(bound.object.get("lt"));
-    return (min == null or min.? <= v) and (max == null or v <= max.?) and (gt == null or gt.? < v) and (lt == null or v < lt.?);
+    if (0 == (@as(i64, T_number) & typify(val))) return false;
+    return limitorder(bound, "min", val, .eq) != .lt and
+        limitorder(bound, "max", val, .eq) != .gt and
+        limitorder(bound, "gt", val, .gt) == .gt and
+        limitorder(bound, "lt", val, .lt) == .lt;
+}
+
+fn limitorder(bound: JsonValue, name: []const u8, val: JsonValue, absent: std.math.Order) std.math.Order {
+    const limit = bound.object.get(name) orelse return absent;
+    return numorder(val, limit) orelse absent;
 }
 
 // The data value at a list directive's slot: .null for a JSON null, and null
@@ -3234,9 +3254,10 @@ fn valdesc(allocator: Allocator, tvals: []const JsonValue) anyerror![]const u8 {
 
 // JSON equality: numbers by value, lists in order, maps by key in any order.
 fn deepequal(a: JsonValue, b: JsonValue) bool {
-    const na = numval(a);
-    const nb = numval(b);
-    if (na != null or nb != null) return na != null and nb != null and na.? == nb.?;
+    if (numval(a) != null or numval(b) != null) {
+        const order = numorder(a, b) orelse return false;
+        return order == .eq;
+    }
 
     return switch (a) {
         .null => b == .null,
@@ -3261,6 +3282,30 @@ fn deepequal(a: JsonValue, b: JsonValue) bool {
         },
         .integer, .float, .number_string => false,
     };
+}
+
+// The order of two numbers, null where one is none. An f64 may hold two whole
+// numbers as one, so they compare as whole numbers.
+fn numorder(a: JsonValue, b: JsonValue) ?std.math.Order {
+    const x = numof(a);
+    const y = numof(b);
+    if (x == .integer and y == .integer) return std.math.order(x.integer, y.integer);
+    // Digits lie past every i64.
+    if (x == .number_string and y == .integer) return std.math.order(pasti64(x.number_string), 0);
+    if (x == .integer and y == .number_string) return std.math.order(0, pasti64(y.number_string));
+    if (x == .number_string and y == .number_string) return digitsorder(x.number_string, y.number_string);
+
+    const fx = numval(x) orelse return null;
+    const fy = numval(y) orelse return null;
+    if (std.math.isNan(fx) or std.math.isNan(fy)) return null;
+    return std.math.order(fx, fy);
+}
+
+fn digitsorder(a: []const u8, b: []const u8) std.math.Order {
+    const below = '-' == a[0];
+    if (below != ('-' == b[0])) return if (below) .lt else .gt;
+    const order = if (a.len == b.len) std.mem.order(u8, a, b) else std.math.order(a.len, b.len);
+    return if (below) order.invert() else order;
 }
 
 fn numval(v: JsonValue) ?f64 {
@@ -3370,7 +3415,7 @@ const NofCount = struct { lo: i64, hi: i64, desc: ?[]const u8 };
 fn natval(v: ?JsonValue) ?i64 {
     const n = v orelse return null;
     if (0 == (@as(i64, T_integer) & typify(n))) return null;
-    return switch (n) {
+    return switch (numof(n)) {
         .integer => |i| if (0 <= i) i else null,
         .float => |f| if (0 <= f and f < 9.0e15) @as(i64, @intFromFloat(f)) else null,
         else => null,
@@ -4149,7 +4194,7 @@ fn fmtStr(allocator: Allocator, val: JsonValue) ![]const u8 {
         .null => "null",
         .bool => |b| if (b) "true" else "false",
         .string => |s| s,
-        .integer, .float => try numtext(allocator, val),
+        .integer, .float, .number_string => try numtext(allocator, val),
         else => "",
     };
 }
@@ -4222,9 +4267,10 @@ fn radixNumber(digits: []const u8, bits: u3) f64 {
 
 fn fmtNumber(allocator: Allocator, val: JsonValue) !JsonValue {
     _ = allocator;
-    return switch (val) {
-        .integer => val,
-        .float => |f| if (std.math.isNan(f)) JsonValue{ .integer = 0 } else val,
+    const num = numof(val);
+    return switch (num) {
+        .integer, .number_string => num,
+        .float => |f| if (std.math.isNan(f)) JsonValue{ .integer = 0 } else num,
         else => {
             const f = jsNumber(val);
             if (std.math.isNan(f)) return JsonValue{ .integer = 0 };
@@ -4245,9 +4291,10 @@ fn fmtTrunc(f: f64) JsonValue {
 
 fn fmtInteger(allocator: Allocator, val: JsonValue) !JsonValue {
     _ = allocator;
-    return switch (val) {
-        .integer => val,
-        else => fmtTrunc(jsNumber(val)),
+    const num = numof(val);
+    return switch (num) {
+        .integer, .number_string => num,
+        else => fmtTrunc(jsNumber(num)),
     };
 }
 
@@ -5119,9 +5166,7 @@ fn validationModify(allocator: Allocator, pval: JsonValue, key: []const u8, pare
     } else if (!isnode(cval)) {
         if (inj.exact_mode) {
             // Exact matching for select.
-            const a = toStdJson(allocator, cval) catch return;
-            const b = toStdJson(allocator, pval) catch return;
-            if (!stdJsonEqual(a, b)) {
+            if (!deepequal(cval, pval)) {
                 const pathmsg = if (1 < inj.path.len)
                     std.fmt.allocPrint(allocator, "at field {s}: ", .{pathifySlice(allocator, inj.path[1..]) catch "<root>"}) catch ""
                 else
@@ -5462,46 +5507,6 @@ fn pathifySlice(allocator: Allocator, path: []const []const u8) anyerror![]const
     return buf.items;
 }
 
-fn stdJsonEqual(a: StdJsonValue, b: StdJsonValue) bool {
-    // Use the runner's equality check logic.
-    const TagType = std.meta.Tag(StdJsonValue);
-    const tag_a: TagType = a;
-    const tag_b: TagType = b;
-
-    if ((tag_a == .integer or tag_a == .float) and (tag_b == .integer or tag_b == .float)) {
-        const fa: f64 = if (tag_a == .integer) @floatFromInt(a.integer) else a.float;
-        const fb: f64 = if (tag_b == .integer) @floatFromInt(b.integer) else b.float;
-        return fa == fb;
-    }
-    if (tag_a != tag_b) return false;
-    return switch (a) {
-        .null => true,
-        .bool => |av| av == b.bool,
-        .integer => |av| av == b.integer,
-        .float => |av| av == b.float,
-        .string => |av| std.mem.eql(u8, av, b.string),
-        .number_string => |av| std.mem.eql(u8, av, b.number_string),
-        .array => |av| {
-            const bv = b.array;
-            if (av.items.len != bv.items.len) return false;
-            for (av.items, bv.items) |ai, bi| {
-                if (!stdJsonEqual(ai, bi)) return false;
-            }
-            return true;
-        },
-        .object => |av| {
-            const bv = b.object;
-            if (av.count() != bv.count()) return false;
-            var it = av.iterator();
-            while (it.next()) |kv| {
-                const bval = bv.get(kv.key_ptr.*) orelse return false;
-                if (!stdJsonEqual(kv.value_ptr.*, bval)) return false;
-            }
-            return true;
-        },
-    };
-}
-
 // ============================================================================
 // Select — filter children matching a query.
 // ============================================================================
@@ -5829,9 +5834,7 @@ fn validateExactMatch(
     }
 
     // Exact scalar match.
-    const a = try toStdJson(allocator, spec_val);
-    const b = try toStdJson(allocator, data_val);
-    if (!stdJsonEqual(a, b)) {
+    if (!deepequal(spec_val, data_val)) {
         const p = try pathifySlice(allocator, path);
         try errs.append(try std.fmt.allocPrint(
             allocator,
@@ -5910,6 +5913,14 @@ fn jsOrder(a: []const u8, b: []const u8) std.math.Order {
     return std.math.order(a.len, b.len);
 }
 
+fn ordernum(order: std.math.Order) f64 {
+    return switch (order) {
+        .lt => -1,
+        .eq => 0,
+        .gt => 1,
+    };
+}
+
 fn selectCmp(
     allocator: Allocator,
     op: []const u8,
@@ -5924,11 +5935,9 @@ fn selectCmp(
     var left: f64 = 0;
     var right: f64 = 0;
     if (data_val == .string and term == .string) {
-        left = switch (jsOrder(data_val.string, term.string)) {
-            .lt => -1,
-            .eq => 0,
-            .gt => 1,
-        };
+        left = ordernum(jsOrder(data_val.string, term.string));
+    } else if (0 != (@as(i64, T_number) & typify(data_val) & typify(term))) {
+        left = ordernum(numorder(data_val, term) orelse .eq);
     } else {
         left = jsNumber(data_val);
         if (term != .null) right = jsNumber(term);
@@ -6146,7 +6155,7 @@ fn condenseBisect(sym: []const JsonValue, key: []const u8) i64 {
 // A kind, symbol id or node index read from an encoding, or -1 for anything
 // but a non-negative integer.
 fn condenseInt(v: JsonValue) i64 {
-    return switch (v) {
+    return switch (numof(v)) {
         .integer => |i| if (0 <= i) i else -1,
         .float => |f| if (f == @trunc(f) and 0 <= f and f < 9.0e15) @as(i64, @intFromFloat(f)) else -1,
         else => -1,
@@ -6231,7 +6240,7 @@ fn condenseParts(allocator: Allocator, path: JsonValue) !?[]const []const u8 {
             for (l.data.items) |p| {
                 const part: []const u8 = switch (p) {
                     .string => |s| s,
-                    .integer, .float => try numtext(allocator, p),
+                    .integer, .float, .number_string => try numtext(allocator, p),
                     else => return null,
                 };
                 try parts.append(part);

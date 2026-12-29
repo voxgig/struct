@@ -78,6 +78,9 @@ strkey: {
     { in: ['a'], out: '' }
     { in: null, out: '' }
     { out: '' }
+    { in: -2.5, out: '-3' }
+    { in: 1234567890123456.5, out: '1234567890123456' }
+    { in: 10000000000000000000, out: '10000000000000000000' }
   ]
 }
 
@@ -542,6 +545,9 @@ pathify: {
     { in: { path: {}, from: 1 }, out:'<unknown-path:{}>' }
     { in: { path: null, from: 1 }, out:'<unknown-path:null>' }
     { in: { from: 1 }, out:'<unknown-path>' }
+    { in: { path: [a,-2.5] }, out:'a.-3' }
+    { in: { path: [a,1234567890123456.5] }, out:'a.1234567890123456' }
+    { in: { path: 10000000000000000000 }, out:'10000000000000000000' }
   ]
 }
 
@@ -667,6 +673,7 @@ typify: {
     { in: false, out: 536871040 }
     { in: null, out: 4194432 }
     { out: 1073741824 }
+    { in: 10000000000000000000, out: 201326720 }
   ]
 }
 
@@ -700,6 +707,9 @@ size: {
 
     { in: true, out: 1 }
     { in: false, out: 0 }
+    { in: -2.5, out: -3 }
+    { in: '12345', out: 5 }
+    { in: '-2.5', out: 4 }
   ]
 }
 
@@ -812,6 +822,15 @@ slice: {
     { in: {val:{x:1},start:1}, out: {x:1} }
     { in: {val:{x:1},start:1,end:2}, out: {x:1} }
 
+    { in: {val:3000000000}, out: 3000000000 }
+    { in: {val:1766995200000, start:0}, out: 1766995200000 }
+    { in: {val:9007199254740991}, out: 9007199254740991 }
+    { in: {val:2.5}, out: 2.5 }
+    { in: {val:-2.5, start:-10, end:10}, out: -2.5 }
+    { in: {val:5, start:10, end:3}, out: 2 }
+    { in: {val:1, start:10, end:3}, out: 2 }
+    { in: {val:'12345', start:0, end:3}, out: '123' }
+    { in: {val:'12345', start:-2}, out: '123' }
   ]
 }
 

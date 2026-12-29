@@ -333,7 +333,8 @@ int voxgig_typify(const voxgig_value* v) {
     double d = voxgig_as_double(v);
     if (isnan(d))
       return VOXGIG_T_NOVAL;
-    return VOXGIG_T_SCALAR | VOXGIG_T_NUMBER | VOXGIG_T_DECIMAL;
+    return VOXGIG_T_SCALAR | VOXGIG_T_NUMBER |
+           (isfinite(d) && floor(d) == d ? VOXGIG_T_INTEGER : VOXGIG_T_DECIMAL);
   }
   if (voxgig_is_string(v))
     return VOXGIG_T_SCALAR | VOXGIG_T_STRING;
@@ -408,9 +409,11 @@ int64_t voxgig_size(const voxgig_value* v) {
   if (voxgig_is_string(v))
     return (int64_t)voxgig_string_len(v);
   if (voxgig_is_int(v))
-    return (int64_t)floor((double)voxgig_as_int(v));
-  if (voxgig_is_double(v))
-    return (int64_t)floor(voxgig_as_double(v));
+    return voxgig_as_int(v);
+  if (voxgig_is_double(v)) {
+    double d = voxgig_as_double(v);
+    return isnan(d) ? 0 : d < -0x1p63 ? INT64_MIN : 0x1p63 <= d ? INT64_MAX : (int64_t)floor(d);
+  }
   if (voxgig_is_bool(v))
     return voxgig_as_bool(v) ? 1 : 0;
   return 0;
@@ -422,16 +425,24 @@ int64_t voxgig_size(const voxgig_value* v) {
 
 voxgig_value* voxgig_slice(voxgig_value* v, voxgig_value* start, voxgig_value* end, bool mutate) {
   if (voxgig_is_number(v)) {
-    int64_t s =
-        (voxgig_is_int(start) || voxgig_is_double(start)) ? voxgig_as_int(start) : INT64_MIN / 2;
-    int64_t e = (voxgig_is_int(end) || voxgig_is_double(end)) ? voxgig_as_int(end) : INT64_MAX / 2;
-    e -= 1;
-    int64_t val = voxgig_as_int(v);
-    if (val < s)
-      val = s;
-    if (val > e)
-      val = e;
-    return voxgig_new_int(val);
+    if (voxgig_is_int(v) && !voxgig_is_double(start) && !voxgig_is_double(end)) {
+      int64_t n = voxgig_as_int(v);
+      int64_t e = voxgig_as_int(end);
+      if (voxgig_is_int(start) && n < voxgig_as_int(start))
+        n = voxgig_as_int(start);
+      if (voxgig_is_int(end) && n >= e)
+        n = INT64_MIN < e ? e - 1 : e;
+      return voxgig_new_int(n);
+    }
+    double d = voxgig_as_double(v);
+    double n = d;
+    if (voxgig_is_number(start) && n < voxgig_as_double(start))
+      n = voxgig_as_double(start);
+    if (voxgig_is_number(end) && n > voxgig_as_double(end) - 1)
+      n = voxgig_as_double(end) - 1;
+    if (n == d && voxgig_is_int(v))
+      return voxgig_new_int(voxgig_as_int(v));
+    return floor(n) == n && fabs(n) < 0x1p53 ? voxgig_new_int((int64_t)n) : voxgig_new_double(n);
   }
 
   int64_t vlen = voxgig_size(v);
@@ -518,6 +529,8 @@ voxgig_value* voxgig_slice(voxgig_value* v, voxgig_value* start, voxgig_value* e
  * strkey
  * ===========================================================================*/
 
+static void cond_numstr(double d, char* buf, size_t cap);
+
 char* voxgig_strkey(voxgig_value* key) {
   if (!key || voxgig_is_undef(key))
     return xstrdup_s("");
@@ -530,10 +543,9 @@ char* voxgig_strkey(voxgig_value* key) {
     if (voxgig_is_int(key)) {
       return intstr(voxgig_as_int(key));
     }
-    double d = voxgig_as_double(key);
-    if (d == floor(d))
-      return intstr((int64_t)d);
-    return intstr((int64_t)floor(d));
+    char num[NUMSTR_CAP];
+    cond_numstr(floor(voxgig_as_double(key)), num, sizeof num);
+    return xstrdup_s(num);
   }
   return xstrdup_s("");
 }
@@ -1297,12 +1309,7 @@ char* voxgig_pathify(voxgig_value* val, int startin, int endin) {
           continue;
         char* part;
         if (voxgig_is_number(p)) {
-          int64_t n;
-          if (voxgig_is_int(p))
-            n = voxgig_as_int(p);
-          else
-            n = (int64_t)floor(voxgig_as_double(p));
-          part = intstr(n);
+          part = voxgig_strkey(p);
         } else {
           /* Remove dots from string. */
           const char* ps = voxgig_as_string(p);

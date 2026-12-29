@@ -111,6 +111,8 @@ public func select_CMP(_ inj: Injection, _ val: Value, _ ref: String, _ store: V
   if case .string(let a) = point, case .string(let b) = term {
     let (x, y) = (a.utf16, b.utf16)
     left = x.elementsEqual(y) ? 0 : x.lexicographicallyPrecedes(y) ? -1 : 1
+  } else if case .int(let a) = point, case .int(let b) = term {
+    left = a < b ? -1 : a == b ? 0 : 1
   } else {
     left = jsNumber(point)
     if case .null = term { right = 0 } else { right = jsNumber(term) }

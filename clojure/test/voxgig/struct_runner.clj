@@ -652,7 +652,34 @@
                ["1e21 reads back" (reads-back 1e21)]
                ["-2^63 reads back" (reads-back -9.223372036854775808E18)]
                ["the largest double reads back" (reads-back Double/MAX_VALUE)]
-               ["a list holding 1e21" (.startsWith ^String (js (olist 0.5 1e21)) "[0.5,1")]]))))
+               ["a list holding 1e21" (.startsWith ^String (js (olist 0.5 1e21)) "[0.5,1")]])))
+  (checks "strkey-number-past-a-long"
+          (fn []
+            [["a long keeps its digits" (= "9007199254740993" (s/strkey 9007199254740993))]
+             ["2^64 - 1" (= "18446744073709551615" (s/strkey 18446744073709551615N))]
+             ["a decimal's whole part" (= "9007199254740993" (s/strkey 9007199254740993.5M))]
+             ["1e19" (= "10000000000000000000" (s/strkey 1e19))]
+             ["-1e19" (= "-10000000000000000000" (s/strkey -1e19))]
+             ["-0.0" (= "0" (s/strkey -0.0))]
+             ["NaN is no key" (= "" (s/strkey Double/NaN))]
+             ["Infinity" (= "Infinity" (s/strkey Double/POSITIVE_INFINITY))]
+             ["a path" (= "a.18446744073709551615.-3" (s/pathify (olist "a" 18446744073709551615N -2.5)))]
+             ["the size of 1e19" (== 1e19 (s/size 1e19))]
+             ["a slice below 1e19" (== 5 (s/slice 5 nil 1e19))]
+             ["a slice below the smallest long" (== -9223372036854775809N (s/slice 0 nil Long/MIN_VALUE))]]))
+  (checks "a-double-is-the-whole-number-it-holds"
+          (fn []
+            (let [ids #(count (s/select (olist (omap "id" %1)) (omap "id" %2)))
+                  near #(s/select (olist (omap "id" 9007199254740992) (omap "id" 9007199254740993))
+                                  (omap "id" %))]
+              [["3.0 is an integer" (= (s/typify 3) (s/typify 3.0))]
+               ["1e19 is an integer" (= (s/typify 3) (s/typify 1e19))]
+               ["3.5 is a decimal" (not= (s/typify 3) (s/typify 3.5))]
+               ["Infinity is a decimal" (= (s/typify 3.5) (s/typify Double/POSITIVE_INFINITY))]
+               ["3 finds 3.0" (= 1 (ids 3.0 3))]
+               ["3.0 finds 3" (= 1 (ids 3 3.0))]
+               ["3.5 does not find 3" (= 0 (ids 3 3.5))]
+               ["an id finds itself alone" (= [9007199254740993] (mapv #(get % "id") (near 9007199254740993)))]]))))
 
 ;; ---------------------------------------------------------------------------
 ;; inject: what the corpus cannot time

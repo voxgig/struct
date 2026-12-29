@@ -307,6 +307,25 @@ object Runner {
 
   // ---------------- validate: what the corpus cannot express ----------------
 
+  // What a double's text is, which the corpus cannot say: a port may read its
+  // numbers as another type.
+  def runNumberLocal(): Unit =
+    for (
+      (num, text) <- Seq(
+        (1e19, "10000000000000000000"),
+        (-1e19, "-10000000000000000000"),
+        (1e21, "1e+21"),
+        (1.5e300, "1.5e+300"),
+        (12345678.9, "12345678.9"),
+        (0.000001, "0.000001"),
+        (-1.5e-7, "-1.5e-7")
+      )
+    )
+      runLocal("number-text " + text) {
+        stringify(VNum(num)) == text && jsonify(VNum(num)) == text &&
+        strkey(VNum(num)) == numToString(Math.floor(num))
+      }
+
   def runValidateLocal(): Unit = {
     runLocal("validate-child-one-error-per-failure") {
       def errs(data: Value, spec: Value): Value = {
@@ -528,6 +547,7 @@ object Runner {
       runSet("validate." + gn, getprop(validates, VStr(gn)), arg1(vin => validate(vget(vin, "data"), vget(vin, "spec"))), false)
     }
     runValidateLocal()
+    runNumberLocal()
     runLocaleLocal()
 
     Seq("basic", "operators", "edge", "alts").foreach { gn =>

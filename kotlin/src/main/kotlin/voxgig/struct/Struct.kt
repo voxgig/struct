@@ -307,10 +307,7 @@ object Struct {
         if (key == null || key === UNDEF) return ""
         val t = typify(key)
         if (t and T_STRING != 0) return key as String
-        if (t and T_NUMBER != 0) {
-            val d = (key as Number).toDouble()
-            return if (floor(d) == d) d.toLong().toString() else floor(d).toLong().toString()
-        }
+        if (t and T_NUMBER != 0) return floorstr(key as Number)
         return ""
     }
 
@@ -726,14 +723,15 @@ object Struct {
         startObj: Any?,
         endObj: Any?,
     ): Any? {
+        if (value is Number) {
+            val d = value.toDouble()
+            val low = if (startObj is Number) Math.max(d, startObj.toDouble()) else d
+            val clamped = if (endObj is Number) Math.min(low, endObj.toDouble() - 1) else low
+            return if (clamped == d && isint(value)) value else clamped
+        }
+
         var start = if (startObj is Number) floor(startObj.toDouble()).toInt() else null
         var end = if (endObj is Number) floor(endObj.toDouble()).toInt() else null
-
-        if (value is Number) {
-            val min = start ?: Int.MIN_VALUE
-            val max = (end ?: Int.MAX_VALUE) - 1
-            return value.toDouble().coerceIn(min.toDouble(), max.toDouble())
-        }
 
         val vlen = size(value)
         if (end != null && start == null) start = 0
@@ -1043,14 +1041,21 @@ object Struct {
         }
     }
 
+    // An integer type past 2^53 has more digits than a double holds, so it writes its own.
     private fun numstr(n: Number): String {
         val d = n.toDouble()
-        return if (d.isFinite() && floor(d) == d) d.toLong().toString() else n.toString().lowercase(Locale.ROOT)
+        val whole = d.isFinite() && floor(d) == d
+        if (whole && Math.abs(d) < 1e15) return d.toLong().toString()
+        if (whole && (n is Double || n is Float)) return StringBuilder().also { _jsonDouble(d, it) }.toString()
+        return n.toString().lowercase(Locale.ROOT)
     }
 
-    private fun jsonNumber(n: Number): Number {
+    // String(Math.floor(n)).
+    private fun floorstr(n: Number): String {
         val d = n.toDouble()
-        return if (d.isFinite() && floor(d) == d) d.toLong() else d
+        if (d.isInfinite()) return if (0 < d) "Infinity" else "-Infinity"
+        if (n is BigDecimal) return n.setScale(0, RoundingMode.FLOOR).toString()
+        return if (floor(d) == d) numstr(n) else numstr(floor(d))
     }
 
     fun pathify(value: Any?): String = pathify(value, null, null)
@@ -1079,7 +1084,7 @@ object Struct {
             if (use.isEmpty()) return "<root>"
             return use.filter { iskey(it) }.joinToString(".") {
                 when (it) {
-                    is Number -> floor(it.toDouble()).toLong().toString()
+                    is Number -> floorstr(it)
                     else -> it.toString().replace(".", "")
                 }
             }
@@ -1618,8 +1623,7 @@ object Struct {
         if (v == null) return "null"
         if (v is Number) {
             val d = v.toDouble()
-            if (d.isFinite() && floor(d) == d) return d.toLong().toString()
-            return v.toString()
+            return if (d.isFinite() && floor(d) == d) numstr(v) else v.toString()
         }
         if (v is Boolean) return if (v) "true" else "false"
         return v.toString()
@@ -1664,13 +1668,13 @@ object Struct {
             "string" to WalkApply { _, v, _, _ -> if (isnode(v)) v else jsString(v) },
             "number" to
                 WalkApply { _, v, _, _ ->
-                    if (isnode(v)) {
+                    if (isnode(v) || v is Long || v is BigInteger) {
                         v
                     } else {
                         val d = jsNumber(v)
                         when {
                             d.isNaN() -> 0L
-                            floor(d) == d -> d.toLong()
+                            floor(d) == d && Math.abs(d) < Long.MAX_VALUE -> d.toLong()
                             else -> d
                         }
                     }
@@ -2689,7 +2693,7 @@ object Struct {
             } else if (islike) {
                 reTest(like!!, cval as String)
             } else {
-                _inrange(bound, (cval as Number).toDouble())
+                _inrange(bound, cval as Number)
             }
 
         if (!inbound) {
@@ -2773,17 +2777,17 @@ object Struct {
     // A number within a valid $RANGE bound.
     private fun _inrange(
         bound: Any?,
-        value: Double,
+        value: Number,
     ): Boolean {
-        val min = lookup(bound, "min")
-        val max = lookup(bound, "max")
-        val gt = lookup(bound, "gt")
-        val lt = lookup(bound, "lt")
+        fun against(
+            name: String,
+            absent: Int,
+        ): Int {
+            val limit = lookup(bound, name)
+            return if (UNDEF === limit) absent else numcmp(value, limit as Number)
+        }
 
-        return (UNDEF === min || (min as Number).toDouble() <= value) &&
-            (UNDEF === max || value <= (max as Number).toDouble()) &&
-            (UNDEF === gt || (gt as Number).toDouble() < value) &&
-            (UNDEF === lt || value < (lt as Number).toDouble())
+        return 0 <= against("min", 0) && against("max", 0) <= 0 && 0 < against("gt", 1) && against("lt", -1) < 0
     }
 
     // Every key of the data map is admitted by a spec: { '`$KEYS`': spec }.
@@ -3150,18 +3154,33 @@ object Struct {
         return if (null == prior) inj.dparent else lookup(prior.dparent, prior.key)
     }
 
+    // -1, 0 or 1 as a is below, at or above b. Two integers that a double holds as one are told
+    // apart by their own digits.
+    private fun numcmp(
+        a: Number,
+        b: Number,
+    ): Int {
+        val x = a.toDouble()
+        val y = b.toDouble()
+        if (x != y) return if (x < y) -1 else 1
+        if (Math.abs(x) < 1e15 || !isint(a) || !isint(b)) return 0
+        return BigInteger(a.toString()).compareTo(BigInteger(b.toString()))
+    }
+
+    private fun isint(n: Number): Boolean = n is Long || n is Int || n is BigInteger
+
     // JSON equality: numbers by value, lists in order, maps by key in any order.
     private fun _deepequal(
         a: Any?,
         b: Any?,
     ): Boolean {
         // TS ===: identity, or value equality for numbers, strings and booleans.
-        if (a === b || (a is Number && b is Number && a.toDouble() == b.toDouble()) || ((a is String || a is Boolean) && a == b)) {
-            return true
-        }
+        if (a === b || ((a is String || a is Boolean) && a == b)) return true
 
         val atype = typify(a)
-        if (atype != typify(b) || 0 == ((T_LIST or T_MAP) and atype)) return false
+        val btype = typify(b)
+        if (0 != (T_NUMBER and atype and btype)) return 0 == numcmp(a as Number, b as Number)
+        if (atype != btype || 0 == ((T_LIST or T_MAP) and atype)) return false
 
         val akeys = keysof(a)
         val bkeys = keysof(b)
@@ -3399,7 +3418,7 @@ object Struct {
                 }
             } else if (exact) {
                 // TS !==: numbers compare by value, so a Long tag equals a Double literal.
-                if (cval != pval && !(cval is Number && pval is Number && cval.toDouble() == pval.toDouble())) {
+                if (cval != pval && !_deepequal(cval, pval)) {
                     val pathmsg = if (size(inj.path) > 1) "at field " + pathify(inj.path, 1) + ": " else ""
                     inj.errs.add("Value " + pathmsg + jsString(cval) + " should equal " + jsString(pval) + ".")
                 }
@@ -3626,6 +3645,8 @@ object Struct {
             val (a, b) =
                 if (point is String && term is String) {
                     Pair(point.compareTo(term).toDouble(), 0.0)
+                } else if (0 != (T_NUMBER and typify(point) and typify(term))) {
+                    Pair(numcmp(point as Number, term as Number).toDouble(), 0.0)
                 } else {
                     Pair(jsNumber(point), if (term == null) 0.0 else jsNumber(term))
                 }

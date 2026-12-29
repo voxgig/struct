@@ -223,8 +223,8 @@ function size(val: any): number {
 
 function slice<V>(val: V, start?: number, end?: number, mutate?: boolean): V {
   if (S_number === typeof val) {
-    start = null == start || S_number !== typeof start ? Number.MIN_SAFE_INTEGER : start
-    end = (null == end || S_number !== typeof end ? Number.MAX_SAFE_INTEGER : end) - 1
+    start = null == start || S_number !== typeof start ? -Infinity : start
+    end = (null == end || S_number !== typeof end ? Infinity : end) - 1
     return Math.min(Math.max(val as number, start), end) as V
   }
 

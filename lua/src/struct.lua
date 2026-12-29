@@ -905,7 +905,10 @@ local function slice(val, start, endidx, mutate)
   -- Number clamping: slice(num, min) or slice(num, min, max)
   if S_number == type(val) then
     local minv = (start ~= nil and S_number == type(start)) and start or (-1 / 0)
-    local maxv = (endidx ~= nil and S_number == type(endidx)) and (endidx - 1) or (1 / 0)
+    local maxv = 1 / 0
+    if S_number == type(endidx) then
+      maxv = math.mininteger == endidx and endidx or endidx - 1
+    end
     return math.min(math.max(val, minv), maxv)
   end
 

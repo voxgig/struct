@@ -150,7 +150,9 @@ String numToString(num n) {
     if (n.isInfinite) return n > 0 ? 'Infinity' : '-Infinity';
     if (n == n.truncateToDouble() && n.abs() < 1e16)
       return n.toInt().toString();
-    return n.toString();
+    // The Dart VM ends a whole double with .0, up to 1e21.
+    final text = n.toString();
+    return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
   }
   return n.toString();
 }
@@ -411,11 +413,10 @@ dynamic clone([dynamic v]) {
 
 dynamic slice(dynamic val, [dynamic start, dynamic end, bool mutate = false]) {
   if (val is num) {
-    num? lo = start is num ? start : null;
-    num? hi = end is num ? (end - 1) : null;
-    if (hi != null && val > hi) return hi;
-    if (lo != null && val < lo) return lo;
-    return val;
+    num low = start is num && val < start ? start : val;
+    // The smallest int less one is the largest.
+    num high = end is! num ? low : (end - 1 < end ? end - 1 : end);
+    return low > high ? high : low;
   }
   if (val is List || val is String) {
     var vlen = size(val);
@@ -3613,13 +3614,8 @@ void _condenseCollect(dynamic val, Set<String> acc) {
   }
 }
 
-// An integral number keys as its integer, so 1 and 1.0 share one node.
-String _condenseNumKey(num n) {
-  final d = n.toDouble();
-  return d == d.truncateToDouble() && d.abs() < 9007199254740992.0
-      ? d.toInt().toString()
-      : d.toString();
-}
+// 1 and 1.0 share one node.
+String _condenseNumKey(num n) => numToString(n);
 
 dynamic condense(dynamic val) {
   final symset = <String>{};

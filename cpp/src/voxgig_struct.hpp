@@ -215,6 +215,8 @@ inline const std::string& S_IMMUTABLE() {
 // strkey / getprop / setprop / delprop / getelem
 // ===========================================================================
 
+inline std::string js_string(const Value& v);
+
 inline std::string strkey(const Value& key) {
   if (key.is_undef())
     return S_MT();
@@ -226,9 +228,7 @@ inline std::string strkey(const Value& key) {
     return std::to_string(key.as_int());
   if (key.is_double()) {
     double d = key.as_double();
-    if (std::floor(d) == d)
-      return std::to_string(static_cast<int64_t>(d));
-    return std::to_string(static_cast<int64_t>(std::floor(d)));
+    return std::isnan(d) ? S_MT() : js_string(Value(std::floor(d)));
   }
   return S_MT();
 }
@@ -527,20 +527,21 @@ inline Value filter(const Value& v, const ItemCheck& check) {
 inline Value slice(const Value& val, const Value& start_v, const Value& end_v) {
   // Number case: bound between start and end-1.
   if (val.is_number()) {
-    double n = val.as_double();
-    int64_t lo = std::numeric_limits<int64_t>::min();
-    int64_t hi = std::numeric_limits<int64_t>::max();
-    if (start_v.is_number())
-      lo = start_v.as_int();
-    if (end_v.is_number())
-      hi = end_v.as_int() - 1;
-    if (n < lo)
-      n = lo;
-    if (n > hi)
-      n = hi;
-    if (val.is_int())
-      return Value(static_cast<int64_t>(n));
-    return Value(n);
+    if (val.is_int() && !start_v.is_double() && !end_v.is_double()) {
+      int64_t n = val.as_int();
+      if (start_v.is_int())
+        n = std::max(n, start_v.as_int());
+      if (end_v.is_int())
+        n = std::min(n, std::max<int64_t>(end_v.as_int(), INT64_MIN + 1) - 1);
+      return Value(n);
+    }
+    const double d = val.as_double();
+    const double low = start_v.is_number() ? std::max(d, start_v.as_double()) : d;
+    const double n = end_v.is_number() ? std::min(low, end_v.as_double() - 1) : low;
+    if (n == d)
+      return val;
+    const bool whole = val.is_int() && std::floor(n) == n && std::fabs(n) < 0x1p53;
+    return whole ? Value(static_cast<int64_t>(n)) : Value(n);
   }
 
   int vlen = static_cast<int>(size(val));
@@ -1039,6 +1040,14 @@ inline double _js_to_number(const Value& v) {
   return v.is_number() ? v.as_double() : std::nan("");
 }
 
+// -1, 0 or 1 as a is below, at or above b. A double may hold two integers as one, so they
+// compare as integers.
+inline int _num_compare(const Value& a, const Value& b) {
+  const auto order = [](auto x, auto y) { return (x > y) - (x < y); };
+  return a.is_int() && b.is_int() ? order(a.as_int(), b.as_int())
+                                  : order(a.as_double(), b.as_double());
+}
+
 // compare() in the order of UTF-16 code units, as JavaScript compares text: U+E000 to U+FFFF,
 // which 0xEE or 0xEF leads in UTF-8, come after every other character.
 inline int _js_compare(const std::string& a, const std::string& b) {
@@ -1270,10 +1279,8 @@ inline std::string pathify(const Value& v, int startin, int endin) {
     valid = true;
     for (const auto& e : *v.as_list()) {
       if (iskey(e)) {
-        if (e.is_int())
-          parts.push_back(std::to_string(e.as_int()));
-        else if (e.is_double())
-          parts.push_back(std::to_string(static_cast<int64_t>(std::floor(e.as_double()))));
+        if (e.is_number())
+          parts.push_back(strkey(e));
         else {
           std::string s = e.as_string();
           // Strip dots — TS regex /\./g.
@@ -1290,8 +1297,7 @@ inline std::string pathify(const Value& v, int startin, int endin) {
     parts.push_back(v.as_string());
   } else if (v.is_number()) {
     valid = true;
-    parts.push_back(v.is_int() ? std::to_string(v.as_int())
-                               : std::to_string(static_cast<int64_t>(std::floor(v.as_double()))));
+    parts.push_back(strkey(v));
   }
 
   int start = std::max(0, startin);
@@ -4018,10 +4024,11 @@ inline bool inrange(const Value& bound, const Value& val) {
   Value max = lookup_v(bound, Value("max"));
   Value gt = lookup_v(bound, Value("gt"));
   Value lt = lookup_v(bound, Value("lt"));
-  double v = val.as_double();
 
-  return (min.is_undef() || min.as_double() <= v) && (max.is_undef() || v <= max.as_double()) &&
-         (gt.is_undef() || gt.as_double() < v) && (lt.is_undef() || v < lt.as_double());
+  return (min.is_undef() || _num_compare(min, val) <= 0) &&
+         (max.is_undef() || _num_compare(val, max) <= 0) &&
+         (gt.is_undef() || _num_compare(gt, val) < 0) &&
+         (lt.is_undef() || _num_compare(val, lt) < 0);
 }
 
 // A string's length in code points: its UTF-8 bytes that do not continue a character.
@@ -4930,6 +4937,8 @@ inline Value CMP_FN(Injection& inj, const Value& val, const std::string& ref, co
   double left, right = 0;
   if (point.is_string() && term.is_string()) {
     left = _js_compare(point.as_string(), term.as_string());
+  } else if (point.is_int() && term.is_int()) {
+    left = _num_compare(point, term);
   } else {
     left = _js_to_number(point);
     if (!term.is_null())

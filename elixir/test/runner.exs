@@ -616,6 +616,7 @@ defmodule Runner do
     run_condense_local()
     run_walk_local()
     run_long_local()
+    run_number_local()
     run_validate_local()
     run_scope_local()
     run_inject_local()
@@ -731,6 +732,24 @@ defmodule Runner do
 
   # Reading a node once per element took items 3 s or more at this size, and
   # walk 14 s, where one read takes well under a tenth of a second.
+  defp run_number_local do
+    checks("number-text", fn ->
+      for {num, text, key} <- [
+            {1.0e19, "10000000000000000000", "10000000000000000000"},
+            {-1.0e19, "-10000000000000000000", "-10000000000000000000"},
+            {1.0e21, "1e+21", "1e+21"},
+            {1.5e300, "1.5e+300", "1.5e+300"},
+            {1.2345678901234568e20, "123456789012345680000", "123456789012345680000"},
+            {12_345_678.9, "12345678.9", "12345678"},
+            {0.000001, "0.000001", "0"},
+            {-1.5e-7, "-1.5e-7", "-1"},
+            {-2.5, "-2.5", "-3"}
+          ] do
+        {text, S.stringify(num) == text and S.jsonify(num) == text and S.strkey(num) == key}
+      end
+    end)
+  end
+
   defp run_long_local do
     n = 20_000
     numbers = Enum.to_list(1..n)

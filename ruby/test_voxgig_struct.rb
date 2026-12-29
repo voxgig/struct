@@ -1162,6 +1162,18 @@ class TestVoxgigStruct < Minitest::Test
     assert_equal({ 'a' => 1, 'b' => 'X' }, parent)
   end
 
+  def test_strkey_numbers
+    {
+      9_007_199_254_740_993 => '9007199254740993',
+      1e19 => '10000000000000000000',
+      -2.5 => '-3',
+      -0.0 => '0',
+      Float::NAN => '',
+      -Float::INFINITY => '-Infinity'
+    }.each { |num, key| assert_equal key, VoxgigStruct.strkey(num) }
+    assert_equal 'a.10000000000000000000.-3', VoxgigStruct.pathify(['a', 1e19, -2.5])
+  end
+
   # validate(nil, ['`$EXACT`', nil]) is the precise corpus case that
   # the old MIXED branch was tailored for. With the runner now doing
   # nested NULLMARK substitution and setval treating nil/UNDEF

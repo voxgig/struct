@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -425,7 +426,7 @@ inline int typify(const Value& v) {
     double d = v.as_double();
     if (std::isnan(d))
       return T_noval;
-    return T_scalar | T_number | T_decimal;
+    return T_scalar | T_number | (std::isfinite(d) && std::floor(d) == d ? T_integer : T_decimal);
   }
   if (v.is_string())
     return T_scalar | T_string;
@@ -511,9 +512,17 @@ inline int64_t size_of(const Value& v) {
   if (v.is_string())
     return static_cast<int64_t>(v.as_string().size());
   if (v.is_int())
-    return static_cast<int64_t>(std::floor(static_cast<double>(v.as_int())));
-  if (v.is_double())
-    return static_cast<int64_t>(std::floor(v.as_double()));
+    return v.as_int();
+  if (v.is_double()) {
+    const double d = v.as_double();
+    if (std::isnan(d))
+      return 0;
+    if (d < -0x1p63)
+      return std::numeric_limits<int64_t>::min();
+    if (0x1p63 <= d)
+      return std::numeric_limits<int64_t>::max();
+    return static_cast<int64_t>(std::floor(d));
+  }
   if (v.is_bool())
     return v.as_bool() ? 1 : 0;
   return 0;

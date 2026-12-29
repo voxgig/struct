@@ -52,6 +52,49 @@ final class NumberTextTests: XCTestCase {
     }
   }
 
+  // A double past Int64 stops a program that converts it with Int64(d).
+  func testKeysAndSizesPastInt64() {
+    let keys: [(Value, String)] = [
+      (.int(9_007_199_254_740_993), "9007199254740993"),
+      (.double(1e19), "10000000000000000000"),
+      (.double(-1e19), "-10000000000000000000"),
+      (.double(1e21), "1e+21"),
+      (.double(-2.5), "-3"),
+      (.double(.infinity), "Infinity"),
+      (.double(.nan), ""),
+    ]
+    for (key, want) in keys {
+      XCTAssertEqual(want, strkey(key))
+    }
+    let parts = Value.list(VList([.string("a"), .double(1e19), .double(-2.5)]))
+    XCTAssertEqual("a.10000000000000000000.-3", pathify(parts))
+    XCTAssertEqual(T_scalar | T_number | T_integer, typify(.double(1e19)))
+    XCTAssertEqual(T_noval, typify(.double(.nan)))
+    XCTAssertEqual(Int.max, size(.double(1e19)))
+    XCTAssertEqual(Int.min, size(.double(-1e19)))
+  }
+
+  func testNeighbouringIdsStayApart() {
+    let low = Value.int(9_007_199_254_740_992)
+    let high = Value.int(9_007_199_254_740_993)
+    let queries: [Value] = [
+      high,
+      .map(VMap([("`$GT`", low)])),
+      .list(VList([.string("`$RANGE`"), .map(VMap([("gt", low)]))])),
+    ]
+    for query in queries {
+      let records = Value.list(VList([.map(VMap([("id", low)])), .map(VMap([("id", high)]))]))
+      let found = select(records, .map(VMap([("id", query)])))
+      XCTAssertEqual(1, size(found), stringify(query))
+      XCTAssertEqual(high, getpath(found, .string("0.id")))
+    }
+    XCTAssertNoThrow(try validate(.list(VList([low, high])), .list(VList([.string("`$UNIQUE`")]))))
+    XCTAssertEqual(high, slice(high))
+    XCTAssertEqual(.int(.max), slice(.int(.max), 0))
+    XCTAssertEqual(.int(9), slice(high, 0, 10))
+    XCTAssertEqual(.int(.min), slice(.int(0), nil, .min))
+  }
+
   // Whatever the notation, the text must read back as the same double.
   func testRoundTrips() {
     let vals: [Double] = [

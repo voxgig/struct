@@ -557,9 +557,37 @@ defmodule Voxgig.Struct do
     end
   end
 
+  # Erlang's shortest digits, laid out as JavaScript lays them out.
   defp shortest_float(n) do
-    s = :erlang.float_to_binary(n, [:short])
-    s
+    {mant, exp} =
+      case String.split(:erlang.float_to_binary(abs(n), [:short]), "e") do
+        [mant, exp] -> {mant, String.to_integer(exp)}
+        [mant] -> {mant, 0}
+      end
+
+    [whole, frac] = String.split(mant, ".")
+    trimmed = String.trim_leading(whole <> frac, "0")
+    digits = String.trim_trailing(trimmed, "0")
+    size = byte_size(digits)
+    point = exp + byte_size(trimmed) - byte_size(frac)
+    sign = if n < 0, do: "-", else: ""
+
+    sign <>
+      cond do
+        size <= point and point <= 21 ->
+          digits <> String.duplicate("0", point - size)
+
+        0 < point and point <= 21 ->
+          binary_part(digits, 0, point) <> "." <> binary_part(digits, point, size - point)
+
+        -6 < point and point <= 0 ->
+          "0." <> String.duplicate("0", -point) <> digits
+
+        true ->
+          <<first::binary-size(1), rest::binary>> = digits
+          expsign = if point < 1, do: "e-", else: "e+"
+          first <> if(rest == "", do: "", else: "." <> rest) <> expsign <> Integer.to_string(abs(point - 1))
+      end
   end
 
   defp js_string(nil), do: "null"
@@ -676,7 +704,8 @@ defmodule Voxgig.Struct do
       ismap(v) -> length(map_pairs(v))
       is_binary(v) -> String.length(v)
       is_boolean(v) -> if v, do: 1, else: 0
-      is_number(v) -> trunc(Float.floor(v / 1))
+      is_integer(v) -> v
+      is_float(v) -> trunc(Float.floor(v))
       true -> 0
     end
   end
@@ -912,14 +941,8 @@ defmodule Voxgig.Struct do
   def slice(val, start \\ nil, stop \\ nil, mutate \\ false) do
     cond do
       is_number(val) and not is_boolean(val) ->
-        lo = if is_number(start), do: start, else: nil
-        hi = if is_number(stop), do: stop - 1, else: nil
-
-        cond do
-          hi != nil and val > hi -> hi
-          lo != nil and val < lo -> lo
-          true -> val
-        end
+        low = if is_number(start) and val < start, do: start, else: val
+        if is_number(stop) and low > stop - 1, do: stop - 1, else: low
 
       islist(val) or is_binary(val) ->
         slice_seq(val, start, stop, mutate)

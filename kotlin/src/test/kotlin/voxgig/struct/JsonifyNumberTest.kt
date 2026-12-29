@@ -67,6 +67,71 @@ class JsonifyNumberTest {
     }
 
     @Test
+    fun aKeyAndATextKeepTheValue() {
+        // The number, as a key or a path part, stringified.
+        val rows =
+            listOf(
+                Triple(9007199254740993L, "9007199254740993", "9007199254740993"),
+                Triple(Long.MIN_VALUE, "-9223372036854775808", "-9223372036854775808"),
+                Triple(BigInteger("18446744073709551615"), "18446744073709551615", "18446744073709551615"),
+                Triple(BigDecimal("1000000000000000.01"), "1000000000000000", "1000000000000000.01"),
+                Triple(BigDecimal("9007199254740993.5"), "9007199254740993", "9007199254740993.5"),
+                Triple(1e19, "10000000000000000000", "10000000000000000000"),
+                Triple(-1e19, "-10000000000000000000", "-10000000000000000000"),
+                Triple(1e21, "1e+21", "1e+21"),
+                Triple(-2.5, "-3", "-2.5"),
+                Triple(1.5e300, "1.5e+300", "1.5e+300"),
+                Triple(5.0, "5", "5"),
+                Triple(0.1f, "0", "0.1"),
+                Triple(Double.POSITIVE_INFINITY, "Infinity", "infinity"),
+                Triple(Double.NaN, "", "nan"),
+            )
+        for ((num, key, text) in rows) {
+            assertEquals(key, Struct.strkey(num), num.toString())
+            assertEquals(text, Struct.stringify(num), num.toString())
+        }
+        assertEquals("a.9007199254740993.-3", Struct.pathify(listOf("a", 9007199254740993L, -2.5)))
+        val spec =
+            mapOf(
+                "n" to listOf("`\$FORMAT`", "number", "`id`"),
+                "s" to listOf("`\$FORMAT`", "string", "`id`"),
+            )
+        for (num in listOf<Number>(9007199254740993L, BigInteger("18446744073709551615"), 1e19)) {
+            assertEquals(mapOf("n" to num, "s" to Struct.stringify(num)), Struct.transform(mapOf("id" to num), spec))
+        }
+    }
+
+    @Test
+    fun neighbouringIdsStayApart() {
+        val big = BigInteger("18446744073709551615")
+        val pairs =
+            listOf<Pair<Number, Number>>(
+                Pair(9007199254740992L, 9007199254740993L),
+                Pair(-9007199254740993L, -9007199254740992L),
+                Pair(Long.MAX_VALUE, BigInteger("9223372036854775808")),
+                Pair(big, big.add(BigInteger.ONE)),
+            )
+        for ((low, high) in pairs) {
+            val queries =
+                listOf(high, mutableMapOf("`\$GT`" to low), mutableListOf("`\$RANGE`", mutableMapOf("gt" to low)))
+            for (query in queries) {
+                val records = mutableListOf(mutableMapOf<String, Any?>("id" to low), mutableMapOf<String, Any?>("id" to high))
+                val found = Struct.select(records, mutableMapOf("id" to query))
+                assertEquals(1, found.size, query.toString())
+                assertEquals(high, Struct.getprop(found[0], "id"))
+            }
+            assertEquals(high, Struct.slice(high, null, null))
+            val ids = mutableListOf(low, high)
+            assertEquals<Any?>(ids, Struct.validate(ids, mutableListOf("`\$UNIQUE`")))
+        }
+        assertEquals(1766995200000L, Struct.slice(1766995200000L, 0, null))
+        assertEquals(9.0, Struct.slice(9007199254740993L, 0, 10))
+        assertEquals(5000000000L, Struct.slice(5000000000L, 4000000000L, 10000000000L))
+        assertEquals(4000000000.0, Struct.slice(5, 4000000000L, null))
+        assertEquals(-2147483649.0, Struct.slice(0, null, Int.MIN_VALUE))
+    }
+
+    @Test
     fun localeDoesNotChangeTheText() {
         val saved = Locale.getDefault()
         try {

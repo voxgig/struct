@@ -383,7 +383,7 @@ module VoxgigStruct
                     .select { |p| iskey(p) }
                     .map do |p|
                       if p.is_a?(Numeric)
-                        S_MT + p.floor.to_s
+                        strkey(p)
                       else
                         p.gsub('.', S_MT)
                       end
@@ -402,6 +402,8 @@ module VoxgigStruct
   def self.strkey(key = nil)
     return '' if key.nil?
     return key if key.is_a?(String)
+    return '' if key.is_a?(Float) && key.nan?
+    return key.positive? ? 'Infinity' : '-Infinity' if key.is_a?(Float) && key.infinite?
     return key.floor.to_s if key.is_a?(Numeric)
 
     ''
@@ -420,7 +422,7 @@ module VoxgigStruct
     return val.length if val.is_a?(String) || islist(val)
     return val.keys.length if ismap(val)
     return (val == true ? 1 : 0) if [true, false].include?(val)
-    return val.to_i if val.is_a?(Numeric)
+    return val.is_a?(Float) && !val.finite? ? val : val.floor if val.is_a?(Numeric)
 
     0
   end

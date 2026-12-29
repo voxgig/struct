@@ -328,7 +328,9 @@ class Struct
             return self::T_scalar | self::T_number | self::T_integer;
         }
         if (is_float($value)) {
-            return self::T_scalar | self::T_number | self::T_decimal;
+            // The JSON reader gives a whole number past an int as a float.
+            $whole = 2 ** 63 <= abs($value) && is_finite($value);
+            return self::T_scalar | self::T_number | ($whole ? self::T_integer : self::T_decimal);
         }
         if (is_string($value)) {
             return self::T_scalar | self::T_string;
@@ -569,7 +571,7 @@ class Struct
             return (string) $key;
         }
         if (is_float($key)) {
-            return (string) floor($key);
+            return is_nan($key) ? self::S_MT : self::_condenseStr(floor($key));
         }
         return self::S_MT;
     }
@@ -867,8 +869,13 @@ class Struct
 
         if (is_string($val)) {
             return strlen($val);
-        } elseif (is_numeric($val)) {
-            return (int) floor((float) $val);
+        } elseif (is_int($val)) {
+            return $val;
+        } elseif (is_float($val)) {
+            if (is_nan($val)) {
+                return 0;
+            }
+            return abs($val) < 2 ** 63 ? (int) floor($val) : (0 < $val ? PHP_INT_MAX : PHP_INT_MIN);
         } elseif (is_bool($val)) {
             return $val ? 1 : 0;
         } else {
@@ -884,12 +891,9 @@ class Struct
      */
     public static function slice(mixed $val, ?int $start = null, ?int $end = null, ?bool $mutate = null): mixed
     {
-        if (is_numeric($val)) {
-            $start = $start ?? PHP_INT_MIN;
-            $end = ($end ?? PHP_INT_MAX) - 1;
-            $result = min(max((float) $val, $start), $end);
-            // Return integer if the original value was an integer
-            return is_int($val) ? (int) $result : $result;
+        if (is_int($val) || is_float($val)) {
+            $low = $start === null ? $val : max($val, $start);
+            return $end === null ? $low : min($low, $end - 1);
         }
 
         $vlen = self::size($val);
@@ -1089,7 +1093,7 @@ class Struct
                         continue;
                     }
                     if (is_int($p) || is_float($p)) {
-                        $parts[] = $S_MT . (string) floor($p);
+                        $parts[] = self::strkey($p);
                     } else {
                         $parts[] = str_replace('.', $S_MT, (string) $p);
                     }
@@ -5037,8 +5041,10 @@ class Struct
      */
     private static function _condenseNumKey(int|float $n): string
     {
-        $f = (float) $n;
-        return 0.0 == $f ? '0' : sprintf('%.17g', $f);
+        if (is_float($n) && floor($n) == $n && abs($n) < 9.0e18) {
+            $n = (int) $n;
+        }
+        return is_int($n) ? (string) $n : sprintf('%.17g', $n);
     }
 
     /** A path part as JavaScript's String() spells it. */
@@ -5052,7 +5058,7 @@ class Struct
         }
         if (is_float($v)) {
             if (is_finite($v) && floor($v) == $v && abs($v) < 1e21) {
-                return 0.0 == $v ? '0' : sprintf('%.0f', $v);
+                return 0.0 == $v ? '0' : sprintf('%.0F', $v);
             }
             return (string) json_encode($v);
         }

@@ -42,9 +42,16 @@
   - A decimal number key on a map: the canonical `setprop` and `getprop`
     use `String(n)` (`1.5` is `"1.5"`), but `delprop` floors it through
     `strkey` (`"1"`). The ports split between the two.
-  - Number spelling at the edges: a map key or path part built from an
-    exponent-form or non-finite number follows each host's float formatter
-    (`1.5e-07` against JavaScript's `1.5e-7`; OCaml prints `inf`).
+  - Number spelling at the edges: a number as a key or a path part is its
+    whole part, and every port keeps its value. Python, Ruby, PHP, C#, Rust
+    and Clojure write all the digits of a float from 2^53 on, where
+    JavaScript ends them in zeros: 2^60 is `1152921504606846976` there and
+    `1152921504606847000` in JavaScript. An integer type a host has beside
+    its float keeps its own digits, and two of its numbers compare by them:
+    2^53 + 1 is another number than 2^53 there, and the same one in
+    JavaScript.
+  - `size` returns an `int` in Java, Kotlin and C#, so the size of a number
+    past its end is that end.
   - `$COPY` of a null in the single-null ports (Elixir and boru at least):
     `transform([null,1], ['$COPY','$COPY'])` loses the null that TypeScript
     keeps.
@@ -58,8 +65,7 @@
     top-level `$NOF`, `$ALL`, `$LEN` or `$RANGE` with a spec reports the spec
     where TypeScript reports the type. A field behaves the same everywhere.
   - Bounds and numbers in messages: Python and Ruby print a `2.0` bound as
-    `2.0` where TypeScript prints `2`; C types every double as a decimal, so
-    data `1e3` is "decimal: 1000" there. NaN and Infinity, which JSON cannot
+    `2.0` where TypeScript prints `2`. NaN and Infinity, which JSON cannot
     hold, read as no value in TypeScript, while Lua, Java and Kotlin report
     NaN as nil and take Infinity as a number.
   - `size` of a string counts UTF-16 units in TypeScript, JavaScript and
@@ -77,8 +83,9 @@
   - A whole number a host holds as a float: TypeScript has one number type,
     so `1.0` is `1`. Python, PHP and Ruby type a float `1.0` as a decimal, so
     a `select` query or an `$IF` condition that gives `1.0` refuses data `1`,
-    and the other way round. Clojure does the same when a caller hands it a
-    Double beside a Long. `$UNIQUE` counts the two as equal in every port.
+    and the other way round. `$UNIQUE` counts the two as equal in every port.
+    PHP's JSON reader gives a whole number past 64 bits as a float, which is
+    typed as the integer it is.
   - A `$LIKE` or `$MATCH` pattern an engine cannot read is an invalid pattern
     only where the engine refuses it. The in-tree engines refuse few: in
     OCaml, Haskell and Lean an unclosed `(` or `[` runs to the end and a stray
@@ -105,12 +112,13 @@ These behaviours are JS-specific and not exercised by the shared
 corpus, so non-JS ports replicate them only approximately.
 
 - **Number → string at extreme magnitudes.** JavaScript's
-  `JSON.stringify`/`String(n)` switches to exponent notation around
-  `|n| ≥ 1e21` (`String(1e21) === "1e+21"`). Most ports use their
-  language's default float formatter, which keeps the full digit
-  expansion (e.g. Rust's `{}` formatter emits
-  `"1000000000000000000000"`). The corpus doesn't reach these
-  magnitudes.
+  `JSON.stringify`/`String(n)` writes a whole number's digits up to `1e21`
+  and an exponent from there on (`String(1e21) === "1e+21"`), and a small
+  number's from `1e-7` down. Python, Ruby, PHP and C# follow their
+  language's own formatter, which turns to an exponent at about `1e16`
+  (`1e+19`, `1.0e+19`, `1E+19`), and all but PHP write two digits for a small
+  one (`1.5e-07`). Rust and Zig write every digit of any number. Each text
+  reads back as the same number.
 
 - **Integer-keyed object stringification order.** When `JSON.stringify`
   serialises a JS object, integer-looking keys come first in numeric

@@ -1635,6 +1635,41 @@ fn formatOf(a: Allocator, name: []const u8, v: JsonValue) !JsonValue {
 }
 
 // Floats past an i64, the infinities and NaN, which a cast to i64 cannot take.
+test "whole-numbers-past-f64" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The last two pairs are past an i64, where std.json keeps the text.
+    const pairs = [_][2][]const u8{
+        .{ "9007199254740992", "9007199254740993" },
+        .{ "-9007199254740993", "-9007199254740992" },
+        .{ "9223372036854775807", "9223372036854775808" },
+        .{ "18446744073709551614", "18446744073709551615" },
+    };
+    for (pairs) |pair| {
+        const records = try std.fmt.allocPrint(a, "[{{\"id\":{s}}},{{\"id\":{s}}}]", .{ pair[0], pair[1] });
+        const queries = [_][]const u8{
+            try std.fmt.allocPrint(a, "{{\"id\":{s}}}", .{pair[1]}),
+            try std.fmt.allocPrint(a, "{{\"id\":{{\"`$GT`\":{s}}}}}", .{pair[0]}),
+            try std.fmt.allocPrint(a, "{{\"id\":[\"`$RANGE`\",{{\"gt\":{s}}}]}}", .{pair[0]}),
+        };
+        for (queries) |query| {
+            const found = try voxgig_struct.select(a, try parseValue(a, records), try parseValue(a, query));
+            try testing.expectEqual(@as(i64, 1), voxgig_struct.size(found));
+            const id = try voxgig_struct.getpath(a, .{ .string = "0.id" }, found);
+            try testing.expectEqualStrings(pair[1], try voxgig_struct.jsonifyCompact(a, id));
+        }
+
+        const high = try parseValue(a, pair[1]);
+        try testing.expectEqualStrings(pair[1], try voxgig_struct.strkey(a, high));
+        try testing.expectEqualStrings(pair[1], try voxgig_struct.stringify(a, high, null));
+        try testing.expectEqualStrings(pair[1], try voxgig_struct.pathify(a, high, 0, 0));
+        try testing.expectEqualStrings(pair[1], try voxgig_struct.jsonifyCompact(a, try voxgig_struct.slice(a, high, null, null)));
+        try testing.expectEqual(@as(i64, 201326720), voxgig_struct.typify(high));
+    }
+}
+
 test "float-text" {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();

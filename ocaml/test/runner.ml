@@ -172,6 +172,21 @@ let node_count c = size (getprop_raw_pub c "node")
 
 let compact v = jsonify ~flags:(jm [Str "indent"; Num 0.0]) v
 
+let run_number_local () =
+  run_local "number-text" (fun () ->
+    List.iter (fun (num, text, key) ->
+        expect (stringify (Num num) = text) ("stringify " ^ text ^ ": " ^ stringify (Num num));
+        expect (strkey ~key:(Num num) () = key) ("strkey " ^ key ^ ": " ^ strkey ~key:(Num num) ()))
+      [ (1e19, "10000000000000000000", "10000000000000000000");
+        (-1e19, "-10000000000000000000", "-10000000000000000000");
+        (1e21, "1e+21", "1e+21");
+        (1.5e300, "1.5e+300", "1.5e+300");
+        (1.2345678901234568e20, "123456789012345680000", "123456789012345680000");
+        (12345678.9, "12345678.9", "12345678");
+        (0.000001, "0.000001", "0");
+        (-1.5e-7, "-1.5e-7", "-1");
+        (-2.5, "-2.5", "-3") ])
+
 let run_condense_local () =
   run_local "condense.deterministic" (fun () ->
       let src = jm [Str "b"; jm [Str "m"; Str "GET"]; Str "a"; jm [Str "m"; Str "GET"];
@@ -303,6 +318,7 @@ let rec run_all spec =
   run_set "condense.iscondensed" ~flags:["null", false] (getprop_raw_pub condenses "iscondensed")
     (arg1 (fun v -> Bool (iscondensed v)));
   run_condense_local ();
+  run_number_local ();
 
   (* minor *)
   run_set "minor.isnode" (mg "isnode") (arg1 (fun v -> Bool (isnode v)));
