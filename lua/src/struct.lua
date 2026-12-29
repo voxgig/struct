@@ -366,6 +366,11 @@ islist = function(val)
     return false
   end
 
+  -- A list starts at 1, so a map is known without reading its keys.
+  if rawget(val, 1) == nil then
+    return false
+  end
+
   -- Count total elements and max integer key
   local count = 0
   local max = 0
@@ -1030,7 +1035,7 @@ local function pad(val, padlen, padchar)
 end
 
 -- Delete a property from a node.
-delprop = function(parent, key)
+delprop = function(parent, key, inmap)
   if not iskey(key) then
     return parent
   end
@@ -1039,7 +1044,7 @@ delprop = function(parent, key)
     error(S_CONDENSE_IMMUTABLE)
   end
 
-  if ismap(parent) then
+  if inmap or ismap(parent) then
     parent[strkey(key)] = nil
   elseif islist(parent) then
     local keyI = listindex(key)
@@ -1602,8 +1607,9 @@ end
 -- @param parent (table) The parent object or array
 -- @param key (any) The key to set
 -- @param val (any) The value to set
+-- @param inmap (boolean) Parent is known to be a map (for internal calls)
 -- @return (table) The modified parent
-setprop = function(parent, key, val)
+setprop = function(parent, key, val, inmap)
   if not iskey(key) then
     return parent
   end
@@ -1612,7 +1618,7 @@ setprop = function(parent, key, val)
     error(S_CONDENSE_IMMUTABLE)
   end
 
-  if ismap(parent) then
+  if inmap or ismap(parent) then
     parent[type(key) == S_number and numstr(key) or key] = val
   elseif islist(parent) then
     local keyI = listkey(key)
@@ -1690,12 +1696,14 @@ local function walk(val, before, after, maxdepth, key, parent, path, pool)
       childPath[i] = path[i]
     end
 
+    local inmap = ismap(out)
+
     for _, item in ipairs(items(out)) do
       local ckey, child = item[1], item[2]
 
       childPath[childDepth] = S_MT .. tostring(ckey)
 
-      setprop(out, ckey, walk(child, before, after, maxdepth, ckey, out, childPath, pool))
+      setprop(out, ckey, walk(child, before, after, maxdepth, ckey, out, childPath, pool), inmap)
     end
   end
 
@@ -1751,8 +1759,8 @@ local function merge(val, maxdepth)
       -- Nodes win
       out = obj
     else
-      -- Current value at path end in overriding node.
-      local cur = { out }
+      -- Current value at path end in overriding node, and whether it is a map.
+      local cur, inmap = { out }, {}
 
       -- Current value at path end in destination node.
       local dst = { out }
@@ -1761,7 +1769,7 @@ local function merge(val, maxdepth)
         local pI = size(path)
 
         if md <= pI then
-          setprop(cur[pI], key, bval)
+          setprop(cur[pI], key, bval, inmap[pI])
 
         -- Scalars just override directly.
         elseif not isnode(bval) then
@@ -1782,12 +1790,13 @@ local function merge(val, maxdepth)
 
           -- Matching override and destination so continue with their values.
           if typify(bval) == typify(tval) then
-            cur[pI + 1] = tval
+            cur[pI + 1], inmap[pI + 1] = tval, ismap(tval)
 
           -- Otherwise the override wins: a plain node is copied, taking
           -- nothing from the destination, so no later merge writes into it.
           elseif 0 == (T_instance & typify(bval)) then
-            cur[pI + 1] = islist(bval) and setmetatable({}, { __jsontype = "array" }) or {}
+            inmap[pI + 1] = not islist(bval)
+            cur[pI + 1] = inmap[pI + 1] and {} or setmetatable({}, { __jsontype = "array" })
             dst[pI + 1] = NONE
 
           -- A class instance is kept as is, so there is nothing to descend.
@@ -1805,7 +1814,7 @@ local function merge(val, maxdepth)
         local target = cur[cI]
         local value = cur[cI + 1]
 
-        setprop(target, key, value)
+        setprop(target, key, value, inmap[cI])
 
         if 0 == cI then
           return value
@@ -2023,9 +2032,16 @@ function Injection:new(val, parent)
     prior = NONE,
     extra = NONE,
     named = false,
+    map = NONE,
   }
   setmetatable(o, self)
   return o
+end
+
+-- Whether the parent is a map, as inject found it: ismap would read all its
+-- keys again for each of them.
+function Injection:inmap()
+  return NONE ~= self.map and self.parent == self.map or ismap(self.parent)
 end
 
 function Injection:__tostring()
@@ -2091,6 +2107,7 @@ function Injection:child(keyI, keys)
   cinj.keyI = keyI
   cinj.keys = keys
   cinj.key = key
+  cinj.map = self.childmap
 
   cinj.path = flatten({ getdef(self.path, {}), key })
   cinj.nodes = flatten({ getdef(self.nodes, {}), { val } })
@@ -2116,10 +2133,10 @@ function Injection:setval(val, ancestor)
     if NONE == val and islist(self.parent) then
       parent = setprop(self.parent, self.key, SKIP)
     elseif NONE == val then
-      self.parent = delprop(self.parent, self.key)
+      self.parent = delprop(self.parent, self.key, self:inmap())
       parent = self.parent
     else
-      parent = setprop(self.parent, self.key, val)
+      parent = setprop(self.parent, self.key, val, self:inmap())
     end
   else
     local aval = getelem(self.nodes, 0 - ancestor)
@@ -2161,6 +2178,7 @@ local function inject(val, store, injdef)
   inj:descend()
 
   inj.named = false
+  inj.childmap = NONE
 
   -- Descend into node.
   if isnode(val) then
@@ -2180,6 +2198,7 @@ local function inject(val, store, injdef)
       clocale.sort(ds_keys)
       nodekeys = flatten({ regular_keys, ds_keys })
       inj.named = 0 < #regular_keys
+      inj.childmap = val
     else
       nodekeys = {}
       for i = 1, #val do
@@ -2625,7 +2644,7 @@ checkPlacement = function(modes, ijname, parentTypes, inj)
     return false
   end
   if not isempty(parentTypes) then
-    local ptype = typify(inj.parent)
+    local ptype = Injection.inmap(inj) and T_node | T_map or typify(inj.parent)
     if 0 == (parentTypes & ptype) then
       table.insert(
         inj.errs,
@@ -3077,7 +3096,7 @@ local function validate_CHILD(inj)
 
     local ckeys = _ownkeys(inj, tval)
     for _, ckey in ipairs(ckeys) do
-      setprop(parent, ckey, clone(childtm))
+      setprop(parent, ckey, clone(childtm), inj:inmap())
 
       -- NOTE: modifying inj! This extends the child value loop in inject.
       table.insert(keys, ckey)
@@ -3152,7 +3171,7 @@ local function validate_REST(inj)
     if ismap(tval) then
       for _, ckey in ipairs(_ownkeys(inj, tval)) do
         if not _includes(keys, ckey) then
-          setprop(parent, ckey, clone(resttm))
+          setprop(parent, ckey, clone(resttm), inj:inmap())
           table.insert(keys, ckey)
         end
       end
@@ -3686,7 +3705,7 @@ _validation = function(pval, key, parent, inj)
     end
   else
     -- Spec value was a default, copy over data
-    setprop(parent, key, cval)
+    setprop(parent, key, cval, inj:inmap())
   end
 end
 
@@ -3796,7 +3815,8 @@ do
           end
 
           if 0 < size(found) then
-            setprop(parent, ckey, 1 == size(found) and found[1] or flatten({ { "`$ALL`" }, found }))
+            local tm = 1 == size(found) and found[1] or flatten({ { "`$ALL`" }, found })
+            setprop(parent, ckey, tm, inj:inmap())
             table.insert(keys, ckey)
           end
         end
@@ -4463,8 +4483,9 @@ _checknames = function(spec, store, path, errs, last)
   end
 
   local lastkey = islist(spec) and strkey(size(spec) - 1) or NONE
+  local inmap = ismap(spec)
   for _, key in ipairs(keysof(spec)) do
-    if ismap(spec) and restkey ~= key then
+    if inmap and restkey ~= key then
       _checknames(key, store, path, errs)
     end
     _checknames(getprop(spec, key), store, flatten({ path, key }), errs, lastkey == key)
