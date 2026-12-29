@@ -270,9 +270,12 @@
      (nil? value) (bit-or T_scalar T_null)
      (jbool? value) (bit-or T_scalar T_boolean)
      (jint? value) (bit-or T_scalar T_number T_integer)
-     (jdouble? value) (if (Double/isNaN (double value))
-                        T_noval
-                        (bit-or T_scalar T_number T_decimal))
+     (jdouble? value) (let [d (double value)]
+                        (cond
+                          (Double/isNaN d) T_noval
+                          (and (== d (Math/rint d)) (not (Double/isInfinite d)))
+                          (bit-or T_scalar T_number T_integer)
+                          :else (bit-or T_scalar T_number T_decimal)))
      (number? value) (bit-or T_scalar T_number T_integer)
      (string? value) (bit-or T_scalar T_string)
      (isfunc value) (bit-or T_scalar T_function)
@@ -2205,7 +2208,7 @@
                   :else (merge (alist-of [pval cval])))
 
                 exact
-                (when (not= cval pval)
+                (when-not (_deepequal cval pval)
                   (let [pathmsg (if (> (size (ig inj :path)) 1) (str "at field " (pathify (ig inj :path) 1) ": ") "")]
                     (.add ^List (ig inj :errs) (str "Value " pathmsg (str cval) " should equal " (str pval) "."))))
 

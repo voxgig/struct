@@ -663,7 +663,20 @@
              ["NaN is no key" (= "" (s/strkey Double/NaN))]
              ["Infinity" (= "Infinity" (s/strkey Double/POSITIVE_INFINITY))]
              ["a path" (= "a.18446744073709551615.-3" (s/pathify (olist "a" 18446744073709551615N -2.5)))]
-             ["the size of 1e19" (== 1e19 (s/size 1e19))]])))
+             ["the size of 1e19" (== 1e19 (s/size 1e19))]]))
+  (checks "a-double-is-the-whole-number-it-holds"
+          (fn []
+            (let [ids #(count (s/select (olist (omap "id" %1)) (omap "id" %2)))
+                  near #(s/select (olist (omap "id" 9007199254740992) (omap "id" 9007199254740993))
+                                  (omap "id" %))]
+              [["3.0 is an integer" (= (s/typify 3) (s/typify 3.0))]
+               ["1e19 is an integer" (= (s/typify 3) (s/typify 1e19))]
+               ["3.5 is a decimal" (not= (s/typify 3) (s/typify 3.5))]
+               ["Infinity is a decimal" (= (s/typify 3.5) (s/typify Double/POSITIVE_INFINITY))]
+               ["3 finds 3.0" (= 1 (ids 3.0 3))]
+               ["3.0 finds 3" (= 1 (ids 3 3.0))]
+               ["3.5 does not find 3" (= 0 (ids 3 3.5))]
+               ["an id finds itself alone" (= [9007199254740993] (mapv #(get % "id") (near 9007199254740993)))]]))))
 
 ;; ---------------------------------------------------------------------------
 ;; inject: what the corpus cannot time

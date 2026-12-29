@@ -83,8 +83,7 @@
   - A whole number a host holds as a float: TypeScript has one number type,
     so `1.0` is `1`. Python, PHP and Ruby type a float `1.0` as a decimal, so
     a `select` query or an `$IF` condition that gives `1.0` refuses data `1`,
-    and the other way round. Clojure does the same when a caller hands it a
-    Double beside a Long. `$UNIQUE` counts the two as equal in every port.
+    and the other way round. `$UNIQUE` counts the two as equal in every port.
     PHP's JSON reader gives a whole number past 64 bits as a float, which is
     typed as the integer it is.
   - A `$LIKE` or `$MATCH` pattern an engine cannot read is an invalid pattern
