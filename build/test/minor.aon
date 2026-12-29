@@ -78,6 +78,9 @@ strkey: {
     { in: ['a'], out: '' }
     { in: null, out: '' }
     { out: '' }
+    { in: -2.5, out: '-3' }
+    { in: 1234567890123456.5, out: '1234567890123456' }
+    { in: 10000000000000000000, out: '10000000000000000000' }
   ]
 }
 
@@ -542,6 +545,9 @@ pathify: {
     { in: { path: {}, from: 1 }, out:'<unknown-path:{}>' }
     { in: { path: null, from: 1 }, out:'<unknown-path:null>' }
     { in: { from: 1 }, out:'<unknown-path>' }
+    { in: { path: [a,-2.5] }, out:'a.-3' }
+    { in: { path: [a,1234567890123456.5] }, out:'a.1234567890123456' }
+    { in: { path: 10000000000000000000 }, out:'10000000000000000000' }
   ]
 }
 
@@ -700,6 +706,7 @@ size: {
 
     { in: true, out: 1 }
     { in: false, out: 0 }
+    { in: -2.5, out: -3 }
   ]
 }
 

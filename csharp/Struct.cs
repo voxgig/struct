@@ -711,8 +711,9 @@ namespace Voxgig.Struct
 
             if (0 < (T.Number & t))
             {
-                double d = Convert.ToDouble(key, CultureInfo.InvariantCulture);
-                return ((long)Math.Floor(d)).ToString(CultureInfo.InvariantCulture);
+                return key is double or float
+                    ? TextOf(Math.Floor(Convert.ToDouble(key, CultureInfo.InvariantCulture)))
+                    : TextOf(key);
             }
             return S_MT;
         }
@@ -1110,24 +1111,7 @@ namespace Voxgig.Struct
                 }
 
                 var parts = Filter(sub, n => IsKey(n[1]))
-                            .Select(p =>
-                            {
-                                if (p is int pi)
-                                {
-                                    return ((long)pi).ToString(CultureInfo.InvariantCulture);
-                                }
-
-                                if (p is long pl)
-                                {
-                                    return pl.ToString(CultureInfo.InvariantCulture);
-                                }
-
-                                return p is double pd
-                                    ? ((long)Math.Floor(pd)).ToString(CultureInfo.InvariantCulture)
-                                    : p is float pf
-                                        ? ((long)Math.Floor(pf)).ToString(CultureInfo.InvariantCulture)
-                                        : R_DOT.Replace((string)p!, S_MT);
-                            })
+                            .Select(p => p is string s ? R_DOT.Replace(s, S_MT) : StrKey(p))
                             .Cast<object?>()
                             .ToList();
 

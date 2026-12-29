@@ -67,6 +67,39 @@ class JsonifyNumberTest {
     }
 
     @Test
+    fun aKeyAndATextKeepTheValue() {
+        // The number, as a key or a path part, stringified.
+        val rows =
+            listOf(
+                Triple(9007199254740993L, "9007199254740993", "9007199254740993"),
+                Triple(Long.MIN_VALUE, "-9223372036854775808", "-9223372036854775808"),
+                Triple(BigInteger("18446744073709551615"), "18446744073709551615", "18446744073709551615"),
+                Triple(1e19, "10000000000000000000", "10000000000000000000"),
+                Triple(-1e19, "-10000000000000000000", "-10000000000000000000"),
+                Triple(1e21, "1e+21", "1e+21"),
+                Triple(-2.5, "-3", "-2.5"),
+                Triple(1.5e300, "1.5e+300", "1.5e+300"),
+                Triple(5.0, "5", "5"),
+                Triple(0.1f, "0", "0.1"),
+                Triple(Double.POSITIVE_INFINITY, "Infinity", "infinity"),
+                Triple(Double.NaN, "", "nan"),
+            )
+        for ((num, key, text) in rows) {
+            assertEquals(key, Struct.strkey(num), num.toString())
+            assertEquals(text, Struct.stringify(num), num.toString())
+        }
+        assertEquals("a.9007199254740993.-3", Struct.pathify(listOf("a", 9007199254740993L, -2.5)))
+        val spec =
+            mapOf(
+                "n" to listOf("`\$FORMAT`", "number", "`id`"),
+                "s" to listOf("`\$FORMAT`", "string", "`id`"),
+            )
+        for (num in listOf<Number>(9007199254740993L, BigInteger("18446744073709551615"), 1e19)) {
+            assertEquals(mapOf("n" to num, "s" to Struct.stringify(num)), Struct.transform(mapOf("id" to num), spec))
+        }
+    }
+
+    @Test
     fun localeDoesNotChangeTheText() {
         val saved = Locale.getDefault()
         try {

@@ -652,7 +652,18 @@
                ["1e21 reads back" (reads-back 1e21)]
                ["-2^63 reads back" (reads-back -9.223372036854775808E18)]
                ["the largest double reads back" (reads-back Double/MAX_VALUE)]
-               ["a list holding 1e21" (.startsWith ^String (js (olist 0.5 1e21)) "[0.5,1")]]))))
+               ["a list holding 1e21" (.startsWith ^String (js (olist 0.5 1e21)) "[0.5,1")]])))
+  (checks "strkey-number-past-a-long"
+          (fn []
+            [["a long keeps its digits" (= "9007199254740993" (s/strkey 9007199254740993))]
+             ["2^64 - 1" (= "18446744073709551615" (s/strkey 18446744073709551615N))]
+             ["1e19" (= "10000000000000000000" (s/strkey 1e19))]
+             ["-1e19" (= "-10000000000000000000" (s/strkey -1e19))]
+             ["-0.0" (= "0" (s/strkey -0.0))]
+             ["NaN is no key" (= "" (s/strkey Double/NaN))]
+             ["Infinity" (= "Infinity" (s/strkey Double/POSITIVE_INFINITY))]
+             ["a path" (= "a.18446744073709551615.-3" (s/pathify (olist "a" 18446744073709551615N -2.5)))]
+             ["the size of 1e19" (== 1e19 (s/size 1e19))]])))
 
 ;; ---------------------------------------------------------------------------
 ;; inject: what the corpus cannot time

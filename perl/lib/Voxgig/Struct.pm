@@ -488,7 +488,7 @@ sub size {
     if (looks_like_number($val) && "$val" !~ /[^0-9eE.+\-]/) {
         # Number: floor.
         my $n = 0 + $val;
-        return int($n);  # int() in Perl truncates toward zero; matches floor for >=0
+        return _floor($n);
     }
     return length($val);
 }
@@ -679,6 +679,13 @@ sub _lookup {
     return NONE();
 }
 
+# int() cuts toward zero.
+sub _floor {
+    my ($n) = @_;
+    my $whole = int($n);
+    return $whole > $n ? $whole - 1 : $whole;
+}
+
 sub strkey {
     my ($key) = @_;
     return S_MT if !defined $key || is_none($key);
@@ -686,8 +693,7 @@ sub strkey {
     if ($t & T_string)  { return $key }
     if ($t & T_boolean) { return S_MT }
     if ($t & T_number)  {
-        # Integers stringify as-is; non-integers truncate toward zero.
-        return ($key == int($key)) ? "" . $key : "" . int($key);
+        return $key == int($key) ? _format_number($key) : _format_number(_floor($key));
     }
     return S_MT;
 }
@@ -873,12 +879,11 @@ sub pathify {
             $pathstr = '<root>';
         }
         else {
-            # Drop non-key segments (booleans, null, nodes); render numbers as
-            # truncated integers and strip dots out of string segments.
+            # Drop non-key segments (booleans, null, nodes), and the dots in a string.
             my $kept = filter($path, sub { iskey($_[0]->[1]) });
             my $segs = items($kept, sub {
                 my $p = $_[0]->[1];
-                if (!ref($p) && _is_number_sv($p)) { return S_MT . int($p) }
+                if (!ref($p) && _is_number_sv($p)) { return strkey($p) }
                 my $s = "$p";
                 $s =~ s/\.//g;
                 return $s;
@@ -4134,7 +4139,7 @@ sub _condense_intern {
 
 sub _condense_numkey {
     my ($n) = @_;
-    return 0 == $n ? '0' : sprintf( '%.17g', $n );
+    return 0 == $n * 0 ? _format_number($n) : sprintf( '%g', $n );
 }
 
 # A path part as JavaScript's String() spells it.

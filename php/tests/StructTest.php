@@ -2069,6 +2069,27 @@ class StructTest extends TestCase
         );
     }
 
+    public function testStrkeyNumbers(): void
+    {
+        $rows = [
+            [9007199254740993, '9007199254740993'],
+            [1e15, '1000000000000000'],
+            [123456789012345.0, '123456789012345'],
+            [1e19, '10000000000000000000'],
+            [-1e19, '-10000000000000000000'],
+            [-2.5, '-3'],
+            [-0.0, '0'],
+            [NAN, ''],
+        ];
+        foreach ($rows as [$num, $key]) {
+            $this->assertSame($key, Struct::strkey($num));
+        }
+        $this->assertSame('a.9007199254740993.-3', Struct::pathify(['a', 9007199254740993, -2.5]));
+        $ids = [9007199254740992, 9007199254740993, 5, 5.0, -0.0];
+        $this->assertEquals($ids, Struct::expand(Struct::condense($ids)));
+        $this->assertSame(9007199254740993, Struct::expand(Struct::condense($ids))[1]);
+    }
+
     public function testSelectAlts(): void
     {
         $this->testSet(

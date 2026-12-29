@@ -72,6 +72,34 @@ class JsonifyNumberTest {
   }
 
   @Test
+  void aKeyAndATextKeepTheValue() {
+    Object[][] rows = {
+        // the number, as a key or a path part, stringified
+        {9007199254740993L, "9007199254740993", "9007199254740993"},
+        {Long.MIN_VALUE, "-9223372036854775808", "-9223372036854775808"},
+        {new BigInteger("18446744073709551615"), "18446744073709551615", "18446744073709551615"},
+        {1e19, "10000000000000000000", "10000000000000000000"},
+        {-1e19, "-10000000000000000000", "-10000000000000000000"},
+        {1e21, "1e+21", "1e+21"},
+        {-2.5, "-3", "-2.5"},
+        {1.5e300, "1.5e+300", "1.5e+300"},
+        {5.0, "5", "5"},
+        {0.1f, "0", "0.1"},
+        {Double.POSITIVE_INFINITY, "Infinity", "infinity"},
+        {Double.NaN, "", "nan"},
+    };
+    for (Object[] row : rows) {
+      assertEquals(row[1], Struct.strkey(row[0]), String.valueOf(row[0]));
+      assertEquals(row[2], Struct.stringify(row[0]), String.valueOf(row[0]));
+    }
+    assertEquals("a.9007199254740993.-3", Struct.pathify(List.of("a", 9007199254740993L, -2.5)));
+    for (Object num : List.of(9007199254740993L, new BigInteger("18446744073709551615"), 1e19)) {
+      Object spec = Map.of("n", List.of("`$FORMAT`", "number", "`id`"), "s", List.of("`$FORMAT`", "string", "`id`"));
+      assertEquals(Map.of("n", num, "s", Struct.stringify(num)), Struct.transform(Map.of("id", num), spec));
+    }
+  }
+
+  @Test
   void localeDoesNotChangeTheText() {
     Locale saved = Locale.getDefault();
     try {

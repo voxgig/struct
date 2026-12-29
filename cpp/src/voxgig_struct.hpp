@@ -215,6 +215,8 @@ inline const std::string& S_IMMUTABLE() {
 // strkey / getprop / setprop / delprop / getelem
 // ===========================================================================
 
+inline std::string js_string(const Value& v);
+
 inline std::string strkey(const Value& key) {
   if (key.is_undef())
     return S_MT();
@@ -226,9 +228,7 @@ inline std::string strkey(const Value& key) {
     return std::to_string(key.as_int());
   if (key.is_double()) {
     double d = key.as_double();
-    if (std::floor(d) == d)
-      return std::to_string(static_cast<int64_t>(d));
-    return std::to_string(static_cast<int64_t>(std::floor(d)));
+    return std::isnan(d) ? S_MT() : js_string(Value(std::floor(d)));
   }
   return S_MT();
 }
@@ -1270,10 +1270,8 @@ inline std::string pathify(const Value& v, int startin, int endin) {
     valid = true;
     for (const auto& e : *v.as_list()) {
       if (iskey(e)) {
-        if (e.is_int())
-          parts.push_back(std::to_string(e.as_int()));
-        else if (e.is_double())
-          parts.push_back(std::to_string(static_cast<int64_t>(std::floor(e.as_double()))));
+        if (e.is_number())
+          parts.push_back(strkey(e));
         else {
           std::string s = e.as_string();
           // Strip dots — TS regex /\./g.
@@ -1290,8 +1288,7 @@ inline std::string pathify(const Value& v, int startin, int endin) {
     parts.push_back(v.as_string());
   } else if (v.is_number()) {
     valid = true;
-    parts.push_back(v.is_int() ? std::to_string(v.as_int())
-                               : std::to_string(static_cast<int64_t>(std::floor(v.as_double()))));
+    parts.push_back(strkey(v));
   }
 
   int start = std::max(0, startin);

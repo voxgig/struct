@@ -2068,6 +2068,31 @@ public class StructTests
     }
 
     [Fact]
+    public void AKeyAndAPathPartKeepTheValue()
+    {
+        (object, string)[] rows =
+        [
+            (9007199254740993L, "9007199254740993"),
+            (1e19, "10000000000000000000"),
+            (-1e19, "-10000000000000000000"),
+            (-2.5, "-3"),
+            (-0.0, "0"),
+            (double.PositiveInfinity, "Infinity"),
+            (double.NaN, ""),
+        ];
+        foreach (var (num, key) in rows)
+        {
+            Assert.Equal(key, StructUtils.StrKey(num));
+        }
+
+        Assert.Equal("a.9007199254740993.10000000000000000000.-3",
+            StructUtils.Pathify(StructUtils.Jt("a", 9007199254740993L, 1e19, -2.5)));
+
+        var ids = StructUtils.Jt(9007199254740992L, 9007199254740993L);
+        Assert.Equal(ids, StructUtils.Expand(StructUtils.Condense(ids)));
+    }
+
+    [Fact]
     public void CondenseInvalidKeyMutationsStayNoOps()
     {
         var cond = StructUtils.Condense(StructUtils.Jm("a", 1));

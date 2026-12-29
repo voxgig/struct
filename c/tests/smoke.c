@@ -383,6 +383,27 @@ static void number_checks(void) {
     free(ss);
     voxgig_release(num);
   }
+
+  /* A key and a path part are the whole part, whose value they keep. */
+  const struct {
+    voxgig_value* num;
+    const char* key;
+  } keys[] = {
+      {voxgig_new_int(9007199254740993LL), "9007199254740993"},
+      {voxgig_new_double(1e19), "10000000000000000000"},
+      {voxgig_new_double(-1e19), "-10000000000000000000"},
+      {voxgig_new_double(1e21), "1e+21"},
+      {voxgig_new_double(-2.5), "-3"},
+      {voxgig_new_double(-0.0), "0"},
+      {voxgig_new_double(INFINITY), "Infinity"},
+      {voxgig_new_double(NAN), ""},
+  };
+  for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+    char* key = voxgig_strkey(keys[i].num);
+    CHECK(0 == strcmp(key, keys[i].key), keys[i].key);
+    free(key);
+    voxgig_release(keys[i].num);
+  }
 }
 
 /* $FORMAT name applied to one value, which it takes. */

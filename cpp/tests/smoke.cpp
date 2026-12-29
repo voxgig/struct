@@ -460,6 +460,23 @@ int main() {
     }
   }
 
+  // A key and a path part are the whole part, whose value they keep.
+  const std::pair<Value, const char*> keys[] = {
+      {Value(static_cast<int64_t>(9007199254740993LL)), "9007199254740993"},
+      {Value(1e19), "10000000000000000000"},
+      {Value(-1e19), "-10000000000000000000"},
+      {Value(1e21), "1e+21"},
+      {Value(-2.5), "-3"},
+      {Value(-0.0), "0"},
+      {Value(HUGE_VAL), "Infinity"},
+      {Value(std::nan("")), ""},
+  };
+  for (const auto& [num, text] : keys)
+    CHECK(strkey(num) == text);
+  CHECK(pathify(jt({"a", Value(1e19), Value(-2.5)})) == "a.10000000000000000000.-3");
+  const Value ids = jt({keys[0].first, Value(static_cast<int64_t>(9007199254740992LL))});
+  CHECK(jsonify(expand(condense(ids)), 0) == "[9007199254740993,9007199254740992]");
+
   // A backtick and 8,000 digits is no injection, and is read in one pass. Other
   // ports take 64,000: std::regex recurses once per character, and at that
   // length overflows the stack in R_INJECTION_PARTIAL and R_META_PATH.

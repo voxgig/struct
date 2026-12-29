@@ -442,7 +442,9 @@ def strkey(key: Any = UNDEF) -> str:
         return str(key)
 
     if isinstance(key, float):
-        return str(int(key))
+        if math.isfinite(key):
+            return str(math.floor(key))
+        return S_MT if math.isnan(key) else 'Infinity' if key > 0 else '-Infinity'
 
     return S_MT
 
@@ -1213,7 +1215,7 @@ def pathify(val: Any = _ABSENT, startin: int = UNDEF, endin: int = UNDEF) -> str
             mapped_path = []
             for p in filtered_path:
                 if isinstance(p, (int, float)):
-                    mapped_path.append(S_MT + str(int(p)))
+                    mapped_path.append(strkey(p))
                 else:
                     mapped_path.append(str(p).replace('.', S_MT))
 

@@ -279,6 +279,15 @@ runAll c pack spec = do
         p <- jsonify v VNoval
         f <- compact v
         expect (p == pretty && f == flat) (p ++ " / " ++ f)
+  runLocal c "minor.number-text" $
+    forM_ [ (1e19, "10000000000000000000", "10000000000000000000"), (-1e19, "-10000000000000000000", "-10000000000000000000")
+          , (1e21, "1e+21", "1e+21"), (1.5e300, "1.5e+300", "1.5e+300"), (1e23, "1e+23", "1e+23")
+          , (1.2345678901234568e20, "123456789012345680000", "123456789012345680000")
+          , (12345678.9, "12345678.9", "12345678"), (0.000001, "0.000001", "0"), (-1.5e-7, "-1.5e-7", "-1"), (-2.5, "-2.5", "-3") ] $
+      \(num, text, key) -> do
+        s <- compact (VNum num)
+        expect (s == text) (s ++ " for " ++ text)
+        expect (strkey (VNum num) == key) (strkey (VNum num) ++ " for " ++ key)
   rsF "minor.getelem" (mg "getelem") (arg1 (\vin -> do
     alt <- vget vin "alt"; val <- vget vin "val"; key <- vget vin "key"
     if isNullish alt then getelem val key else getelemAlt alt val key))

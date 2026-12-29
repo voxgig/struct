@@ -1354,9 +1354,8 @@ func Pathify(val any, from ...int) string {
 		if ok {
 			path = append(path, str)
 		} else {
-			num, err := _toFloat64(val)
-			if nil == err {
-				path = append(path, strconv.FormatInt(int64(math.Floor(num)), 10))
+			if _, err := _toFloat64(val); nil == err {
+				path = append(path, StrKey(val))
 			}
 		}
 	}
@@ -1414,9 +1413,8 @@ func Pathify(val any, from ...int) string {
 					replaced := strings.ReplaceAll(x, S_DT, S_MT)
 					mapped = append(mapped, replaced)
 				default:
-					numVal, err := _toFloat64(x)
-					if err == nil {
-						mapped = append(mapped, S_MT+strconv.FormatInt(int64(math.Floor(numVal)), 10))
+					if _, err := _toFloat64(x); nil == err {
+						mapped = append(mapped, StrKey(x))
 					}
 				}
 			}
@@ -5570,11 +5568,7 @@ func (v *CondensedView) resolve(path []any) int {
 func _condenseKey(enc []any) string {
 	parts := make([]string, len(enc))
 	for i, e := range enc {
-		f, _ := _toFloat64(e)
-		if 0 == f {
-			f = 0 // Negative zero keys as zero.
-		}
-		parts[i] = strconv.FormatFloat(f, 'g', -1, 64)
+		parts[i] = _numstr(e)
 	}
 	return strings.Join(parts, ",")
 }
@@ -6225,12 +6219,20 @@ func StrKey(key any) string {
 	case int8, int16, int32, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%d", v)
 	case float64:
-		return strconv.FormatInt(int64(v), 10)
+		return _floorstr(v)
 	case float32:
-		return strconv.FormatInt(int64(v), 10)
+		return _floorstr(float64(v))
 	default:
 		return S_MT
 	}
+}
+
+// String(Math.floor(f)), and nothing for a NaN, which is no key.
+func _floorstr(f float64) string {
+	if math.IsNaN(f) {
+		return S_MT
+	}
+	return _numstr(math.Floor(f))
 }
 
 // Extract a bare []any from either a []any or a *ListRef[any].

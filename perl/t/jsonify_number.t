@@ -42,4 +42,23 @@ for my $row (@rows) {
 }
 is( Voxgig::Struct::jsonify( [ 0.5, 1234567.89 ], { indent => 0 } ), '[0.5,1234567.89]', 'in a list' );
 
+# A key and a path part are the whole part, whose value they keep.
+for my $row (
+    [ 9007199254740993, '9007199254740993' ],
+    [ 1e19,             '10000000000000000000' ],
+    [ -1e19,            '-10000000000000000000' ],
+    [ 1e21,             '1e+21' ],
+    [ -2.5,             '-3' ],
+    [ 5.0,              '5' ],
+    )
+{
+    my ( $num, $key ) = @$row;
+    is( Voxgig::Struct::strkey($num), $key, "the key $key" );
+    is( Voxgig::Struct::pathify( [ 'a', $num ] ), "a.$key", "the path a.$key" );
+}
+
+my $ids = [ 9007199254740992, 9007199254740993, 5, 5.0, $inf, -$inf ];
+is( join( ' ', @{ Voxgig::Struct::expand( Voxgig::Struct::condense($ids) ) } ), join( ' ', @$ids ),
+    'condense keeps two numbers that differ by one apart' );
+
 done_testing();

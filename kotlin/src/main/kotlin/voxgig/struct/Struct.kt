@@ -307,10 +307,7 @@ object Struct {
         if (key == null || key === UNDEF) return ""
         val t = typify(key)
         if (t and T_STRING != 0) return key as String
-        if (t and T_NUMBER != 0) {
-            val d = (key as Number).toDouble()
-            return if (floor(d) == d) d.toLong().toString() else floor(d).toLong().toString()
-        }
+        if (t and T_NUMBER != 0) return floorstr(key as Number)
         return ""
     }
 
@@ -1043,14 +1040,20 @@ object Struct {
         }
     }
 
+    // An integer type past 2^53 has more digits than a double holds, so it writes its own.
     private fun numstr(n: Number): String {
         val d = n.toDouble()
-        return if (d.isFinite() && floor(d) == d) d.toLong().toString() else n.toString().lowercase(Locale.ROOT)
+        val whole = d.isFinite() && floor(d) == d
+        if (whole && Math.abs(d) < 1e15) return d.toLong().toString()
+        if (whole && (n is Double || n is Float)) return StringBuilder().also { _jsonDouble(d, it) }.toString()
+        return n.toString().lowercase(Locale.ROOT)
     }
 
-    private fun jsonNumber(n: Number): Number {
+    // String(Math.floor(n)).
+    private fun floorstr(n: Number): String {
         val d = n.toDouble()
-        return if (d.isFinite() && floor(d) == d) d.toLong() else d
+        if (d.isInfinite()) return if (0 < d) "Infinity" else "-Infinity"
+        return if (floor(d) == d) numstr(n) else numstr(floor(d))
     }
 
     fun pathify(value: Any?): String = pathify(value, null, null)
@@ -1079,7 +1082,7 @@ object Struct {
             if (use.isEmpty()) return "<root>"
             return use.filter { iskey(it) }.joinToString(".") {
                 when (it) {
-                    is Number -> floor(it.toDouble()).toLong().toString()
+                    is Number -> floorstr(it)
                     else -> it.toString().replace(".", "")
                 }
             }
@@ -1618,8 +1621,7 @@ object Struct {
         if (v == null) return "null"
         if (v is Number) {
             val d = v.toDouble()
-            if (d.isFinite() && floor(d) == d) return d.toLong().toString()
-            return v.toString()
+            return if (d.isFinite() && floor(d) == d) numstr(v) else v.toString()
         }
         if (v is Boolean) return if (v) "true" else "false"
         return v.toString()
@@ -1664,13 +1666,13 @@ object Struct {
             "string" to WalkApply { _, v, _, _ -> if (isnode(v)) v else jsString(v) },
             "number" to
                 WalkApply { _, v, _, _ ->
-                    if (isnode(v)) {
+                    if (isnode(v) || v is Long || v is BigInteger) {
                         v
                     } else {
                         val d = jsNumber(v)
                         when {
                             d.isNaN() -> 0L
-                            floor(d) == d -> d.toLong()
+                            floor(d) == d && Math.abs(d) < Long.MAX_VALUE -> d.toLong()
                             else -> d
                         }
                     }

@@ -225,8 +225,11 @@
     (ismap val) (.size ^Map val)
     (string? val) (count val)
     (jbool? val) (if val 1 0)
-    (number? val) (long (Math/floor (double val)))
+    (number? val) (let [d (Math/floor (double val))]
+                    (if (or (Double/isNaN d) (< (Math/abs d) (double Long/MAX_VALUE))) (long d) d))
     :else 0))
+
+(declare num->json)
 
 (defn strkey
   ([] S-MT)
@@ -235,9 +238,12 @@
      (nil? key) S-MT
      (string? key) key
      (jbool? key) S-MT
-     (jint? key) (str (long key))
-     (jdouble? key) (str (long (double key)))
-     (number? key) (str key)
+     (integer? key) (str key)
+     (number? key) (let [d (Math/floor (double key))]
+                     (cond
+                       (Double/isNaN d) S-MT
+                       (Double/isInfinite d) (if (pos? d) "Infinity" "-Infinity")
+                       :else (num->json d)))
      :else S-MT)))
 
 (defn isempty [val]
@@ -491,13 +497,26 @@
 ;; JSON-ish serialization (stringify / jsonify) and clone
 ;; ---------------------------------------------------------------------------
 
+;; Java turns to an exponent at 1e7, JavaScript at 1e21.
+(defn- double->str [^double d]
+  (let [n (.stripTrailingZeros (java.math.BigDecimal/valueOf d))
+        exp (- (.precision n) (.scale n) 1)]
+    (if (< -7 exp 21)
+      (.toPlainString n)
+      (let [digits (str (.abs (.unscaledValue n)))]
+        (str (when (neg? d) "-")
+             (subs digits 0 1)
+             (when (< 1 (count digits)) (str "." (subs digits 1)))
+             (if (neg? exp) "e-" "e+")
+             (Math/abs (long exp)))))))
+
 (defn- num->json [v]
   (cond
     (jdouble? v) (let [d (double v)]
                    (cond
                      (or (Double/isNaN d) (Double/isInfinite d)) "null"
                      (and (== d (Math/floor d)) (< (Math/abs d) (double Long/MAX_VALUE))) (str (long d))
-                     :else (str d)))
+                     :else (double->str d)))
     :else (str v)))
 
 (defn- esc-json-str [^String s]
@@ -698,7 +717,7 @@
                (let [fp (clojure.core/filter iskey path)
                      mapped (map (fn [p]
                                    (if (and (number? p) (not (jbool? p)))
-                                     (str (long p))
+                                     (strkey p)
                                      (clojure.string/replace (str p) "." S-MT)))
                                  fp)]
                  (clojure.string/join S-DT mapped)))))]

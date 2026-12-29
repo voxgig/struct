@@ -204,11 +204,7 @@ public class Struct {
       return (String) key;
     }
     if ((t & T_number) != 0) {
-      double d = ((Number) key).doubleValue();
-      if (Math.floor(d) == d) {
-        return Long.toString((long) d);
-      }
-      return Long.toString((long) Math.floor(d));
+      return floorstr((Number) key);
     }
     return S_MT;
   }
@@ -1152,20 +1148,28 @@ public class Struct {
   }
 
 
+  // An integer type past 2^53 has more digits than a double holds, so it writes its own.
   private static String numstr(Number n) {
     double d = n.doubleValue();
-    if (Double.isFinite(d) && Math.floor(d) == d) {
+    boolean whole = Double.isFinite(d) && Math.floor(d) == d;
+    if (whole && Math.abs(d) < 1e15) {
       return Long.toString((long) d);
+    }
+    if (whole && (n instanceof Double || n instanceof Float)) {
+      StringBuilder out = new StringBuilder();
+      _jsonDouble(d, out);
+      return out.toString();
     }
     return n.toString().toLowerCase(Locale.ROOT);
   }
 
-  private static Number jsonNumber(Number n) {
+  // String(Math.floor(n)).
+  private static String floorstr(Number n) {
     double d = n.doubleValue();
-    if (Double.isFinite(d) && Math.floor(d) == d) {
-      return (long) d;
+    if (Double.isInfinite(d)) {
+      return 0 < d ? "Infinity" : "-Infinity";
     }
-    return d;
+    return Math.floor(d) == d ? numstr(n) : numstr(Math.floor(d));
   }
 
   public static String pathify(Object val) {
@@ -1197,7 +1201,7 @@ public class Struct {
       for (Object p : use) {
         if (iskey(p)) {
           if (p instanceof Number n) {
-            parts.add(Long.toString((long) Math.floor(n.doubleValue())));
+            parts.add(floorstr(n));
           } else {
             parts.add(Objects.toString(p).replace(".", ""));
           }
@@ -2072,10 +2076,7 @@ public class Struct {
     if (v == null) return "null";
     if (v instanceof Number n) {
       double d = n.doubleValue();
-      if (Double.isFinite(d) && Math.floor(d) == d) {
-        return Long.toString((long) d);
-      }
-      return n.toString();
+      return Double.isFinite(d) && Math.floor(d) == d ? numstr(n) : n.toString();
     }
     if (v instanceof Boolean b) return b ? "true" : "false";
     return v.toString();
@@ -2116,10 +2117,10 @@ public class Struct {
     f.put(
         "number",
         (k, v, p, t) -> {
-          if (isnode(v)) return v;
+          if (isnode(v) || v instanceof Long || v instanceof BigInteger) return v;
           double d = jsNumber(v);
           if (Double.isNaN(d)) return 0L;
-          if (Math.floor(d) == d) return (long) d;
+          if (Math.floor(d) == d && Math.abs(d) < Long.MAX_VALUE) return (long) d;
           return d;
         });
     f.put("integer", (k, v, p, t) -> isnode(v) ? v : (long) jsNumber(v));

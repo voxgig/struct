@@ -171,12 +171,28 @@ let num_to_string n =
   (* -0 included: String(-0) is "0". *)
   else if n = 0.0 then "0"
   else if Float.is_integer n && Float.abs n < 1e16 then Printf.sprintf "%.0f" n
+  else if not (Float.is_finite n) then if n > 0.0 then "Infinity" else "-Infinity"
   else begin
-    let rec try_prec p =
-      if p > 17 then Printf.sprintf "%.17g" n
-      else let s = Printf.sprintf "%.*g" p n in
-        if float_of_string s = n then s else try_prec (p + 1)
-    in try_prec 1
+    (* The fewest digits that read back as n, laid out as JavaScript lays them out. *)
+    let a = Float.abs n in
+    let rec shortest p =
+      let s = Printf.sprintf "%.*e" p a in
+      if p >= 16 || float_of_string s = a then s else shortest (p + 1) in
+    let s = shortest 0 in
+    let at = String.index s 'e' in
+    let digits = String.concat "" (String.split_on_char '.' (String.sub s 0 at)) in
+    let point = 1 + int_of_string (String.sub s (at + 1) (String.length s - at - 1)) in
+    let size = String.length digits in
+    let text =
+      if size <= point && point <= 21 then digits ^ String.make (point - size) '0'
+      else if 0 < point && point <= 21 then
+        String.sub digits 0 point ^ "." ^ String.sub digits point (size - point)
+      else if -6 < point && point <= 0 then "0." ^ String.make (-point) '0' ^ digits
+      else
+        String.sub digits 0 1
+        ^ (if 1 < size then "." ^ String.sub digits 1 (size - 1) else "")
+        ^ Printf.sprintf "e%+d" (point - 1) in
+    if n < 0.0 then "-" ^ text else text
   end
 
 (* JS `'' + v` / String(v) for keys and concatenation. *)

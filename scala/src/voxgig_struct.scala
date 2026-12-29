@@ -157,9 +157,19 @@ object struct {
   def isIntegerF(n: Double): Boolean = !n.isNaN && !n.isInfinite && n == Math.floor(n)
 
   def numToString(n: Double): String = {
-    if (n.isNaN) "NaN"
+    if (n.isNaN || n.isInfinite) n.toString
     else if (isIntegerF(n) && Math.abs(n) < 1e16) n.toLong.toString
-    else n.toString
+    else {
+      // Java turns to an exponent at 1e7, JavaScript at 1e21.
+      val d = new java.math.BigDecimal(n.toString).stripTrailingZeros
+      val exp = d.precision - d.scale - 1
+      if (-7 < exp && exp < 21) d.toPlainString
+      else {
+        val digits = d.unscaledValue.abs.toString
+        val frac = if (1 < digits.length) "." + digits.substring(1) else ""
+        s"${if (n < 0) "-" else ""}${digits.charAt(0)}${frac}e${if (exp < 0) "-" else "+"}${Math.abs(exp)}"
+      }
+    }
   }
 
   def jsString(v: Value): String = v match {

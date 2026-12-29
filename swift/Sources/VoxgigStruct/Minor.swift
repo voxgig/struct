@@ -76,7 +76,9 @@ public func size(_ v: Value) -> Int {
   case .map(let m): return m.entries.count
   case .string(let s): return s.count
   case .int(let n): return Int(n)
-  case .double(let d): return d.isFinite ? Int(d.rounded(.down)) : 0
+  case .double(let d):
+    guard d.isFinite else { return 0 }
+    return Int(exactly: d.rounded(.down)) ?? (d < 0 ? Int.min : Int.max)
   case .bool(let b): return b ? 1 : 0
   default: return 0
   }
@@ -167,11 +169,7 @@ public func strkey(_ key: Value) -> String {
   case .noval, .null: return ""
   case .string(let s): return s
   case .int(let n): return String(n)
-  case .double(let d):
-    // Integers stringify as-is; non-integers truncate via floor (canonical
-    // strkey: key % 1 === 0 ? String(key) : String(Math.floor(key))).
-    if d == d.rounded() { return String(Int64(d)) }
-    return String(Int64(d.rounded(.down)))
+  case .double(let d): return d.isNaN ? "" : numtext(.double(d.rounded(.down)))
   default: return ""
   }
 }
@@ -546,7 +544,7 @@ public func pathify(_ v: Value, _ startin: Int? = nil, _ endin: Int? = nil) -> S
       let segs = sliced.filter { iskey($0) }.map { seg -> String in
         switch seg {
         case .int(let n): return String(n)
-        case .double(let d): return String(Int64(d.rounded(.down)))
+        case .double: return strkey(seg)
         case .string(let s): return s.replacingOccurrences(of: ".", with: "")
         default: return ""
         }

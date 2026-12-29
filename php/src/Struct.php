@@ -569,7 +569,7 @@ class Struct
             return (string) $key;
         }
         if (is_float($key)) {
-            return (string) floor($key);
+            return is_nan($key) ? self::S_MT : self::_condenseStr(floor($key));
         }
         return self::S_MT;
     }
@@ -1089,7 +1089,7 @@ class Struct
                         continue;
                     }
                     if (is_int($p) || is_float($p)) {
-                        $parts[] = $S_MT . (string) floor($p);
+                        $parts[] = self::strkey($p);
                     } else {
                         $parts[] = str_replace('.', $S_MT, (string) $p);
                     }
@@ -5037,8 +5037,10 @@ class Struct
      */
     private static function _condenseNumKey(int|float $n): string
     {
-        $f = (float) $n;
-        return 0.0 == $f ? '0' : sprintf('%.17g', $f);
+        if (is_float($n) && floor($n) == $n && abs($n) < 9.0e18) {
+            $n = (int) $n;
+        }
+        return is_int($n) ? (string) $n : sprintf('%.17g', $n);
     }
 
     /** A path part as JavaScript's String() spells it. */
@@ -5052,7 +5054,7 @@ class Struct
         }
         if (is_float($v)) {
             if (is_finite($v) && floor($v) == $v && abs($v) < 1e21) {
-                return 0.0 == $v ? '0' : sprintf('%.0f', $v);
+                return 0.0 == $v ? '0' : sprintf('%.0F', $v);
             }
             return (string) json_encode($v);
         }

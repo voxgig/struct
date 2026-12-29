@@ -52,6 +52,25 @@ final class NumberTextTests: XCTestCase {
     }
   }
 
+  // A double past Int64 stops a program that converts it with Int64(d).
+  func testKeysAndSizesPastInt64() {
+    let keys: [(Value, String)] = [
+      (.int(9_007_199_254_740_993), "9007199254740993"),
+      (.double(1e19), "10000000000000000000"),
+      (.double(-1e19), "-10000000000000000000"),
+      (.double(1e21), "1e+21"),
+      (.double(-2.5), "-3"),
+      (.double(.infinity), "Infinity"),
+      (.double(.nan), ""),
+    ]
+    for (key, want) in keys {
+      XCTAssertEqual(want, strkey(key))
+    }
+    XCTAssertEqual("a.10000000000000000000.-3", pathify(.list(VList([.string("a"), .double(1e19), .double(-2.5)]))))
+    XCTAssertEqual(Int.max, size(.double(1e19)))
+    XCTAssertEqual(Int.min, size(.double(-1e19)))
+  }
+
   // Whatever the notation, the text must read back as the same double.
   func testRoundTrips() {
     let vals: [Double] = [

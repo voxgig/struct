@@ -1236,6 +1236,19 @@ class TestStruct(unittest.TestCase):
             lambda vin: getelem(vin.get('val'), vin.get('key'), vin.get('alt')),
         )
 
+    def test_strkey_numbers(self):
+        rows = [
+            (9007199254740993, '9007199254740993'),
+            (1e19, '10000000000000000000'),
+            (-2.5, '-3'),
+            (-0.0, '0'),
+            (float('nan'), ''),
+            (float('-inf'), '-Infinity'),
+        ]
+        for num, key in rows:
+            self.assertEqual(strkey(num), key)
+        self.assertEqual(pathify(['a', 1e19, -2.5]), 'a.10000000000000000000.-3')
+
     def test_sentinels_haskey_unify(self):
         runsetflags(
             spec['sentinels']['haskey_unify'],

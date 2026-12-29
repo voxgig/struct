@@ -42,9 +42,12 @@
   - A decimal number key on a map: the canonical `setprop` and `getprop`
     use `String(n)` (`1.5` is `"1.5"`), but `delprop` floors it through
     `strkey` (`"1"`). The ports split between the two.
-  - Number spelling at the edges: a map key or path part built from an
-    exponent-form or non-finite number follows each host's float formatter
-    (`1.5e-07` against JavaScript's `1.5e-7`; OCaml prints `inf`).
+  - Number spelling at the edges: a number as a key or a path part is its
+    whole part, and every port keeps its value. Python, Ruby, PHP, C#, Rust
+    and Clojure write all the digits of a float from 2^53 on, where
+    JavaScript ends them in zeros: 2^60 is `1152921504606846976` there and
+    `1152921504606847000` in JavaScript. An integer type a host has beside
+    its float keeps its own digits.
   - `$COPY` of a null in the single-null ports (Elixir and boru at least):
     `transform([null,1], ['$COPY','$COPY'])` loses the null that TypeScript
     keeps.
@@ -105,12 +108,13 @@ These behaviours are JS-specific and not exercised by the shared
 corpus, so non-JS ports replicate them only approximately.
 
 - **Number → string at extreme magnitudes.** JavaScript's
-  `JSON.stringify`/`String(n)` switches to exponent notation around
-  `|n| ≥ 1e21` (`String(1e21) === "1e+21"`). Most ports use their
-  language's default float formatter, which keeps the full digit
-  expansion (e.g. Rust's `{}` formatter emits
-  `"1000000000000000000000"`). The corpus doesn't reach these
-  magnitudes.
+  `JSON.stringify`/`String(n)` writes a whole number's digits up to `1e21`
+  and an exponent from there on (`String(1e21) === "1e+21"`), and a small
+  number's from `1e-7` down. Python, Ruby, PHP and C# follow their
+  language's own formatter, which turns to an exponent at about `1e16`
+  (`1e+19`, `1.0e+19`, `1E+19`), and all but PHP write two digits for a small
+  one (`1.5e-07`). Rust and Zig write every digit of any number. Each text
+  reads back as the same number.
 
 - **Integer-keyed object stringification order.** When `JSON.stringify`
   serialises a JS object, integer-looking keys come first in numeric

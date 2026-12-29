@@ -518,6 +518,8 @@ voxgig_value* voxgig_slice(voxgig_value* v, voxgig_value* start, voxgig_value* e
  * strkey
  * ===========================================================================*/
 
+static void cond_numstr(double d, char* buf, size_t cap);
+
 char* voxgig_strkey(voxgig_value* key) {
   if (!key || voxgig_is_undef(key))
     return xstrdup_s("");
@@ -530,10 +532,9 @@ char* voxgig_strkey(voxgig_value* key) {
     if (voxgig_is_int(key)) {
       return intstr(voxgig_as_int(key));
     }
-    double d = voxgig_as_double(key);
-    if (d == floor(d))
-      return intstr((int64_t)d);
-    return intstr((int64_t)floor(d));
+    char num[NUMSTR_CAP];
+    cond_numstr(floor(voxgig_as_double(key)), num, sizeof num);
+    return xstrdup_s(num);
   }
   return xstrdup_s("");
 }
@@ -1297,12 +1298,7 @@ char* voxgig_pathify(voxgig_value* val, int startin, int endin) {
           continue;
         char* part;
         if (voxgig_is_number(p)) {
-          int64_t n;
-          if (voxgig_is_int(p))
-            n = voxgig_as_int(p);
-          else
-            n = (int64_t)floor(voxgig_as_double(p));
-          part = intstr(n);
+          part = voxgig_strkey(p);
         } else {
           /* Remove dots from string. */
           const char* ps = voxgig_as_string(p);

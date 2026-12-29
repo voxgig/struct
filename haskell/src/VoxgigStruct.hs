@@ -53,7 +53,7 @@ import Data.List (findIndex, intercalate, isInfixOf, isPrefixOf, sort)
 import qualified Data.List as L
 import qualified Data.Text as T
 import Data.Maybe (fromMaybe)
-import Numeric (showHex)
+import Numeric (showEFloat, showHex)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Mem.StableName (makeStableName)
 import Text.Printf (printf)
@@ -355,14 +355,22 @@ isIntegerF n = not (isNaN n) && not (isInfinite n) && n == fromIntegral (truncat
 numToString :: Double -> String
 numToString n
   | isNaN n = "NaN"
+  | isInfinite n = if n > 0 then "Infinity" else "-Infinity"
   | isIntegerF n && abs n < 1e16 = show (truncate n :: Integer)
-  | otherwise = shortest 1
+  | n < 0 = '-' : numToString (negate n)
+  | len <= point && point <= 21 = digs ++ replicate (point - len) '0'
+  | 0 < point && point <= 21 = take point digs ++ "." ++ drop point digs
+  | -6 < point && point <= 0 = "0." ++ replicate (negate point) '0' ++ digs
+  | otherwise =
+      take 1 digs ++ (if len > 1 then '.' : drop 1 digs else "")
+        ++ (if point > 0 then "e+" else "e-") ++ show (abs (point - 1))
   where
-    shortest p
-      | p > 17 = printf "%.17g" n
-      | otherwise =
-          let s = printf ("%." ++ show (p :: Int) ++ "g") n :: String
-          in if (readMaybe s :: Maybe Double) == Just n then s else shortest (p + 1)
+    -- The fewest digits that read back as n, laid out as JavaScript lays them out.
+    shortest = fromMaybe (show n) (L.find (\s -> readMaybe s == Just n) [showEFloat (Just p) n "" | p <- [0 .. 16]])
+    (mant, expo) = break (== 'e') shortest
+    digs = L.dropWhileEnd (== '0') (L.filter (/= '.') mant)
+    point = 1 + fromMaybe 0 (readMaybe (drop 1 expo)) :: Int
+    len = length digs
 
 -- | Render @floor n@ as a JavaScript-style number string.
 floorNumStr :: Double -> String
