@@ -19,6 +19,7 @@
 #include "regex.h"
 
 #include <ctype.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -709,6 +710,17 @@ void voxgig_regex_free(voxgig_regex* re) {
   free(re);
 }
 
+voxgig_regex* voxgig_regex_once(_Atomic(voxgig_regex*)* held, const char* pattern) {
+  voxgig_regex* re = atomic_load(held);
+  if (re)
+    return re;
+  voxgig_regex* made = voxgig_regex_compile(pattern, NULL);
+  if (atomic_compare_exchange_strong(held, &re, made))
+    return made;
+  voxgig_regex_free(made);
+  return re;
+}
+
 int voxgig_regex_ngroups(const voxgig_regex* re) {
   return re ? re->ngroups : 0;
 }
@@ -728,18 +740,16 @@ typedef struct {
   thread_t* threads;
   int len;
   int cap;
-  int* visited; /* per-pc gen counter to suppress duplicates */
+  bool* visited; /* per instruction: reached in this step */
 } threadlist;
-
-static int g_gen = 0;
 
 static thread_t* tl_add(threadlist* tl, int pc, const int* slots, int nslots, int sp,
                         const voxgig_regex* re, const char* input, size_t ilen) {
   if (pc < 0 || pc >= re->code_len)
     return NULL;
-  if (tl->visited[pc] == g_gen)
+  if (tl->visited[pc])
     return NULL;
-  tl->visited[pc] = g_gen;
+  tl->visited[pc] = true;
 
   /* Follow epsilon-edges (JMP, SPLIT, SAVE, anchors) eagerly. */
   voxgig_insn* in = &re->code[pc];
@@ -809,14 +819,12 @@ static bool match_at(const voxgig_regex* re, const char* input, size_t ilen, int
                      int* out_slots, int nslots) {
   threadlist cur = {0};
   threadlist nxt = {0};
-  cur.visited = (int*)calloc((size_t)re->code_len, sizeof(int));
-  nxt.visited = (int*)calloc((size_t)re->code_len, sizeof(int));
+  cur.visited = (bool*)calloc((size_t)re->code_len, sizeof(bool));
+  nxt.visited = (bool*)calloc((size_t)re->code_len, sizeof(bool));
   int* init_slots = (int*)malloc((size_t)nslots * sizeof(int));
   for (int i = 0; i < nslots; i++)
     init_slots[i] = -1;
 
-  g_gen++;
-  memset(cur.visited, 0, (size_t)re->code_len * sizeof(int));
   tl_add(&cur, 0, init_slots, nslots, start, re, input, ilen);
   free(init_slots);
 
@@ -827,8 +835,7 @@ static bool match_at(const voxgig_regex* re, const char* input, size_t ilen, int
 
   int sp = start;
   while (cur.len > 0) {
-    g_gen++;
-    memset(nxt.visited, 0, (size_t)re->code_len * sizeof(int));
+    memset(nxt.visited, 0, (size_t)re->code_len * sizeof(bool));
     int c = (size_t)sp < ilen ? (unsigned char)input[sp] : -1;
     for (int i = 0; i < cur.len; i++) {
       thread_t* th = &cur.threads[i];

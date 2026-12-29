@@ -343,10 +343,8 @@ voxgig_injection* voxgig_inject_child(voxgig_value* child, voxgig_value* store,
  * Goes through the vendored regex engine so the call site reads the same as
  * the canonical TS. The captured group is returned via out_pathref. */
 static voxgig_regex* R_INJECTION_FULL_re(void) {
-  static voxgig_regex* re = NULL;
-  if (!re)
-    re = voxgig_re_compile("^`(\\$[A-Z]+|[^`]*)[0-9]*`$");
-  return re;
+  static _Atomic(voxgig_regex*) re = NULL;
+  return voxgig_regex_once(&re, "^`(\\$[A-Z]+|[^`]*)[0-9]*`$");
 }
 static bool match_injection_full(const char* val, size_t vlen, char** out_pathref) {
   char buf[256];
