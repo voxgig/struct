@@ -573,16 +573,20 @@ object struct {
     enc(v, 0); b.toString
   }
 
+  // Whether a value holds itself. One that is held twice does not.
   private def hasCycle(v: Value): Boolean = {
-    // Identity set: O(1) membership by reference. `add` returns false when the
-    // node was already present, matching the previous linear `exists(_ eq _)`
-    // scan (same add-never-remove semantics) but O(n) overall, not O(n^2).
-    val seen = java.util.Collections.newSetFromMap(
+    val path = java.util.Collections.newSetFromMap(
       new java.util.IdentityHashMap[AnyRef, java.lang.Boolean]()
     )
+    def within(node: AnyRef, held: Iterator[Value]): Boolean =
+      !path.add(node) || {
+        val found = held.exists(go)
+        path.remove(node)
+        found
+      }
     def go(v: Value): Boolean = v match {
-      case VList(b) => if (!seen.add(b)) true else b.exists(go)
-      case VMap(m) => if (!seen.add(m)) true else m.valuesIterator.exists(go)
+      case VList(b) => within(b, b.iterator)
+      case VMap(m) => within(m, m.valuesIterator)
       case _ => false
     }
     go(v)
