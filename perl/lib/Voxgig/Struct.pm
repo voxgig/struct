@@ -799,6 +799,10 @@ sub escre {
 sub escurl {
     my ($s) = @_;
     $s = _text($s);
+
+    # By the bytes of its UTF-8: a string that is none as it is holds characters.
+    my $bytes = $s;
+    utf8::encode($s) if utf8::is_utf8($s) || !utf8::decode($bytes);
     $s =~ s/([^A-Za-z0-9\-_.~!*'()])/sprintf('%%%02X', ord($1))/ge;
     return $s;
 }
