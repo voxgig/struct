@@ -181,6 +181,10 @@ voxgig_value* voxgig_new_sentinel(const voxgig_sentinel* s);
 
 voxgig_value* voxgig_retain(voxgig_value* v);
 void voxgig_release(voxgig_value* v);
+
+/* Keep a value, with all it holds, for the rest of the program. The library no
+ * longer writes a count of theirs, so any number of threads may read them. */
+void voxgig_pin(voxgig_value* v);
 voxgig_value* voxgig_clone(voxgig_value* v);
 
 /* ===========================================================================

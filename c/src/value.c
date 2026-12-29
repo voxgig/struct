@@ -152,8 +152,15 @@ voxgig_value* voxgig_new_delete(void) {
  * Refcount + free
  * ===========================================================================*/
 
+/* A pinned count is never written, and no count reaches one by itself. */
+#define PINNED (SIZE_MAX / 2)
+
+static bool is_pinned(size_t refcount) {
+  return PINNED / 2 <= refcount;
+}
+
 static void list_free(voxgig_list* l) {
-  if (!l)
+  if (!l || is_pinned(l->refcount))
     return;
   if (--l->refcount > 0)
     return;
@@ -165,7 +172,7 @@ static void list_free(voxgig_list* l) {
 }
 
 static void map_free(voxgig_map* m) {
-  if (!m)
+  if (!m || is_pinned(m->refcount))
     return;
   if (--m->refcount > 0)
     return;
@@ -179,13 +186,30 @@ static void map_free(voxgig_map* m) {
 }
 
 voxgig_value* voxgig_retain(voxgig_value* v) {
-  if (v)
+  if (v && !is_pinned(v->refcount))
     v->refcount++;
   return v;
 }
 
+void voxgig_pin(voxgig_value* v) {
+  if (!v || is_pinned(v->refcount))
+    return;
+  v->refcount = PINNED;
+  if (VOXGIG_VAL_LIST == v->kind) {
+    voxgig_list* l = v->as.lst;
+    l->refcount = PINNED;
+    for (size_t i = 0; i < l->len; i++)
+      voxgig_pin(l->items[i]);
+  } else if (VOXGIG_VAL_MAP == v->kind) {
+    voxgig_map* m = v->as.map;
+    m->refcount = PINNED;
+    for (size_t i = 0; i < m->len; i++)
+      voxgig_pin(m->entries[i].value);
+  }
+}
+
 void voxgig_release(voxgig_value* v) {
-  if (!v)
+  if (!v || is_pinned(v->refcount))
     return;
   if (--v->refcount > 0)
     return;
