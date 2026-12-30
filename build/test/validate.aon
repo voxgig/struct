@@ -182,6 +182,19 @@ basic: {
       err: '/^[^|]*Expected field 2 to be number, but found no value\\.[^|]*$/' }
     { in: { data: [], spec: ['`$ANY`','`$STRING`'] },
       err: '/^[^|]*Expected field 1 to be string, but found no value\\.[^|]*$/' }
+
+    # A text that holds a $ is a default like any other.
+    { in: { data: {a17:'z'}, spec: {a17:'a$'} }, out: {a17:'z'} }
+    { in: { data: {a18:'12 EUR'}, spec: {a18:'10 US$'} }, out: {a18:'12 EUR'} }
+    { in: { data: {}, spec: {a19:'a$'} }, out: {a19:'a$'} }
+    { in: { data: {a20:1}, spec: {a20:'a$'} },
+      err: '/^[^|]*Expected field a20 to be string, but found integer: 1\\.[^|]*$/' }
+    { in: { data: {x21:{a21:'z'}}, spec: {x21:{a21:'$STRING'}} }, out: {x21:{a21:'z'}} }
+    { in: { data: {x22:{}}, spec: {x22:{a22:'b$c'}} }, out: {x22:{a22:'b$c'}} }
+    { in: { data: {x23:{a23:2}}, spec: {x23:{a23:'b$c'}} },
+      err: 'Expected field x23.a23 to be string, but found integer: 2.' }
+    { in: { data: ['x','y','z'], spec: ['$','`$A','$A`'] }, out: ['x','y','z'] }
+    { in: { data: 'z', spec: 'a$' }, out: 'z' }
   ]
 }
 
@@ -280,6 +293,14 @@ child: {
       err: '/^[^|]*Expected field a45 to be map, but found integer: 1\\.[^|]*$/' }
     { in: { data: {q:a26}, spec: {q:['`$CHILD`','`$MAP`']} },
       err: '/^[^|]*Expected field q to be list, but found string: a26\\.[^|]*$/' }
+
+    # A template can be a text that holds a $.
+    { in: { data: {a60:['x','y']}, spec: {a60:['`$CHILD`','US$']} }, out: {a60:['x','y']} }
+    { in: { data: {a61:['x',1]}, spec: {a61:['`$CHILD`','US$']} },
+      err: 'Expected field a61.1 to be string, but found integer: 1.' }
+    { in: { data: {a62:[{c:'x'},{}]}, spec: {a62:['`$CHILD`',{c:'US$'}]} },
+      out: {a62:[{c:'x'},{c:'US$'}]} }
+    { in: { data: {a63:{c:'x',d:'y'}}, spec: {a63:{'`$CHILD`':'US$'}} }, out: {a63:{c:'x',d:'y'}} }
   ]
 }
 
@@ -1524,6 +1545,12 @@ if: set: [
     err: 'Expected field x to be string, but found no value.' }
   { in: { data: {}, spec: {x:['`$IF`','`$STRING`','`$STRING`','`$NUMBER`']} },
     err: 'Expected field x to be number, but found no value.' }
+
+  # A text that holds a $ equals only itself.
+  { in: { data: {k:'US$',n:1}, spec: ['`$IF`',{k:'US$'},{k:'`$STRING`',n:'`$NUMBER`'},{k:'`$STRING`'}] },
+    out: {k:'US$',n:1} }
+  { in: { data: {k:'EUR'}, spec: ['`$IF`',{k:'US$'},{k:'`$STRING`',n:'`$NUMBER`'},{k:'`$STRING`'}] },
+    out: {k:'EUR'} }
 ]
 
 

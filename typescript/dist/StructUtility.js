@@ -178,6 +178,7 @@ const R_DOUBLE_DOLLAR = /\$\$/g;
 const R_TRANSFORM_NAME = /`\$([A-Z]+)`/g;
 const R_INJECTION_FULL = /^`(\$[A-Z]+|[^`]*)[0-9]*`$/;
 const R_CHECKER_NAME = /^\$[A-Z]+$/;
+const R_COMMAND_FULL = /^`\$[A-Z]+[0-9]*`$/;
 const R_BT_ESCAPE = /\$BT/g;
 const R_DS_ESCAPE = /\$DS/g;
 const R_INJECTION_PARTIAL = /`([^`]+)`/g;
@@ -2240,8 +2241,8 @@ const _validation = (pval, key, parent, inj) => {
         return;
     }
     const ptype = typify(pval);
-    // Delete any special commands remaining.
-    if (0 < (T_string & ptype) && pval.includes(S_DS)) {
+    // Skip only a whole command: any other text that holds a $ is compared.
+    if (0 < (T_string & ptype) && re_test(R_COMMAND_FULL, pval)) {
         return;
     }
     const ctype = typify(cval);
