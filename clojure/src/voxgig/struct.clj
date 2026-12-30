@@ -663,7 +663,7 @@
      (let [sepdef (if (or (nil? sep)) S-CM sep)
            sepre (if (= 1 (size sepdef)) (escre sepdef) nil)
            sarr (size arr)
-           filtered (keep-indexed (fn [i s] (when (and (string? s) (not= s S-MT)) [i s])) arr)
+           filtered (map-indexed vector (clojure.core/filter #(and (string? %) (not= % S-MT)) arr))
            result (alist)]
        (doseq [[idx s0] filtered]
          (let [s (if (and sepre (not= sepre S-MT))

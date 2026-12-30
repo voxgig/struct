@@ -7693,6 +7693,64 @@
           },
           {
             "in": {
+              "sep": "/",
+              "url": true,
+              "val": [
+                "",
+                "http://h//a//b/"
+              ]
+            },
+            "out": "http://h//a//b"
+          },
+          {
+            "in": {
+              "sep": "/",
+              "url": true,
+              "val": [
+                null,
+                "http://h/",
+                "/a"
+              ]
+            },
+            "out": "http://h/a"
+          },
+          {
+            "in": {
+              "sep": "/",
+              "val": [
+                "",
+                "//a//b",
+                "/c"
+              ]
+            },
+            "out": "//a/b/c"
+          },
+          {
+            "in": {
+              "sep": "/",
+              "url": true,
+              "val": [
+                "http://h",
+                "a/",
+                ""
+              ]
+            },
+            "out": "http://h/a"
+          },
+          {
+            "in": {
+              "sep": "/",
+              "url": true,
+              "val": [
+                "http://h",
+                "",
+                "a/"
+              ]
+            },
+            "out": "http://h/a"
+          },
+          {
+            "in": {
               "sep": "::",
               "val": [
                 "a::::b",

@@ -764,10 +764,10 @@ def join(arr, sep=UNDEF, url=UNDEF):
     sepre = escre(sepdef) if size(sepdef) == 1 else UNDEF
 
     sarr = size(arr)
-    filtered = [(i, s) for i, s in enumerate(arr) if isinstance(s, str) and s != S_MT]
+    filtered = [s for s in arr if isinstance(s, str) and s != S_MT]
 
     result = []
-    for idx, s in filtered:
+    for idx, s in enumerate(filtered):
         if sepre is not UNDEF and sepre != S_MT:
             if url and idx == 0:
                 s = re.sub(sepre + '+$', S_MT, s)

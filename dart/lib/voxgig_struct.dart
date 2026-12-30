@@ -832,8 +832,8 @@ String join(dynamic arr, [dynamic sep, dynamic url]) {
   }
 
   var out = <String>[];
-  for (var idx = 0; idx < arr.length; idx++) {
-    var s0 = arr[idx];
+  var idx = 0;
+  for (var s0 in arr) {
     if (s0 is String && s0 != S_MT) {
       String s;
       if (single) {
@@ -848,6 +848,7 @@ String join(dynamic arr, [dynamic sep, dynamic url]) {
         s = s0;
       }
       if (s != S_MT) out.add(s);
+      idx++;
     }
   }
   return out.join(sepdef);

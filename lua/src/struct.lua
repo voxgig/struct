@@ -1107,7 +1107,7 @@ local function join(arr, sep, url)
   end
   local seppat = (size(sepdef) == 1) and lua_pat_escape(sepdef) or nil
 
-  -- Step 1: Filter to only string, non-empty values, keeping original indices
+  -- Step 1: Filter to only string, non-empty values
   local string_items = {}
   for i = 1, #arr do
     local v = arr[i]
@@ -1117,14 +1117,14 @@ local function join(arr, sep, url)
     -- the placeholder string S_null ("null", null=false) or NULLMARK
     -- ("__NULL__", null=true); both are dropped here.
     if (0 < (T_string & ts)) and v ~= S_MT and v ~= S_null and v ~= NULLMARK then
-      table.insert(string_items, { i - 1, v }) -- 0-based index, value
+      table.insert(string_items, { #string_items, v }) -- 0-based index, value
     end
   end
 
   -- Step 2: Process each element to clean separators
   local processed = {}
   for _, item in ipairs(string_items) do
-    local idx = item[1] -- 0-based original index
+    local idx = item[1] -- 0-based index among the values kept
     local s = item[2]
 
     if seppat ~= nil and seppat ~= S_MT then

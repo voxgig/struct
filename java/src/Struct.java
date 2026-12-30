@@ -802,7 +802,7 @@ public class Struct {
           if (i > 0) {
             s = s.replaceAll("^" + sepre + "+", "");
           }
-          if (i < parts.size() - 1 || !urlMode) {
+          if (i < l.size() - 1 || !urlMode) {
             s = s.replaceAll(sepre + "+$", "");
           }
           // A match uses up the character after its run, which hides a run right

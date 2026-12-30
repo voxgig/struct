@@ -706,7 +706,7 @@ object Struct {
                     s = s.replace(Regex("$sepre+$"), "")
                 } else {
                     if (i > 0) s = s.replace(Regex("^$sepre+"), "")
-                    if (i < parts.size - 1 || !urlMode) s = s.replace(Regex("$sepre+$"), "")
+                    if (i < arr.size - 1 || !urlMode) s = s.replace(Regex("$sepre+$"), "")
                     // A match uses up the character after its run, which hides a run
                     // right behind that character, so the pattern runs twice.
                     val runre = Regex("([^$sepre]$sepre)$sepre+([^$sepre])")

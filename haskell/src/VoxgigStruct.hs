@@ -997,17 +997,15 @@ join arr sep url =
               _ -> let (seg, rest) = break (== sc) s in seg ++ build (i + length seg) rest
     its <- listItems arr
     let sarr = length its
-        process idx s0v = case s0v of
-          Str s | s /= s_mt ->
-            let s1 = if single
-                       then if url && idx == 0 then stripTrailing s
-                            else let a = if idx > 0 then stripLeading s else s
-                                     b = if idx < sarr - 1 || not url then stripTrailing a else a
-                                 in collapse b
-                       else s
-            in if s1 /= s_mt then [s1] else []
-          _ -> []
-        out = concat [process idx s0v | (idx, s0v) <- zip [0 ..] its]
+        process idx s =
+          let s1 = if single
+                     then if url && idx == 0 then stripTrailing s
+                          else let a = if idx > 0 then stripLeading s else s
+                                   b = if idx < sarr - 1 || not url then stripTrailing a else a
+                               in collapse b
+                     else s
+          in if s1 /= s_mt then [s1] else []
+        out = concat [process idx s | (idx, s) <- zip [0 ..] [s | Str s <- its, s /= s_mt]]
     return (intercalate sepdef out)
 
 -- | Join path parts into a normalised URL.

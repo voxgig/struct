@@ -979,11 +979,9 @@ pub fn join(allocator: Allocator, arr: JsonValue, sep: []const u8, urlMode: bool
 
     // Filter to non-empty strings
     var filtered = std.array_list.Managed([]const u8).init(allocator);
-    var indices = std.array_list.Managed(usize).init(allocator);
-    for (items_list, 0..) |item, orig_idx| {
+    for (items_list) |item| {
         if (item == .string and item.string.len > 0) {
             try filtered.append(item.string);
-            try indices.append(orig_idx);
         }
     }
 
@@ -992,21 +990,20 @@ pub fn join(allocator: Allocator, arr: JsonValue, sep: []const u8, urlMode: bool
     // Process separator handling
     var parts = std.array_list.Managed([]const u8).init(allocator);
 
-    for (filtered.items, 0..) |s, fi| {
+    for (filtered.items, 0..) |s, idx| {
         var processed = s;
-        const orig_idx = indices.items[fi];
 
         if (sep.len == 1) {
             const sep_c = sep[0];
-            if (urlMode and orig_idx == 0) {
+            if (urlMode and idx == 0) {
                 // Remove trailing seps from first URL element
                 processed = trimRight(processed, sep_c);
             } else {
-                if (orig_idx > 0) {
+                if (idx > 0) {
                     // Remove leading seps
                     processed = trimLeft(processed, sep_c);
                 }
-                if (orig_idx < sarr - 1 or !urlMode) {
+                if (idx < sarr - 1 or !urlMode) {
                     // Remove trailing seps
                     processed = trimRight(processed, sep_c);
                 }

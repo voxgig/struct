@@ -624,6 +624,15 @@ join: {
     { in: { val: ['a','//','b'], sep:'/' } out: 'a/b' }
     { in: { val: ['http://h','/','b'], sep:'/', url: true } out: 'http://h/b' }
 
+    # An empty part, or one that is not text, is no first part: the first with text is.
+    { in: { val: ['','http://h//a//b/'], sep:'/', url: true } out: 'http://h//a//b' }
+    { in: { val: [null,'http://h/','/a'], sep:'/', url: true } out: 'http://h/a' }
+    { in: { val: ['','//a//b','/c'], sep:'/' } out: '//a/b/c' }
+
+    # It still counts as a part, so with one a URL loses the run that closes it.
+    { in: { val: ['http://h','a/',''], sep:'/', url: true } out: 'http://h/a' }
+    { in: { val: ['http://h','','a/'], sep:'/', url: true } out: 'http://h/a' }
+
     # A separator that is not one character long merges nothing.
     { in: { val: ['a::::b','::c'], sep:'::' } out: 'a::::b::::c' }
     { in: { val: ['a//b','/c'], sep:'' } out: 'a//b/c' }
