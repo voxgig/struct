@@ -3431,7 +3431,8 @@ object Struct {
     /** Custom Injector used by validate(): handles meta-path syntax `<root>$=value` / `<root>$~spec`. */
     val _validatehandler: Injector =
         Injector { inj, value, ref, store ->
-            if (ref != null) {
+            // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+            if (inj.mode == M_VAL && ref != null && ref != inj.`val`) {
                 val m = R_META_PATH.matcher(ref)
                 if (m.matches()) {
                     val op = m.group(2)

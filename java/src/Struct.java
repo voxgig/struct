@@ -4024,7 +4024,8 @@ public class Struct {
   public static final Injector _validatehandler =
       (injObj, val, ref, store) -> {
         if (!(injObj instanceof Injection inj)) return val;
-        if (ref != null) {
+        // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+        if (inj.mode == M_VAL && ref != null && !ref.equals(inj.val)) {
           Matcher m = R_META_PATH.matcher(ref);
           if (m.matches()) {
             String op = m.group(2);
