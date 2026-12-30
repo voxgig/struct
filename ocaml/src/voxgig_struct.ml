@@ -244,6 +244,14 @@ let is_checker_name s =
    for i = 1 to n - 1 do if s.[i] < 'A' || s.[i] > 'Z' then ok := false done;
    !ok)
 
+(* R_COMMAND_FULL: a checker name and any digits, in backticks, nothing else. *)
+let is_command s =
+  let n = String.length s in
+  let rec past lo hi i = if i < n && s.[i] >= lo && s.[i] <= hi then past lo hi (i + 1) else i in
+  n > 3 && s.[0] = '`' && s.[1] = '$' &&
+  (let j = past 'A' 'Z' 2 in
+   j > 2 && past '0' '9' j = n - 1 && s.[n - 1] = '`')
+
 (* Code points in a UTF-8 string: the bytes that do not continue a sequence. *)
 let utf8_length s =
   let n = ref 0 in
@@ -2360,7 +2368,8 @@ and validation pval key parent inj =
     let exact_b = (match exact with Bool true -> true | _ -> false) in
     if not ((not exact_b) && is_noval cval) then begin
       let ptype = typify pval in
-      if not ((t_string land ptype) > 0 && String.contains (js_string pval) '$') then begin
+      (* Skip only a whole command: any other text that holds a $ is compared. *)
+      if not ((t_string land ptype) > 0 && is_command (js_string pval)) then begin
         let ctype = typify cval in
         if ptype <> ctype && not (is_noval pval) then
           push_err inj (invalid_type_msg inj.path (typename ptype) ctype cval "V0010")
@@ -2401,7 +2410,10 @@ and validation pval key parent inj =
   end
 
 and validate_handler inj v refstr store =
-  match meta_path_match refstr with
+  (* Only a value's reference in backticks leads to metadata: a plain text is its own ref. *)
+  let plain = (match inj.ival with Str s -> s = refstr | _ -> false) in
+  let found = if inj.mode = m_val && not plain then meta_path_match refstr else None in
+  match found with
   | Some (_, g2, _) ->
     (if g2 = "=" then ignore (inj_setval inj (lst [Str s_bexact; v])) else ignore (inj_setval inj v));
     inj.keyi <- -1; skip

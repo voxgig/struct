@@ -3206,6 +3206,14 @@ def isCheckerName (s : String) : Bool :=
   | '$' :: rest => !rest.isEmpty && rest.all (fun c => c >= 'A' && c <= 'Z')
   | _ => false
 
+/-- R_COMMAND_FULL: a checker name and any digits, in backticks, nothing else. -/
+def isCommand (s : String) : Bool :=
+  match s.toList with
+  | '`' :: '$' :: rest =>
+    let digits := rest.dropWhile (fun c => c >= 'A' && c <= 'Z')
+    digits.length < rest.length && digits.dropWhile Char.isDigit == ['`']
+  | _ => false
+
 /-- The name a whole-string reference gives, when it is a checker name in any case. -/
 def refName (v : Value) : Option String :=
   match v with
@@ -3323,7 +3331,8 @@ partial def validation : ModifyFn := fun pval key parent inj => do
     if !exactB && isNoval cval then pure ()
     else do
       let ptype := typify pval
-      if (T_STRING &&& ptype) > 0 && strContains (← jsString pval) '$' then pure ()
+      -- Skip only a whole command: any other text that holds a $ is compared.
+      if (T_STRING &&& ptype) > 0 && isCommand (← jsString pval) then pure ()
       else do
         let ctype := typify cval
         if ptype != ctype && !(isNoval pval) then
@@ -3377,7 +3386,13 @@ partial def validation : ModifyFn := fun pval key parent inj => do
           let _ ← setprop parent key cval
 
 partial def validateHandler : InjectorFn := fun inj v refstr store => do
-  match metaPathMatch refstr with
+  let d ← getInj inj
+  -- Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  let plain := match d.ival with
+    | .str s => s == refstr
+    | _ => false
+  let found := if d.mode == M_VAL && !plain then metaPathMatch refstr else none
+  match found with
   | some (_, g2, _) => do
     if g2 == "=" then
       injSetval inj (← newList #[.str S_BEXACT, v])

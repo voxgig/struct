@@ -36,6 +36,32 @@ basic: {
       out: [{tags:['a','b'],'$KEY':'a'}] }
     { in: { query: {tags:[]}, obj: {a:{tags:['a']}, b:{tags:[]}, c:{x:1}} },
       out: [{tags:['a'],'$KEY':'a'},{tags:[],'$KEY':'b'}] }
+
+    # A text that holds a $ equals only itself.
+    { in: { query: {v:'$LATEST'}, obj: [{v:'$LATEST'},{v:'1'},{v:'2'}] },
+      out: [{v:'$LATEST','$KEY':0}] }
+    { in: { query: {v:'$ab'}, obj: {a:{v:'$ab'}, b:{v:'a$b'}, c:{v:'ab$'}, d:{v:'ab'}} },
+      out: [{v:'$ab','$KEY':'a'}] }
+    { in: { query: {v:'a$b'}, obj: {a:{v:'$ab'}, b:{v:'a$b'}, c:{v:'ab$'}, d:{v:'ab'}} },
+      out: [{v:'a$b','$KEY':'b'}] }
+    { in: { query: {v:'ab$'}, obj: {a:{v:'$ab'}, b:{v:'a$b'}, c:{v:'ab$'}, d:{v:'ab'}} },
+      out: [{v:'ab$','$KEY':'c'}] }
+    { in: { query: {v:'b$'}, obj: {a:{v:'$ab'}, b:{v:'a$b'}, c:{v:'ab$'}, d:{v:'ab'}} },
+      out: [] }
+    { in: { query: {v:{w:['a$',1]}}, obj: [{v:{w:['a',1]}}, {v:{w:['a$',1]}}] },
+      out: [{v:{w:['a$',1]},'$KEY':1}] }
+    { in: { query: 'a$', obj: ['a','a$','$a'] }, out: ['a$'] }
+
+    # A text or a key can hold the marks of a path into the metadata.
+    { in: { query: {v:'a$~b'}, obj: [{v:'a$~b'},{v:'x'}] }, out: [{v:'a$~b','$KEY':0}] }
+    { in: { query: {v:'a$=b'}, obj: [{v:'a$=b'},{v:'x'}] }, out: [{v:'a$=b','$KEY':0}] }
+    { in: { query: {v:'a$~b'}, obj: [{v:'x'}] }, out: [] }
+    { in: { query: {v:['a$~b',1]}, obj: [{v:['a$~b',1]},{v:['x',1]}] },
+      out: [{v:['a$~b',1],'$KEY':0}] }
+    { in: { query: 'a$~b', obj: ['a$~b','x'] }, out: ['a$~b'] }
+    { in: { query: 'a$=b', obj: ['a$=b','x'] }, out: ['a$=b'] }
+    { in: { query: {'a$~b':1}, obj: [{'a$~b':1},{x:1}] }, out: [{'a$~b':1,'$KEY':0}] }
+    { in: { query: {'a$=b':1}, obj: [{'a$=b':1},{x:1}] }, out: [{'a$=b':1,'$KEY':0}] }
   ]
 }
 
@@ -546,6 +572,25 @@ operators: {
     { in: { query: ['`$EXACT`',{a:1}],
             obj: [{a:1},{a:1}] },
       out: [] }
+
+    # An operator takes a text that holds a $ like any other.
+    { in: { query: {v:{'`$NOT`':'$LATEST'}}, obj: [{v:'$LATEST'},{v:'1'},{v:'2'}] },
+      out: [{v:'1','$KEY':1},{v:'2','$KEY':2}] }
+    { in: { query: {v:{'`$OR`':['$LATEST','2']}}, obj: [{v:'$LATEST'},{v:'1'},{v:'2'}] },
+      out: [{v:'$LATEST','$KEY':0},{v:'2','$KEY':2}] }
+    { in: { query: {v:{'`$AND`':['a$b']}}, obj: [{v:'a$b'},{v:'ab'}] },
+      out: [{v:'a$b','$KEY':0}] }
+    { in: { query: {'`$NOT`':{v:'a$'}}, obj: [{v:'a$'},{v:'a'}] },
+      out: [{v:'a','$KEY':1}] }
+    { in: { query: {'`$OR`':[{v:'a$'},{v:'$b'}]}, obj: [{v:'a$'},{v:'b'},{v:'$b'}] },
+      out: [{v:'a$','$KEY':0},{v:'$b','$KEY':2}] }
+
+    { in: { query: {v:{'`$NOT`':'a$~b'}}, obj: [{v:'a$~b'},{v:'x'}] }, out: [{v:'x','$KEY':1}] }
+    { in: { query: {v:{'`$NOT`':'a$=b'}}, obj: [{v:'a$=b'},{v:'x'}] }, out: [{v:'x','$KEY':1}] }
+    { in: { query: {v:{'`$OR`':['a$~b','x']}}, obj: [{v:'a$~b'},{v:'x'},{v:'y'}] },
+      out: [{v:'a$~b','$KEY':0},{v:'x','$KEY':1}] }
+    { in: { query: {'`$AND`':[{v:'a$~b'}]}, obj: [{v:'a$~b'},{v:'x'}] },
+      out: [{v:'a$~b','$KEY':0}] }
 
   ]
 }

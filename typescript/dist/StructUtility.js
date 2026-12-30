@@ -178,6 +178,7 @@ const R_DOUBLE_DOLLAR = /\$\$/g;
 const R_TRANSFORM_NAME = /`\$([A-Z]+)`/g;
 const R_INJECTION_FULL = /^`(\$[A-Z]+|[^`]*)[0-9]*`$/;
 const R_CHECKER_NAME = /^\$[A-Z]+$/;
+const R_COMMAND_FULL = /^`\$[A-Z]+[0-9]*`$/;
 const R_BT_ESCAPE = /\$BT/g;
 const R_DS_ESCAPE = /\$DS/g;
 const R_INJECTION_PARTIAL = /`([^`]+)`/g;
@@ -753,6 +754,8 @@ function clone(val) {
         const t = typeof v;
         if (S_function === t ||
             'bigint' === t ||
+            // A text that reads like a placeholder has to come back as itself.
+            (S_string === t && S_BT === v[0] && re_test(R_CLONE_REF, v)) ||
             (S_object === t &&
                 null !== v &&
                 !Array.isArray(v) &&
@@ -769,9 +772,8 @@ function clone(val) {
     }
     const json = JSON.stringify(val, replacer);
     // A reviver forces V8 off its native JSON.parse fast path (a large cost). It
-    // is only needed to swap `$REF:n` placeholders back for the copied-by-ref
-    // functions/instances the replacer captured — so when none were captured,
-    // parse without it.
+    // is only needed to swap `$REF:n` placeholders back for the values the
+    // replacer captured — so when none were captured, parse without it.
     return 0 === refs.length ? JSON.parse(json) : JSON.parse(json, reviver);
 }
 // Define a JSON Object using function arguments.
@@ -2240,8 +2242,8 @@ const _validation = (pval, key, parent, inj) => {
         return;
     }
     const ptype = typify(pval);
-    // Delete any special commands remaining.
-    if (0 < (T_string & ptype) && pval.includes(S_DS)) {
+    // Skip only a whole command: any other text that holds a $ is compared.
+    if (0 < (T_string & ptype) && re_test(R_COMMAND_FULL, pval)) {
         return;
     }
     const ctype = typify(cval);
@@ -2927,7 +2929,8 @@ const _injecthandler = (inj, val, ref, store) => {
 };
 const _validatehandler = (inj, val, ref, store) => {
     let out = val;
-    const m = re_find(R_META_PATH, ref);
+    // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    const m = M_VAL === inj.mode && ref !== inj.val ? re_find(R_META_PATH, ref) : null;
     const ismetapath = null != m;
     if (ismetapath) {
         if ('=' === m[2]) {
@@ -2974,8 +2977,7 @@ function _injectstr(val, store, inj) {
             return NONE === found ? S_MT : S_string === typeof found ? found : JSON.stringify(found);
         };
         out = re_replace(R_INJECTION_PARTIAL, val, (m) => partial('', m[1]));
-        // Also call the inj handler on the entire string, providing the
-        // option for custom injection.
+        // Also call the inj handler on the entire string, for custom injection.
         if (null != inj && isfunc(inj.handler)) {
             inj.full = true;
             out = inj.handler(inj, out, val, store);

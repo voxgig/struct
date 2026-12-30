@@ -1573,14 +1573,21 @@ local function clone(val, flags)
           refs[#refs + 1] = v
           new_table[k] = ("$FUNCTION:" .. #refs)
         end
+      elseif type(v) == "string" then
+        -- A text that reads like a placeholder has to come back as itself.
+        if v:sub(1, 1) == S_DS and v:match("^%$FUNCTION:%d+$") then
+          refs[#refs + 1] = v
+          v = "$FUNCTION:" .. #refs
+        end
+        new_table[k] = v
       else
         new_table[k] = clone(v, flags)
       end
     end
 
-    -- If we have function references, we need to restore them
+    -- If we have kept values, we need to restore them
     if #refs > 0 then
-      -- Replace function placeholders with actual functions
+      -- Replace placeholders with the values they stand for
       for k, v in pairs(new_table) do
         if type(v) == "string" then
           local func_idx = v:match("^%$FUNCTION:(%d+)$")
@@ -3632,8 +3639,8 @@ _validation = function(pval, key, parent, inj)
 
   local ptype = typify(pval)
 
-  -- Delete any special commands remaining.
-  if 0 < (T_string & ptype) and string.find(pval, S_DS, 1, true) then
+  -- Skip only a whole command: any other text that holds a $ is compared.
+  if 0 < (T_string & ptype) and string.find(pval, "^`%$[A-Z]+[0-9]*`$") then
     return
   end
 
@@ -4733,9 +4740,10 @@ end
 _validatehandler = function(inj, val, ref, store)
   local out
 
-  -- Check for meta path syntax: field$=value or field$~value
-  local m = ref:match("^([^$]+)%$([=~])(.+)$")
-  local ismetapath = m ~= nil
+  -- Meta path syntax: field$=value or field$~value. Only a value's reference in
+  -- backticks leads to metadata: a plain text is its own ref.
+  local isref = M_VAL == inj.mode and ref ~= inj.val
+  local ismetapath = isref and nil ~= ref:match("^([^$]+)%$([=~])(.+)$")
 
   if ismetapath then
     local eq = ref:match("^[^$]+%$(.)") -- '=' or '~'

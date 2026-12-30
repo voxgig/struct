@@ -3007,12 +3007,9 @@ fn validation_modify(pval: &Value, key: &Value, parent: &Value, inj: &Inj, _stor
         return;
     }
     let ptype = typify(pval);
-    if ptype & (T_STRING as i64) != 0 {
-        if let Value::Str(s) = pval {
-            if s.contains(S_DS) {
-                return; // remaining special command — leave it
-            }
-        }
+    // Skip only a whole command: any other text that holds a $ is compared.
+    if matches!(pval, Value::Str(s) if R_COMMAND_FULL.is_match(s)) {
+        return;
     }
     let ctype = typify(&cval);
     if ptype != ctype && !pval.is_noval() {
@@ -3119,7 +3116,13 @@ fn validation_modify(pval: &Value, key: &Value, parent: &Value, inj: &Inj, _stor
 
 /// `_validatehandler` — `getpath`/`_injectstr` handler installed by `validate`.
 fn validatehandler(inj: &Inj, val: &Value, r: &str, store: &Value) -> Value {
-    if let Some(caps) = R_META_PATH.captures(r) {
+    // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    let isref = {
+        let b = inj.borrow();
+        b.mode == M_VAL && !matches!(&b.val, Value::Str(s) if s == r)
+    };
+    let caps = if isref { R_META_PATH.captures(r) } else { None };
+    if let Some(caps) = caps {
         if &caps[2] == "=" {
             Injection::setval(
                 inj,
