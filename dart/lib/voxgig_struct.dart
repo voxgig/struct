@@ -2950,7 +2950,10 @@ void _validation(dynamic pval, dynamic key, dynamic parent, dynamic inj0) {
 dynamic _validateHandler(
     dynamic inj0, dynamic val, dynamic ref, dynamic store) {
   var inj = inj0 as Inj;
-  var m = (ref is String) ? _R_META_PATH.firstMatch(ref) : null;
+  // Only a value's reference in backticks leads to metadata: a plain text is
+  // its own ref.
+  var isref = inj.mode == S_MVAL && ref != inj.ival;
+  var m = (isref && ref is String) ? _R_META_PATH.firstMatch(ref) : null;
   if (m != null) {
     if (m.group(2) == '=') {
       _injSetval(inj, [S_BEXACT, val]);

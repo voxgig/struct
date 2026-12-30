@@ -3386,7 +3386,13 @@ partial def validation : ModifyFn := fun pval key parent inj => do
           let _ ← setprop parent key cval
 
 partial def validateHandler : InjectorFn := fun inj v refstr store => do
-  match metaPathMatch refstr with
+  let d ← getInj inj
+  -- Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  let plain := match d.ival with
+    | .str s => s == refstr
+    | _ => false
+  let found := if d.mode == M_VAL && !plain then metaPathMatch refstr else none
+  match found with
   | some (_, g2, _) => do
     if g2 == "=" then
       injSetval inj (← newList #[.str S_BEXACT, v])

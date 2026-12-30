@@ -3446,7 +3446,9 @@ defmodule Voxgig.Struct do
   end
 
   defp validate_handler(inj, val, ref, store) do
-    m = if is_binary(ref), do: Regex.run(@r_meta_path, ref), else: nil
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    isref = is_binary(ref) and ig(inj, :mode) == @m_val and ref != ig(inj, :ival)
+    m = if isref, do: Regex.run(@r_meta_path, ref), else: nil
 
     case m do
       [_, _, g2, _] ->

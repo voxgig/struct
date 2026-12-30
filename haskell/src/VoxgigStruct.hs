@@ -2922,12 +2922,18 @@ validation pval key parent inj = do
 
 -- | Injector handler used while validating.
 validateHandler :: Injector
-validateHandler inj v refstr store = case metaPathMatch refstr of
-  Just (_, g2, _) -> do
-    if g2 == "=" then do l <- mkList [Str s_bexact, v]; _ <- injSetval1 inj l; return () else do _ <- injSetval1 inj v; return ()
-    writeIORef (iKeyi inj) (-1)
-    return skip
-  Nothing -> injectHandler inj v refstr store
+validateHandler inj v refstr store = do
+  mode <- readIORef (iMode inj)
+  own <- readIORef (iIval inj)
+  -- Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  let plain = case own of Str s -> s == refstr; _ -> False
+      found = if mode == m_val && not plain then metaPathMatch refstr else Nothing
+  case found of
+    Just (_, g2, _) -> do
+      if g2 == "=" then do l <- mkList [Str s_bexact, v]; _ <- injSetval1 inj l; return () else do _ <- injSetval1 inj v; return ()
+      writeIORef (iKeyi inj) (-1)
+      return skip
+    Nothing -> injectHandler inj v refstr store
 
 -- | Validate data against a shape, collecting errors; returns the (possibly defaulted) value.
 validate :: InjArg -> Value -> Value -> IO Value
