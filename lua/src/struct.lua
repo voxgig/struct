@@ -2489,7 +2489,7 @@ end
 local function transform_PACK(inj, _val, _ref, store)
   local key, path, parent, nodes = inj.key, inj.path, inj.parent, inj.nodes
 
-  local ijname = "EACH"
+  local ijname = "PACK"
 
   if not checkPlacement(M_KEYPRE, ijname, T_map, inj) then
     return NONE
@@ -2896,7 +2896,7 @@ local function transform_FORMAT(inj, _val, _ref, store)
   local formatter = (0 < (T_function & typify(name))) and name or getprop(FORMATTER, name)
 
   if NONE == formatter then
-    table.insert(inj.errs, "$FORMAT: unknown format: " .. numstr(name) .. ".")
+    table.insert(inj.errs, "$FORMAT: unknown format: " .. stringify(name) .. ".")
     return NONE
   end
 

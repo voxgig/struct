@@ -2810,7 +2810,7 @@ var Transform_PACK Injector = func(
 	ref *string,
 	store any,
 ) any {
-	ijname := "EACH" // TS uses EACH for checkPlacement name
+	ijname := "PACK"
 
 	if !CheckPlacement(M_KEYPRE, ijname, T_map, inj) {
 		return nil
@@ -4940,7 +4940,10 @@ func InjectorArgs(argTypes []int, args []any) []any {
 	found := make([]any, 1+numargs)
 	found[0] = nil
 	for argI := 0; argI < numargs; argI++ {
-		arg := args[argI]
+		var arg any
+		if argI < len(args) {
+			arg = args[argI]
+		}
 		argType := Typify(arg)
 		if 0 == (argTypes[argI] & argType) {
 			found[0] = "invalid argument: " + Stringify(arg, 22) +

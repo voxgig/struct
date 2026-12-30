@@ -1377,7 +1377,7 @@ const transform_EACH = (inj, _val, _ref, store) => {
 // Format: { '`$PACK`':['source-path', child-template]}
 const transform_PACK = (inj, _val, _ref, store) => {
   const { key, path, parent, nodes } = inj
-  const ijname = 'EACH'
+  const ijname = 'PACK'
   if (!checkPlacement(M_KEYPRE, ijname, T_map, inj)) {
     return NONE
   }
@@ -1539,7 +1539,7 @@ const transform_FORMAT = (inj, _val, _ref, store) => {
   const resolved = cinj.val
   let formatter = 0 < (T_function & typify(name)) ? name : getprop(FORMATTER, name)
   if (NONE === formatter) {
-    inj.errs.push('$FORMAT: unknown format: ' + name + '.')
+    inj.errs.push('$FORMAT: unknown format: ' + stringify(name) + '.')
     return NONE
   }
   let out = walk(resolved, formatter)
@@ -3195,7 +3195,7 @@ function injectorArgs(argTypes, args) {
   found[0] = NONE
   for (let argI = 0; argI < numargs; argI++) {
     // const arg = inj.parent[1 + argI]
-    const arg = args[argI]
+    const arg = _lookup(args, argI)
     const argType = typify(arg)
     if (0 === (argTypes[argI] & argType)) {
       found[0] =

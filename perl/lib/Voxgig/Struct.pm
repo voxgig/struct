@@ -1981,17 +1981,17 @@ sub checkPlacement {
 
 sub injectorArgs {
     my ($types, $args) = @_;
-    return (NONE(), @$args) unless islist($args);
+    my @given = islist($args) ? @$args : ();
     my @out;
     for (my $i = 0; $i < @$types; $i++) {
         my $expected = $types->[$i];
-        my $arg = $args->[$i];
+        my $arg = $i < @given ? $given[$i] : NONE();
         my $atype = typify($arg);
         if ($expected != T_any && !($atype & $expected)) {
             return (
                 'invalid argument: ' . stringify($arg, 22) . ' (' . typename($atype)
                     . ' at position ' . ($i + 1) . ') is not of type: ' . typename($expected) . '.',
-                @$args,
+                @given,
             );
         }
         push @out, $arg;
@@ -2145,11 +2145,11 @@ sub transform_PACK {
     my $path   = $inj->{path};
     my $parent = $inj->{parent};
     my $nodes  = $inj->{nodes};
-    return NONE() unless checkPlacement(M_KEYPRE, 'EACH', T_map, $inj);
+    return NONE() unless checkPlacement(M_KEYPRE, 'PACK', T_map, $inj);
     my $args = getprop($parent, $key);
     my ($err, $srcpath, $origchildspec) = injectorArgs([T_string, T_any], $args);
     if (!is_none($err)) {
-        push @{ $inj->{errs} }, '$EACH: ' . $err;
+        push @{ $inj->{errs} }, '$PACK: ' . $err;
         return NONE();
     }
     my $tkey = getelem($path, -2);
@@ -2377,7 +2377,7 @@ sub transform_FORMAT {
     my $resolved = $cinj->{val};
     my $formatter = (typify($name) & T_function) ? $name : $FORMATTER{$name // ''};
     if (!defined $formatter) {
-        push @{ $inj->{errs} }, '$FORMAT: unknown format: ' . _text($name) . '.';
+        push @{ $inj->{errs} }, '$FORMAT: unknown format: ' . stringify($name) . '.';
         return NONE();
     }
     my $out = walk($resolved, $formatter);

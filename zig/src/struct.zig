@@ -2657,7 +2657,7 @@ fn resolveRelativePath(allocator: Allocator, pathref: []const u8, dparent: JsonV
 // ============================================================================
 
 fn dispatchCmd(allocator: Allocator, cmd: []const u8, store: JsonValue, inj: *Injection) !JsonValue {
-    if (std.mem.eql(u8, cmd, "$COPY")) return cmdCopy(allocator, inj);
+    if (std.mem.eql(u8, cmd, "$COPY")) return try cmdCopy(allocator, inj);
     if (std.mem.eql(u8, cmd, "$DELETE")) return cmdDelete(inj);
     if (std.mem.eql(u8, cmd, "$KEY")) return cmdKey(inj);
     if (std.mem.eql(u8, cmd, "$MERGE")) return try cmdMerge(allocator, inj, store);
@@ -2712,8 +2712,8 @@ fn dispatchCmd(allocator: Allocator, cmd: []const u8, store: JsonValue, inj: *In
     return try getpathInj(allocator, JsonValue{ .string = cmd }, store, inj);
 }
 
-fn cmdCopy(allocator: Allocator, inj: *Injection) JsonValue {
-    if (inj.mode != M_VAL) return .null;
+fn cmdCopy(allocator: Allocator, inj: *Injection) !JsonValue {
+    if (!try checkPlacement(allocator, M_VAL, "COPY", T_any, inj)) return .null;
     const out = getprop(allocator, inj.dparent, JsonValue{ .string = inj.key }, .null) catch .null;
     _ = inj.setval(out, 0) catch {};
     return out;
@@ -4122,11 +4122,11 @@ fn cmdFormat(allocator: Allocator, inj: *Injection, store: JsonValue) !JsonValue
     if (inj.mode != M_VAL) return .null;
     if (inj.keys.len > 1) inj.keys = inj.keys[0..1];
 
-    if (inj.parent != .array or inj.parent.array.data.items.len < 3) return .null;
-    const name_val = inj.parent.array.data.items[1];
-    const child_raw = inj.parent.array.data.items[2];
+    const given: []const JsonValue = if (inj.parent == .array) inj.parent.array.data.items else &.{};
+    const name_val: JsonValue = if (1 < given.len) given[1] else .null;
+    const child_raw: JsonValue = if (2 < given.len) given[2] else .null;
 
-    const name = if (name_val == .string) name_val.string else "";
+    const name = if (name_val == .string) name_val.string else try stringify(allocator, name_val, null);
 
     // Inject the child value first (resolve $COPY etc).
     const child = try injectChild(allocator, child_raw, store, inj);
@@ -4313,14 +4313,17 @@ fn fmtInteger(allocator: Allocator, val: JsonValue) !JsonValue {
 // ============================================================================
 
 fn cmdEach(allocator: Allocator, inj: *Injection, store: JsonValue) !JsonValue {
-    if (inj.mode != M_VAL) return .null;
+    if (!try checkPlacement(allocator, M_VAL, "EACH", T_list, inj)) return .null;
     if (inj.keys.len > 1) inj.keys = inj.keys[0..1];
 
-    if (inj.parent != .array or inj.parent.array.data.items.len < 3) return .null;
-    const srcpath_val = inj.parent.array.data.items[1];
-    const child_tmpl = inj.parent.array.data.items[2];
-
-    const srcpath = if (srcpath_val == .string) srcpath_val.string else "";
+    const found = try injectorArgs(allocator, &.{ T_string, T_any }, inj.parent.array.data.items[1..]);
+    const args = found.array.data.items;
+    if (args[0] == .string) {
+        try inj.errs.append(try std.fmt.allocPrint(allocator, "$EACH: {s}", .{args[0].string}));
+        return .null;
+    }
+    const srcpath = args[1].string;
+    const child_tmpl = args[2];
 
     // Resolve source data. Pass the injection so a srcpath of "." (or any
     // other dparent-relative reference) resolves against inj.dparent — TS /
@@ -4417,16 +4420,18 @@ fn cmdEach(allocator: Allocator, inj: *Injection, store: JsonValue) !JsonValue {
 // ============================================================================
 
 fn cmdPack(allocator: Allocator, inj: *Injection, store: JsonValue) !JsonValue {
-    if (inj.mode != M_KEYPRE) return .null;
+    if (!try checkPlacement(allocator, M_KEYPRE, "PACK", T_map, inj)) return .null;
 
-    if (inj.parent != .object) return .null;
     const args_val = try getprop(allocator, inj.parent, JsonValue{ .string = inj.key }, .null);
-    if (args_val != .array or args_val.array.data.items.len < 2) return .null;
-
-    const srcpath_val = args_val.array.data.items[0];
-    const childspec_raw = args_val.array.data.items[1];
-
-    const srcpath = if (srcpath_val == .string) srcpath_val.string else "";
+    const given: []const JsonValue = if (args_val == .array) args_val.array.data.items else &.{};
+    const found = try injectorArgs(allocator, &.{ T_string, T_any }, given);
+    const args = found.array.data.items;
+    if (args[0] == .string) {
+        try inj.errs.append(try std.fmt.allocPrint(allocator, "$PACK: {s}", .{args[0].string}));
+        return .null;
+    }
+    const srcpath = args[1].string;
+    const childspec_raw = args[2];
 
     // Resolve source data.
     const src_raw = if (srcpath.len == 0)

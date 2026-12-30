@@ -2167,7 +2167,7 @@ public class Struct {
         WalkApply formatter =
             name instanceof WalkApply wa ? wa : FORMATTER.get(Objects.toString(name, ""));
         if (formatter == null) {
-          inj.errs.add("$FORMAT: unknown format: " + name + ".");
+          inj.errs.add("$FORMAT: unknown format: " + stringify(name) + ".");
           return UNDEF;
         }
         Object out = walk(resolved, formatter);

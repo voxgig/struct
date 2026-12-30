@@ -1199,7 +1199,7 @@ object struct {
   private val transformDelete: Injector = (inj, _v, _r, _s) => { injSetval(inj, Noval); Noval }
 
   private val transformCopy: Injector = (inj, _v, _r, _s) => {
-    if (inj.mode == M_KEYPRE || inj.mode == M_KEYPOST) inj.key
+    if (!checkPlacement(M_VAL, "COPY", T_any, inj)) Noval
     else { val out = lookup_(inj.dparent, inj.key); injSetval(inj, out); out }
   }
 
@@ -1231,72 +1231,77 @@ object struct {
   }
 
   private val transformEach: Injector = (inj, _v, _r, store) => {
-    if (islist(inj.keys)) slice(inj.keys, VNum(0.0), VNum(1.0), mutate = true)
-    if (inj.mode != M_VAL) Noval
+    if (!checkPlacement(M_VAL, "EACH", T_list, inj)) Noval
     else {
-      val parent = inj.parent
-      val srcpath = if (size(parent) > 1) getelem(parent, VNum(1.0)) else Noval
-      val childTm = if (size(parent) > 2) clone(getelem(parent, VNum(2.0))) else Noval
-      val srcstore = getprop(store, inj.base, store)
-      val src = getpath(srcstore, srcpath, IInj(inj))
-      val tkey = getelem(inj.path, VNum(-2.0))
-      val nodes = inj.nodes
-      val target = { val t = getelem(nodes, VNum(-2.0)); if (isNullish(t)) getelem(nodes, VNum(-1.0)) else t }
-      val tval = ArrayBuffer.empty[Value]
-      var rval: Value = emptyList()
-      if (isnode(src)) {
-        src match {
-          case VList(b) => b.foreach(_ => tval.append(clone(childTm)))
-          case VMap(m) => m.foreach { case (k, _) =>
-            val cc = clone(childTm)
-            if (ismap(cc)) setprop(cc, VStr(S_BANNO), mkMap(Seq((S_KEY, VStr(k)))))
-            tval.append(cc)
+      if (islist(inj.keys)) slice(inj.keys, VNum(0.0), VNum(1.0), mutate = true)
+      val args = injectorArgs(Seq(T_string, T_any), slice(inj.parent, VNum(1.0)))
+      val err = getelem(args, VNum(0.0))
+      if (!isNoval(err)) { pushErr(inj, "$EACH: " + jsString(err)); Noval }
+      else {
+        val srcpath = lookup_(args, VNum(1.0))
+        val childTm = lookup_(args, VNum(2.0))
+        val srcstore = getprop(store, inj.base, store)
+        val src = getpath(srcstore, srcpath, IInj(inj))
+        val tkey = getelem(inj.path, VNum(-2.0))
+        val nodes = inj.nodes
+        val target = { val t = getelem(nodes, VNum(-2.0)); if (isNullish(t)) getelem(nodes, VNum(-1.0)) else t }
+        val tval = ArrayBuffer.empty[Value]
+        var rval: Value = emptyList()
+        if (isnode(src)) {
+          src match {
+            case VList(b) => b.foreach(_ => tval.append(clone(childTm)))
+            case VMap(m) => m.foreach { case (k, _) =>
+              val cc = clone(childTm)
+              if (ismap(cc)) setprop(cc, VStr(S_BANNO), mkMap(Seq((S_KEY, VStr(k)))))
+              tval.append(cc)
+            }
+            case _ =>
           }
-          case _ =>
-        }
-        val tvalv = VList(tval)
-        val tcurrent = src match { case VMap(m) => mkList(m.valuesIterator.toSeq); case VList(b) => mkList(b.toSeq); case _ => src }
-        if (tval.nonEmpty) {
-          val path = inj.path
-          val ckey = getelem(path, VNum(-2.0))
-          val plist = path match { case VList(b) => b.toSeq; case _ => Seq.empty }
-          val tpath = mkList(if (plist.isEmpty) Seq.empty else plist.take(plist.length - 1))
-          val dpath = ArrayBuffer[Value](VStr(S_DTOP))
-          srcpath match { case VStr(sp) if sp != S_MT => sp.split("\\.", -1).foreach(p => if (p != S_MT) dpath.append(VStr(p))); case _ => }
-          if (!isNoval(ckey)) dpath.append(VStr("$:" + jsString(ckey)))
-          var tcur: Value = mkMap(Seq((jsString(ckey), tcurrent)))
-          if (size(tpath) > 1) {
-            val pkey = getelem(path, VNum(-3.0), VStr(S_DTOP))
-            dpath.append(VStr("$:" + jsString(pkey)))
-            tcur = mkMap(Seq((jsString(pkey), tcur)))
+          val tvalv = VList(tval)
+          val tcurrent = src match { case VMap(m) => mkList(m.valuesIterator.toSeq); case VList(b) => mkList(b.toSeq); case _ => src }
+          if (tval.nonEmpty) {
+            val path = inj.path
+            val ckey = getelem(path, VNum(-2.0))
+            val plist = path match { case VList(b) => b.toSeq; case _ => Seq.empty }
+            val tpath = mkList(if (plist.isEmpty) Seq.empty else plist.take(plist.length - 1))
+            val dpath = ArrayBuffer[Value](VStr(S_DTOP))
+            srcpath match { case VStr(sp) if sp != S_MT => sp.split("\\.", -1).foreach(p => if (p != S_MT) dpath.append(VStr(p))); case _ => }
+            if (!isNoval(ckey)) dpath.append(VStr("$:" + jsString(ckey)))
+            var tcur: Value = mkMap(Seq((jsString(ckey), tcurrent)))
+            if (size(tpath) > 1) {
+              val pkey = getelem(path, VNum(-3.0), VStr(S_DTOP))
+              dpath.append(VStr("$:" + jsString(pkey)))
+              tcur = mkMap(Seq((jsString(pkey), tcur)))
+            }
+            val tinj = injChild(inj, 0, if (!isNoval(ckey)) mkList(Seq(ckey)) else emptyList())
+            tinj.path = tpath
+            val nlist = nodes match { case VList(b) => b.toSeq; case _ => Seq.empty }
+            tinj.nodes = mkList(if (nlist.isEmpty) Seq.empty else nlist.take(nlist.length - 1))
+            tinj.parent = if (size(tinj.nodes) > 0) getelem(tinj.nodes, VNum(-1.0)) else Noval
+            if (!isNoval(ckey) && !isNoval(tinj.parent)) setprop(tinj.parent, ckey, tvalv)
+            tinj.ival = tvalv
+            tinj.dpath = VList(dpath)
+            tinj.dparent = tcur
+            inject(tvalv, store, IInj(tinj))
+            rval = tinj.ival
           }
-          val tinj = injChild(inj, 0, if (!isNoval(ckey)) mkList(Seq(ckey)) else emptyList())
-          tinj.path = tpath
-          val nlist = nodes match { case VList(b) => b.toSeq; case _ => Seq.empty }
-          tinj.nodes = mkList(if (nlist.isEmpty) Seq.empty else nlist.take(nlist.length - 1))
-          tinj.parent = if (size(tinj.nodes) > 0) getelem(tinj.nodes, VNum(-1.0)) else Noval
-          if (!isNoval(ckey) && !isNoval(tinj.parent)) setprop(tinj.parent, ckey, tvalv)
-          tinj.ival = tvalv
-          tinj.dpath = VList(dpath)
-          tinj.dparent = tcur
-          inject(tvalv, store, IInj(tinj))
-          rval = tinj.ival
         }
+        setprop(target, tkey, rval)
+        if (islist(rval) && size(rval) > 0) getelem(rval, VNum(0.0)) else Noval
       }
-      setprop(target, tkey, rval)
-      if (islist(rval) && size(rval) > 0) getelem(rval, VNum(0.0)) else Noval
     }
   }
 
   private val transformPack: Injector = (inj, _v, _r, store) => {
-    if (inj.mode != M_KEYPRE || !(inj.key match { case VStr(_) => true; case _ => false })) Noval
+    if (!checkPlacement(M_KEYPRE, "PACK", T_map, inj)) Noval
     else {
-      val parent = inj.parent; val path = inj.path; val nodes = inj.nodes
-      val argsVal = getprop(parent, inj.key)
-      if (!islist(argsVal) || size(argsVal) < 2) Noval
+      val path = inj.path; val nodes = inj.nodes
+      val args = injectorArgs(Seq(T_string, T_any), getprop(inj.parent, inj.key))
+      val err = getelem(args, VNum(0.0))
+      if (!isNoval(err)) { pushErr(inj, "$PACK: " + jsString(err)); Noval }
       else {
-        val srcpath = getelem(argsVal, VNum(0.0))
-        val origchildspec = getelem(argsVal, VNum(1.0))
+        val srcpath = lookup_(args, VNum(1.0))
+        val origchildspec = lookup_(args, VNum(2.0))
         val tkey = getelem(path, VNum(-2.0))
         val pathsize = size(path)
         val target = { val t = getelem(nodes, VNum((pathsize - 2).toDouble)); if (isNullish(t)) getelem(nodes, VNum((pathsize - 1).toDouble)) else t }
@@ -1474,7 +1479,7 @@ object struct {
     var stop = false
     var argi = 0
     while (argi < numargs && !stop) {
-      val arg = getelem(args, VNum(argi.toDouble))
+      val arg = lookup_(args, VNum(argi.toDouble))
       val argType = typify(arg)
       if ((argTypes(argi) & argType) == 0) {
         found(0) = VStr(s"invalid argument: ${stringify(arg, VNum(22.0))} (${typename(argType)} at position ${1 + argi}) is not of type: ${typename(argTypes(argi))}.")
@@ -1516,7 +1521,7 @@ object struct {
         if ((T_function & typify(name)) > 0) Some((k, v) => name match { case VFunc(f) => f(dummyInj, v, jsString(k), Noval); case _ => v })
         else formatterTbl.find(_._1 == jsString(name)).map(_._2)
       formatter match {
-        case None => setprop(inj.errs, VNum(size(inj.errs).toDouble), VStr(s"$$FORMAT: unknown format: ${jsString(name)}.")); Noval
+        case None => setprop(inj.errs, VNum(size(inj.errs).toDouble), VStr(s"$$FORMAT: unknown format: ${stringify(name)}.")); Noval
         case Some(f) =>
           val out = walk(resolved, before = Some((k, v, _p, _path) => f(k, v)))
           setprop(target, tkey, out); out

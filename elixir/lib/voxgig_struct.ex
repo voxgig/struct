@@ -2081,8 +2081,8 @@ defmodule Voxgig.Struct do
   end
 
   defp transform_copy(inj, _v, _r, _s) do
-    if ig(inj, :mode) == @m_keypre or ig(inj, :mode) == @m_keypost do
-      ig(inj, :key)
+    if not check_placement(4, "COPY", @t_any, inj) do
+      nil
     else
       out = lookup_(ig(inj, :dparent), ig(inj, :key))
       inj_setval(inj, out)
@@ -2131,14 +2131,16 @@ defmodule Voxgig.Struct do
   end
 
   defp transform_each(inj, _v, _r, store) do
-    if islist(ig(inj, :keys)), do: slice(ig(inj, :keys), 0, 1, true)
+    args =
+      if check_placement(4, "EACH", @t_list, inj) do
+        if islist(ig(inj, :keys)), do: slice(ig(inj, :keys), 0, 1, true)
+        source_args(inj, "EACH", slice(ig(inj, :parent), 1))
+      end
 
-    if ig(inj, :mode) != @m_val do
+    if args == nil do
       nil
     else
-      parent = ig(inj, :parent)
-      srcpath = if size(parent) > 1, do: getelem(parent, 1), else: nil
-      child_tm = if size(parent) > 2, do: clone(getelem(parent, 2)), else: nil
+      {srcpath, child_tm} = args
       srcstore = getprop(store, ig(inj, :base), store)
       src = getpath(srcstore, srcpath, inj)
       tkey = getelem(ig(inj, :path), -2)
@@ -2221,22 +2223,33 @@ defmodule Voxgig.Struct do
     end
   end
 
+  # The source path and the child of a command, or nil where one is refused.
+  defp source_args(inj, ijname, args) do
+    res = injector_args([@t_string, @t_any], args)
+    err = getelem(res, 0)
+
+    if err != nil do
+      push_err(inj, "$" <> ijname <> ": " <> js_string(err))
+      nil
+    else
+      {getelem(res, 1), getelem(res, 2)}
+    end
+  end
+
   defp transform_pack(inj, _v, _r, store) do
     cond do
-      ig(inj, :mode) != @m_keypre or not is_binary(ig(inj, :key)) ->
+      not check_placement(1, "PACK", @t_map, inj) ->
         nil
 
       true ->
-        parent = ig(inj, :parent)
         path = ig(inj, :path)
         nodes = ig(inj, :nodes)
-        args_val = getprop(parent, ig(inj, :key))
+        args = source_args(inj, "PACK", getprop(ig(inj, :parent), ig(inj, :key)))
 
-        if not islist(args_val) or size(args_val) < 2 do
+        if args == nil do
           nil
         else
-          srcpath = getelem(args_val, 0)
-          origchildspec = getelem(args_val, 1)
+          {srcpath, origchildspec} = args
           tkey = getelem(path, -2)
           pathsize = size(path)
           target = (fn -> t = getelem(nodes, pathsize - 2); if t == nil, do: getelem(nodes, pathsize - 1), else: t end).()
@@ -2568,7 +2581,7 @@ defmodule Voxgig.Struct do
         end
 
       if formatter == nil do
-        push_err(inj, "$FORMAT: unknown format: " <> js_string(name) <> ".")
+        push_err(inj, "$FORMAT: unknown format: " <> stringify(name) <> ".")
         nil
       else
         out = walk(resolved, after: fn k, v, _p, _path -> formatter.(k, v) end)

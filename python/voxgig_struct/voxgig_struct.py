@@ -1844,28 +1844,27 @@ def transform_COPY(inj, val, ref, store):
     """
     Injection handler to copy a value from source data under the same key.
     """
-    mode = inj.mode
-    key = inj.key
+    if not checkPlacement(M_VAL, 'COPY', T_any, inj):
+        return UNDEF
 
+    key = inj.key
     out = UNDEF
-    if mode.startswith('key'):
-        out = key
-    else:
-        # If dparent is a scalar (not a node): at root (path length 1) use whole data; when nested
-        # (path length > 2) use dparent; at first level (path length 2): if key is a list index
-        # we're at a list item (dparent already indexed) -> use dparent; else omit key (UNDEF).
-        if not isnode(inj.dparent):
-            if len(inj.path) != 2:
-                out = inj.dparent
-            else:
-                try:
-                    int(key)  # list index -> we're at the list item value
-                    out = inj.dparent
-                except (ValueError, TypeError):
-                    out = UNDEF
+
+    # If dparent is a scalar (not a node): at root (path length 1) use whole data; when nested
+    # (path length > 2) use dparent; at first level (path length 2): if key is a list index
+    # we're at a list item (dparent already indexed) -> use dparent; else omit key (UNDEF).
+    if not isnode(inj.dparent):
+        if len(inj.path) != 2:
+            out = inj.dparent
         else:
-            out = getprop(inj.dparent, key)
-        inj.setval(out)
+            try:
+                int(key)  # list index -> we're at the list item value
+                out = inj.dparent
+            except (ValueError, TypeError):
+                out = UNDEF
+    else:
+        out = getprop(inj.dparent, key)
+    inj.setval(out)
 
     return out
 
@@ -1957,22 +1956,24 @@ def transform_EACH(inj, val, ref, store):
     Injection handler to convert the current node into a list by iterating over
     a source node. Format: ['`$EACH`','`source-path`', child-template]
     """
-    mode = inj.mode
+    if not checkPlacement(M_VAL, 'EACH', T_list, inj):
+        return UNDEF
+
     keys_ = inj.keys
     path = inj.path
-    parent = inj.parent
     nodes_ = inj.nodes
 
     if keys_ is not UNDEF:
         # Only keep the transform item (first). Avoid further spurious keys.
         keys_[:] = keys_[:1]
 
-    if mode != S_MVAL or path is UNDEF or nodes_ is UNDEF:
+    if path is UNDEF or nodes_ is UNDEF:
         return UNDEF
 
-    # parent here is the array [ '$EACH', 'source-path', {... child ...} ]
-    srcpath = parent[1] if len(parent) > 1 else UNDEF
-    child_template = clone(parent[2]) if len(parent) > 2 else UNDEF
+    err, srcpath, child_template = injectorArgs([T_string, T_any], slice(inj.parent, 1))
+    if err is not UNDEF:
+        inj.errs.append('$EACH: ' + err)
+        return UNDEF
 
     # Source data
     srcstore = getprop(store, inj.base, store)
@@ -2046,21 +2047,20 @@ def transform_EACH(inj, val, ref, store):
 
 
 def transform_PACK(inj, val, ref, store):
-    mode = inj.mode
-    key = inj.key
+    if not checkPlacement(M_KEYPRE, 'PACK', T_map, inj):
+        return UNDEF
+
     path = inj.path
-    parent = inj.parent
     nodes_ = inj.nodes
 
-    if mode != S_MKEYPRE or not isinstance(key, str) or path is UNDEF or nodes_ is UNDEF:
+    if path is UNDEF or nodes_ is UNDEF:
         return UNDEF
 
-    args_val = getprop(parent, key)
-    if not islist(args_val) or size(args_val) < 2:
+    args_val = getprop(inj.parent, inj.key)
+    err, srcpath, origchildspec = injectorArgs([T_string, T_any], args_val)
+    if err is not UNDEF:
+        inj.errs.append('$PACK: ' + err)
         return UNDEF
-
-    srcpath = args_val[0]
-    origchildspec = args_val[1]
 
     tkey = getelem(path, -2)
     pathsize = size(path)
@@ -2348,7 +2348,7 @@ def transform_FORMAT(inj, _val, _ref, store):
     formatter = name if (T_function & typify(name)) > 0 else getprop(FORMATTER, name)
 
     if formatter is UNDEF:
-        inj.errs.append('$FORMAT: unknown format: ' + str(name) + '.')
+        inj.errs.append('$FORMAT: unknown format: ' + stringify(name) + '.')
         return UNDEF
 
     out = walk(resolved, formatter)

@@ -128,6 +128,9 @@ cmds: {
     { in: { data: {q:2} } }
     { in: { } }
     { in: { data: {b:2}, spec: ['`$DELETE`','`b`'] }, out: [2] }
+
+    { in: { data: {x:1}, spec: {'`$COPY`':1} }
+      err: '$COPY: invalid placement as key, expected: value.' }
   ]
 }
 
@@ -319,6 +322,16 @@ each: {
     { in: { data: {x:{a:{v:1},b:{v:2}}},
             spec: {z:['`$EACH`','x',{'k$':'`$KEY`',v:'`.v`'}]} },
       out: {z:[{'k$':'a',v:1},{'k$':'b',v:2}]} }
+
+    # A command in the wrong place, or without a path, is refused.
+    { in: { data: {x:[1]}, spec: {'`$EACH`':['x',{}]} }
+      err: '$EACH: invalid placement as key, expected: value.' }
+    { in: { data: {x:[1]}, spec: {z:{a:'`$EACH`'}} }
+      err: '$EACH: invalid placement in parent map, expected: list.' }
+    { in: { data: {x:[1]}, spec: {z:['`$EACH`',1,{}]} }
+      err: '$EACH: invalid argument: 1 (integer at position 1) is not of type: string.' }
+    { in: { data: {x:[1]}, spec: {z:['`$EACH`']} }
+      err: '$EACH: invalid argument: ' }
   ]
 }
 
@@ -427,6 +440,16 @@ pack: {
     # Without a `$KEY`, a record's key is its place, whatever it holds.
     { in: { data: {x:[{y:0,'$KEY':'K11'}]}, spec: {z:{'`$PACK`':['x',{y:'`.y`',q:'Q11'}]}} },
       out: {z:{'0':{y:0,q:'Q11'}}} }
+
+    # A command in the wrong place, or without a path, is refused.
+    { in: { data: {x:[1]}, spec: {z:'`$PACK`'} }
+      err: '$PACK: invalid placement as value, expected: key.' }
+    { in: { data: {x:[1]}, spec: {z:{'`$PACK`':[1,{}]}} }
+      err: '$PACK: invalid argument: 1 (integer at position 1) is not of type: string.' }
+    { in: { data: {x:[1]}, spec: {z:{'`$PACK`':[]}} }
+      err: '$PACK: invalid argument: ' }
+    { in: { data: {x:[1]}, spec: {z:{'`$PACK`':'xy'}} }
+      err: '$PACK: invalid argument: ' }
   ]
 }
 
@@ -600,6 +623,11 @@ format: {
     { in: { data: null, spec:['`$FORMAT`','concat',[a,b]] } out: ab }
     { in: { data: null, spec:['`$FORMAT`','concat',[c,1,d,null,false,{},[]]] }
       out: c1dnullfalse }
+
+    { in: { data: null, spec:x:['`$FORMAT`'] }
+      err: '$FORMAT: unknown format: ' }
+    { in: { data: null, spec:x:['`$FORMAT`',{a:1},b] }
+      err: '$FORMAT: unknown format: {a:1}.' }
   ]
 }
 
@@ -615,6 +643,9 @@ apply: {
 
     { id:'transform/apply#badkey', doc:true, in: { data: {}, spec:{x:'`$APPLY`'} }
       err: '$APPLY: invalid placement in parent map, expected: list.' }
+
+    { in: { data: {}, spec:{x:['`$APPLY`']} }
+      err: '$APPLY: invalid argument: ' }
       
   ]
 

@@ -2902,7 +2902,7 @@ inline Value FORMAT_FN(Injection& inj, const Value& val, const std::string& ref,
   std::string fname = name.is_string() ? name.as_string() : "";
   auto it = F.find(fname);
   if (it == F.end()) {
-    inj.errs->push_back(Value("$FORMAT: unknown format: " + fname + "."));
+    inj.errs->push_back(Value("$FORMAT: unknown format: " + stringify(name) + "."));
     return Value::undef();
   }
   Value out = it->second(resolved);

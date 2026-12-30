@@ -440,7 +440,7 @@ static voxgig_value* tx_PACK(voxgig_injection* inj, voxgig_value* val, const cha
   (void)val;
   (void)ref;
   (void)ud;
-  if (!voxgig_check_placement(VOXGIG_M_KEYPRE, "EACH", VOXGIG_T_MAP, inj))
+  if (!voxgig_check_placement(VOXGIG_M_KEYPRE, "PACK", VOXGIG_T_MAP, inj))
     return voxgig_new_undef();
 
   voxgig_value* keyv = voxgig_new_string(inj->key);
@@ -452,7 +452,7 @@ static voxgig_value* tx_PACK(voxgig_injection* inj, voxgig_value* val, const cha
   voxgig_value* err = voxgig_list_get(voxgig_as_list(check), 0);
   if (err && !voxgig_is_undef(err)) {
     char buf[512];
-    snprintf(buf, sizeof(buf), "$EACH: %s", voxgig_as_string(err));
+    snprintf(buf, sizeof(buf), "$PACK: %s", voxgig_as_string(err));
     voxgig_list_push(voxgig_as_list(inj->errs), voxgig_new_string(buf));
     voxgig_release(check);
     voxgig_release(args);
@@ -1094,9 +1094,10 @@ static voxgig_value* tx_FORMAT(voxgig_injection* inj, voxgig_value* val, const c
     fmt = formatter_lookup(voxgig_as_string(name));
   }
   if (!fmt) {
+    char* text = voxgig_stringify(name, -1);
     char msg[256];
-    snprintf(msg, sizeof(msg), "$FORMAT: unknown format: %s.",
-             voxgig_is_string(name) ? voxgig_as_string(name) : "(unknown)");
+    snprintf(msg, sizeof(msg), "$FORMAT: unknown format: %s.", text);
+    free(text);
     voxgig_list_push(voxgig_as_list(inj->errs), voxgig_new_string(msg));
     voxgig_release(name);
     voxgig_release(child);

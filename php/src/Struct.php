@@ -2040,7 +2040,7 @@ class Struct
         mixed $ref,
         mixed $store
     ): mixed {
-        if (self::M_VAL !== $state->mode) {
+        if (!self::checkPlacement(self::M_VAL, 'COPY', self::T_any, $state)) {
             return self::undef();
         }
 
@@ -2161,16 +2161,20 @@ class Struct
         string $_ref,
         mixed $store
     ): mixed {
-        // Remove remaining keys to avoid spurious processing.
-        $state->keys = array_slice($state->keys, 0, 1);
-
-        if (self::M_VAL !== $state->mode) {
+        if (!self::checkPlacement(self::M_VAL, 'EACH', self::T_list, $state)) {
             return self::undef();
         }
 
+        // Remove remaining keys to avoid spurious processing.
+        $state->keys = array_slice($state->keys, 0, 1);
+
         // Get arguments: ['`$EACH`', 'source-path', child-template]
-        $srcpath = self::_getprop($state->parent, 1);
-        $child = self::clone(self::_getprop($state->parent, 2));
+        [$err, $srcpath, $child] =
+            self::injectorArgs([self::T_string, self::T_any], self::_argList(self::slice($state->parent, 1)));
+        if (self::undef() !== $err) {
+            $state->errs[] = '$EACH: ' . $err;
+            return self::undef();
+        }
 
         // Source data.
         $srcstore = self::_getprop($store, $state->base, $store);
@@ -2258,29 +2262,22 @@ class Struct
         mixed $_ref,
         mixed $store
     ): mixed {
-        $mode = $state->mode;
-        $key = $state->key;
+        if (!self::checkPlacement(self::M_KEYPRE, 'PACK', self::T_map, $state)) {
+            return self::undef();
+        }
+
         $path = $state->path;
-        $parent = $state->parent;
         $nodes = $state->nodes;
 
-        // Only run in key:pre mode.
-        if (self::M_KEYPRE !== $mode) {
+        [$err, $srcpath, $origchildspec] = self::injectorArgs(
+            [self::T_string, self::T_any],
+            self::_argList(self::_getprop($state->parent, $state->key))
+        );
+        if (self::undef() !== $err) {
+            $state->errs[] = '$PACK: ' . $err;
             return self::undef();
         }
-
-        // Get arguments. Spec arrays are wrapped in ListRef by transform() so
-        // accept either a plain array or a ListRef here.
-        $args = self::_getprop($parent, $key);
-        if ($args instanceof ListRef) {
-            $args = $args->list;
-        }
-        if (!is_array($args) || count($args) < 2) {
-            return self::undef();
-        }
-
-        $srcpath = $args[0];
-        $origchildspec = self::clone($args[1]);
+        $origchildspec = self::clone($origchildspec);
 
         // Find key and target node.
         $tkey = self::getelem($path, -2);
@@ -2604,10 +2601,14 @@ class Struct
         $resolved = $cinj->val;
 
         $formatters = self::_getFormatters();
-        $formatter = (0 < (self::T_function & self::typify($name))) ? $name : ($formatters[$name] ?? self::undef());
+        if (0 < (self::T_function & self::typify($name))) {
+            $formatter = $name;
+        } else {
+            $formatter = is_string($name) ? ($formatters[$name] ?? self::undef()) : self::undef();
+        }
 
         if (self::undef() === $formatter) {
-            $inj->errs[] = '$FORMAT: unknown format: ' . $name . '.';
+            $inj->errs[] = '$FORMAT: unknown format: ' . self::stringify($name) . '.';
             return self::undef();
         }
 
@@ -2628,16 +2629,8 @@ class Struct
             return self::undef();
         }
 
-        $args = self::slice($inj->parent, 1);
-        $argsList = [];
-        if (self::islist($args)) {
-            if ($args instanceof ListRef) {
-                $argsList = $args->list;
-            } else {
-                $argsList = $args;
-            }
-        }
-        [$err, $apply, $child] = self::injectorArgs([self::T_function, self::T_any], $argsList);
+        [$err, $apply, $child] =
+            self::injectorArgs([self::T_function, self::T_any], self::_argList(self::slice($inj->parent, 1)));
         if (self::undef() !== $err) {
             $inj->errs[] = '$' . $ijname . ': ' . $err;
             return self::undef();
@@ -5354,13 +5347,23 @@ class Struct
     }
 
 
+    // The arguments of a command as a plain array: a spec's lists are wrapped in a ListRef.
+    private static function _argList(mixed $args): array
+    {
+        if ($args instanceof ListRef) {
+            return $args->list;
+        }
+        return self::islist($args) ? $args : [];
+    }
+
+
     public static function injectorArgs(array $argTypes, array $args): array
     {
         $numargs = self::size($argTypes);
         $found = array_fill(0, 1 + $numargs, self::undef());
         $found[0] = self::undef();
         for ($argI = 0; $argI < $numargs; $argI++) {
-            $arg = $args[$argI] ?? self::undef();
+            $arg = array_key_exists($argI, $args) ? $args[$argI] : self::undef();
             $argType = self::typify($arg);
             if (0 === ($argTypes[$argI] & $argType)) {
                 $found[0] = 'invalid argument: ' . self::stringify($arg, 22) .

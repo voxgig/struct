@@ -156,14 +156,14 @@ public func transform_EACH(_ inj: Injection, _ val: Value, _ ref: String, _ stor
 // MARK: - $PACK
 
 public func transform_PACK(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value) -> Value {
-  guard checkPlacement(M_KEYPRE, "EACH", T_map, inj) else { return .noval }
+  guard checkPlacement(M_KEYPRE, "PACK", T_map, inj) else { return .noval }
   let key = inj.key
   let path = inj.path
   let parent = inj.parent
   let args = getprop(parent, .string(key))
   let (err, parsed) = injectorArgs([T_string, T_any], args)
   if !err.isNoval {
-    inj.errs.items.append(.string("$EACH: " + stringify(err)))
+    inj.errs.items.append(.string("$PACK: " + stringify(err)))
     return .noval
   }
   let srcpath = parsed[0]

@@ -18517,6 +18517,17 @@
                 "x": "`$APPLY`"
               }
             }
+          },
+          {
+            "err": "$APPLY: invalid argument: ",
+            "in": {
+              "data": {},
+              "spec": {
+                "x": [
+                  "`$APPLY`"
+                ]
+              }
+            }
           }
         ]
       },
@@ -19139,6 +19150,17 @@
             "out": [
               2
             ]
+          },
+          {
+            "err": "$COPY: invalid placement as key, expected: value.",
+            "in": {
+              "data": {
+                "x": 1
+              },
+              "spec": {
+                "`$COPY`": 1
+              }
+            }
           }
         ]
       },
@@ -20636,6 +20658,69 @@
                 }
               ]
             }
+          },
+          {
+            "err": "$EACH: invalid placement as key, expected: value.",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "`$EACH`": [
+                  "x",
+                  {}
+                ]
+              }
+            }
+          },
+          {
+            "err": "$EACH: invalid placement in parent map, expected: list.",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "z": {
+                  "a": "`$EACH`"
+                }
+              }
+            }
+          },
+          {
+            "err": "$EACH: invalid argument: 1 (integer at position 1) is not of type: string.",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "z": [
+                  "`$EACH`",
+                  1,
+                  {}
+                ]
+              }
+            }
+          },
+          {
+            "err": "$EACH: invalid argument: ",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "z": [
+                  "`$EACH`"
+                ]
+              }
+            }
           }
         ]
       },
@@ -20985,6 +21070,32 @@
               ]
             },
             "out": "c1dnullfalse"
+          },
+          {
+            "err": "$FORMAT: unknown format: ",
+            "in": {
+              "data": null,
+              "spec": {
+                "x": [
+                  "`$FORMAT`"
+                ]
+              }
+            }
+          },
+          {
+            "err": "$FORMAT: unknown format: {a:1}.",
+            "in": {
+              "data": null,
+              "spec": {
+                "x": [
+                  "`$FORMAT`",
+                  {
+                    "a": 1
+                  },
+                  "b"
+                ]
+              }
+            }
           }
         ]
       },
@@ -21883,6 +21994,67 @@
                 "0": {
                   "q": "Q11",
                   "y": 0
+                }
+              }
+            }
+          },
+          {
+            "err": "$PACK: invalid placement as value, expected: key.",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "z": "`$PACK`"
+              }
+            }
+          },
+          {
+            "err": "$PACK: invalid argument: 1 (integer at position 1) is not of type: string.",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "z": {
+                  "`$PACK`": [
+                    1,
+                    {}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "err": "$PACK: invalid argument: ",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "z": {
+                  "`$PACK`": []
+                }
+              }
+            }
+          },
+          {
+            "err": "$PACK: invalid argument: ",
+            "in": {
+              "data": {
+                "x": [
+                  1
+                ]
+              },
+              "spec": {
+                "z": {
+                  "`$PACK`": "xy"
                 }
               }
             }

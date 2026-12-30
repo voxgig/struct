@@ -1545,7 +1545,7 @@ const transform_EACH: Injector = (inj: Injection, _val: any, _ref: string, store
 const transform_PACK: Injector = (inj: Injection, _val: any, _ref: string, store: any) => {
   const { key, path, parent, nodes } = inj
 
-  const ijname = 'EACH'
+  const ijname = 'PACK'
 
   if (!checkPlacement(M_KEYPRE, ijname, T_map, inj)) {
     return NONE
@@ -1734,7 +1734,7 @@ const transform_FORMAT: Injector = (inj: Injection, _val: any, _ref: string, sto
   const formatter = 0 < (T_function & typify(name)) ? name : getprop(FORMATTER, name)
 
   if (NONE === formatter) {
-    inj.errs.push('$FORMAT: unknown format: ' + name + '.')
+    inj.errs.push('$FORMAT: unknown format: ' + stringify(name) + '.')
     return NONE
   }
 
@@ -3701,7 +3701,7 @@ function injectorArgs(argTypes: number[], args: any[]): any {
   const found = new Array(1 + numargs)
   found[0] = NONE
   for (let argI = 0; argI < numargs; argI++) {
-    const arg = args[argI]
+    const arg = _lookup(args, argI)
     const argType = typify(arg)
     if (0 === (argTypes[argI] & argType)) {
       found[0] =

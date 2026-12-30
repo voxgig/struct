@@ -1270,7 +1270,7 @@ and isfunc_handler _i = true
 and transform_delete inj _v _ref _store = ignore (inj_setval inj Noval); Noval
 
 and transform_copy inj _v _ref _store =
-  if inj.mode = m_keypre || inj.mode = m_keypost then inj.key
+  if not (check_placement m_val "COPY" t_any inj) then Noval
   else begin
     let out = lookup_ inj.dparent inj.key in
     ignore (inj_setval inj out); out
@@ -1302,76 +1302,81 @@ and transform_merge inj _v _ref _store =
   end else Noval
 
 and transform_each inj _v _ref store =
-  (if islist inj.keys then ignore (slice ~start:(Num 0.0) ~stop:(Num 1.0) ~mutate:true inj.keys));
-  if inj.mode <> m_val then Noval
+  if not (check_placement m_val "EACH" t_list inj) then Noval
   else begin
-    let parent = inj.parent in
-    let srcpath = if size parent > 1 then getelem parent (Num 1.0) else Noval in
-    let child_tm = if size parent > 2 then clone (getelem parent (Num 2.0)) else Noval in
-    let srcstore = getprop ~alt:store store inj.base in
-    let src = getpath ~inj:(IInj inj) srcstore srcpath in
-    let tkey = getelem inj.path (Num (-2.0)) in
-    let nodes = inj.nodes in
-    let target =
-      let t = getelem nodes (Num (-2.0)) in
-      if is_nullish t then getelem nodes (Num (-1.0)) else t in
-    let tval = ref [] in
-    let rval = ref (empty_list ()) in
-    (if isnode src then begin
-        (match src with
-         | List r -> List.iter (fun _ -> tval := clone child_tm :: !tval) !r
-         | Map m -> List.iter (fun (k, _) ->
-             let cc = clone child_tm in
-             (if ismap cc then ignore (setprop cc (Str s_banno) (Map { entries = [(s_key, Str k)] })));
-             tval := cc :: !tval) m.entries
-         | _ -> ());
-        let tvall = List.rev !tval in
-        let tvalv = lst tvall in
-        let tcurrent = (match src with
-            | Map m -> lst (List.map snd m.entries)
-            | List r -> lst !r | _ -> src) in
-        if List.length tvall > 0 then begin
-          let path = inj.path in
-          let ckey = getelem path (Num (-2.0)) in
-          let plist = (match path with List r -> !r | _ -> []) in
-          let tpath = lst (if plist = [] then [] else List.filteri (fun i _ -> i < List.length plist - 1) plist) in
-          let dpath = ref [Str s_dtop] in
-          (match srcpath with Str sp when sp <> s_mt ->
-            List.iter (fun p -> if p <> s_mt then dpath := !dpath @ [Str p]) (String.split_on_char '.' sp)
-                                | _ -> ());
-          (if not (is_noval ckey) then dpath := !dpath @ [Str ("$:" ^ js_string ckey)]);
-          let tcur = ref (Map { entries = [(js_string ckey, tcurrent)] }) in
-          (if size tpath > 1 then begin
-              let pkey = getelem ~alt:(Str s_dtop) path (Num (-3.0)) in
-              dpath := !dpath @ [Str ("$:" ^ js_string pkey)];
-              tcur := Map { entries = [(js_string pkey, !tcur)] }
-            end);
-          let tinj = inj_child inj 0 (if not (is_noval ckey) then lst [ckey] else empty_list ()) in
-          tinj.path <- tpath;
-          let nlist = (match nodes with List r -> !r | _ -> []) in
-          tinj.nodes <- lst (if nlist = [] then [] else List.filteri (fun i _ -> i < List.length nlist - 1) nlist);
-          tinj.parent <- (if size tinj.nodes > 0 then getelem tinj.nodes (Num (-1.0)) else Noval);
-          (if not (is_noval ckey) && not (is_noval tinj.parent) then ignore (setprop tinj.parent ckey tvalv));
-          tinj.ival <- tvalv;
-          tinj.dpath <- lst !dpath;
-          tinj.dparent <- !tcur;
-          ignore (inject ~inj:(IInj tinj) tvalv store);
-          rval := tinj.ival
-        end
-      end);
-    ignore (setprop target tkey !rval);
-    if islist !rval && size !rval > 0 then getelem !rval (Num 0.0) else Noval
+    (if islist inj.keys then ignore (slice ~start:(Num 0.0) ~stop:(Num 1.0) ~mutate:true inj.keys));
+    let args = injector_args [t_string; t_any] (slice ~start:(Num 1.0) inj.parent) in
+    let err = List.nth args 0 in
+    if not (is_noval err) then (push_err inj ("$EACH: " ^ js_string err); Noval)
+    else begin
+      let srcpath = List.nth args 1 in
+      let child_tm = List.nth args 2 in
+      let srcstore = getprop ~alt:store store inj.base in
+      let src = getpath ~inj:(IInj inj) srcstore srcpath in
+      let tkey = getelem inj.path (Num (-2.0)) in
+      let nodes = inj.nodes in
+      let target =
+        let t = getelem nodes (Num (-2.0)) in
+        if is_nullish t then getelem nodes (Num (-1.0)) else t in
+      let tval = ref [] in
+      let rval = ref (empty_list ()) in
+      (if isnode src then begin
+          (match src with
+           | List r -> List.iter (fun _ -> tval := clone child_tm :: !tval) !r
+           | Map m -> List.iter (fun (k, _) ->
+               let cc = clone child_tm in
+               (if ismap cc then ignore (setprop cc (Str s_banno) (Map { entries = [(s_key, Str k)] })));
+               tval := cc :: !tval) m.entries
+           | _ -> ());
+          let tvall = List.rev !tval in
+          let tvalv = lst tvall in
+          let tcurrent = (match src with
+              | Map m -> lst (List.map snd m.entries)
+              | List r -> lst !r | _ -> src) in
+          if List.length tvall > 0 then begin
+            let path = inj.path in
+            let ckey = getelem path (Num (-2.0)) in
+            let plist = (match path with List r -> !r | _ -> []) in
+            let tpath = lst (if plist = [] then [] else List.filteri (fun i _ -> i < List.length plist - 1) plist) in
+            let dpath = ref [Str s_dtop] in
+            (match srcpath with Str sp when sp <> s_mt ->
+              List.iter (fun p -> if p <> s_mt then dpath := !dpath @ [Str p]) (String.split_on_char '.' sp)
+                                  | _ -> ());
+            (if not (is_noval ckey) then dpath := !dpath @ [Str ("$:" ^ js_string ckey)]);
+            let tcur = ref (Map { entries = [(js_string ckey, tcurrent)] }) in
+            (if size tpath > 1 then begin
+                let pkey = getelem ~alt:(Str s_dtop) path (Num (-3.0)) in
+                dpath := !dpath @ [Str ("$:" ^ js_string pkey)];
+                tcur := Map { entries = [(js_string pkey, !tcur)] }
+              end);
+            let tinj = inj_child inj 0 (if not (is_noval ckey) then lst [ckey] else empty_list ()) in
+            tinj.path <- tpath;
+            let nlist = (match nodes with List r -> !r | _ -> []) in
+            tinj.nodes <- lst (if nlist = [] then [] else List.filteri (fun i _ -> i < List.length nlist - 1) nlist);
+            tinj.parent <- (if size tinj.nodes > 0 then getelem tinj.nodes (Num (-1.0)) else Noval);
+            (if not (is_noval ckey) && not (is_noval tinj.parent) then ignore (setprop tinj.parent ckey tvalv));
+            tinj.ival <- tvalv;
+            tinj.dpath <- lst !dpath;
+            tinj.dparent <- !tcur;
+            ignore (inject ~inj:(IInj tinj) tvalv store);
+            rval := tinj.ival
+          end
+        end);
+      ignore (setprop target tkey !rval);
+      if islist !rval && size !rval > 0 then getelem !rval (Num 0.0) else Noval
+    end
   end
 
 and transform_pack inj _v _ref store =
-  if inj.mode <> m_keypre || not (match inj.key with Str _ -> true | _ -> false) then Noval
+  if not (check_placement m_keypre "PACK" t_map inj) then Noval
   else begin
-    let parent = inj.parent in let path = inj.path in let nodes = inj.nodes in
-    let args_val = getprop parent inj.key in
-    if not (islist args_val) || size args_val < 2 then Noval
+    let path = inj.path in let nodes = inj.nodes in
+    let args = injector_args [t_string; t_any] (getprop inj.parent inj.key) in
+    let err = List.nth args 0 in
+    if not (is_noval err) then (push_err inj ("$PACK: " ^ js_string err); Noval)
     else begin
-      let srcpath = getelem args_val (Num 0.0) in
-      let origchildspec = getelem args_val (Num 1.0) in
+      let srcpath = List.nth args 1 in
+      let origchildspec = List.nth args 2 in
       let tkey = getelem path (Num (-2.0)) in
       let pathsize = size path in
       let target =
@@ -1560,7 +1565,7 @@ and injector_args argtypes args =
   let err = ref None in
   (try
      List.iteri (fun argi at ->
-         let arg = getelem args (Num (float_of_int argi)) in
+         let arg = lookup_ args (Num (float_of_int argi)) in
          let argtype = typify arg in
          if (at land argtype) = 0 then begin
            found.(0) <- Str (Printf.sprintf "invalid argument: %s (%s at position %d) is not of type: %s."
@@ -1602,7 +1607,7 @@ and transform_format inj _v _ref store =
       else (match List.assoc_opt (js_string name) formatter_tbl with Some f -> Some f | None -> None)
     in
     match formatter with
-    | None -> ignore (setprop inj.errs (Num (float_of_int (size inj.errs))) (Str (Printf.sprintf "$FORMAT: unknown format: %s." (js_string name)))); Noval
+    | None -> ignore (setprop inj.errs (Num (float_of_int (size inj.errs))) (Str (Printf.sprintf "$FORMAT: unknown format: %s." (stringify name)))); Noval
     | Some f ->
       let out = walk ~before:(fun k v _p _path -> f k v) resolved in
       ignore (setprop target tkey out); out
