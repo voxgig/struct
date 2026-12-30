@@ -1662,21 +1662,20 @@ public class Struct {
       List<String> nodekeys = keysof(val);
 
       if (ismap(val)) {
-        // $-suffix ordering: non-$ keys first, then $ keys.
-        // Critical for transform command ordering (TS lines 1305-1310).
-        List<String> nonDollar = new ArrayList<>();
-        List<String> dollar = new ArrayList<>();
+        // Command keys come last.
+        List<String> plain = new ArrayList<>();
+        List<String> command = new ArrayList<>();
         for (String k : nodekeys) {
-          if (k.contains("$")) {
-            dollar.add(k);
+          if (k.contains("`$")) {
+            command.add(k);
           } else {
-            nonDollar.add(k);
+            plain.add(k);
           }
         }
-        nodekeys = new ArrayList<>(nonDollar.size() + dollar.size());
-        nodekeys.addAll(nonDollar);
-        nodekeys.addAll(dollar);
-        inj.named = !nonDollar.isEmpty();
+        nodekeys = new ArrayList<>(plain.size() + command.size());
+        nodekeys.addAll(plain);
+        nodekeys.addAll(command);
+        inj.named = !plain.isEmpty();
       }
 
       for (int nkI = 0; nkI < nodekeys.size(); nkI++) {
@@ -2336,6 +2335,29 @@ public class Struct {
       };
 
   /**
+   * The key a record is packed under: its place in the list, or the text or the number its key
+   * path names in it, and "" where that names neither.
+   */
+  private static String packKey(
+      Object keypath, Object item, int place, Object store, Injection inj) {
+    if (keypath == UNDEF) return String.valueOf(place);
+    Object key;
+    if (keypath instanceof String ks && ks.startsWith("`")) {
+      // Inject the key spec against {$TOP: item} merged into store.
+      List<Object> mergeList = new ArrayList<>();
+      mergeList.add(new LinkedHashMap<String, Object>());
+      mergeList.add(store);
+      Map<String, Object> topMap = new LinkedHashMap<>();
+      topMap.put(S_DTOP, item);
+      mergeList.add(topMap);
+      key = inject(keypath, merge(mergeList, 1));
+    } else {
+      key = getpath(item, keypath, inj);
+    }
+    return iskey(key) ? stringify(key) : "";
+  }
+
+  /**
    * $PACK: convert a list/map into a keyed map. Format:
    * {@code {'`$PACK`': ['<source-path>', child-template]}}. Mirrors TS lines 1576–1707.
    */
@@ -2404,31 +2426,7 @@ public class Struct {
 
         for (int i = 0; i < srcList.size(); i++) {
           Object item = srcList.get(i);
-          // srcnode may be any value; for keypath==UNDEF, use the source index/key.
-          String outKey;
-          if (keypathFinal == UNDEF) {
-            // For list source, use the iteration index.
-            // For map source, srcList came from values() so we lost the key —
-            // fall back to the item's $KEY annotation (set during list build).
-            if (item instanceof Map<?, ?> imap2 && imap2.containsKey(S_DKEY)) {
-              outKey = Objects.toString(imap2.get(S_DKEY), "");
-            } else {
-              outKey = String.valueOf(i);
-            }
-          } else if (keypathFinal instanceof String ks && ks.startsWith("`")) {
-            // Inject the key spec against {$TOP: srcnode} merged into store.
-            List<Object> mergeList = new ArrayList<>();
-            mergeList.add(new LinkedHashMap<String, Object>());
-            mergeList.add(store);
-            Map<String, Object> topMap = new LinkedHashMap<>();
-            topMap.put(S_DTOP, item);
-            mergeList.add(topMap);
-            Object merged = merge(mergeList, 1);
-            outKey = Objects.toString(inject(keypathFinal, merged), "");
-          } else {
-            Object kv = getpath(item, keypathFinal, inj);
-            outKey = Objects.toString(kv, "");
-          }
+          String outKey = packKey(keypathFinal, item, i, store, inj);
 
           Object tchild = clone(childFinal);
           setprop(tval, outKey, tchild);
@@ -2449,22 +2447,7 @@ public class Struct {
           Map<String, Object> tsrc = new LinkedHashMap<>();
           for (int i = 0; i < srcList.size(); i++) {
             Object item = srcList.get(i);
-            String kn;
-            if (keypathFinal == UNDEF) {
-              kn = String.valueOf(i);
-            } else if (keypathFinal instanceof String ks && ks.startsWith("`")) {
-              List<Object> mergeList = new ArrayList<>();
-              mergeList.add(new LinkedHashMap<String, Object>());
-              mergeList.add(store);
-              Map<String, Object> topMap = new LinkedHashMap<>();
-              topMap.put(S_DTOP, item);
-              mergeList.add(topMap);
-              Object merged = merge(mergeList, 1);
-              kn = Objects.toString(inject(keypathFinal, merged), "");
-            } else {
-              Object kv = getpath(item, keypathFinal, inj);
-              kn = Objects.toString(kv, "");
-            }
+            String kn = packKey(keypathFinal, item, i, store, inj);
             setprop(tsrc, kn, item);
           }
 

@@ -162,6 +162,7 @@ pub const S_BANNO = "`$ANNO`";
 pub const S_BEXACT = "`$EXACT`";
 pub const S_BOPEN = "`$OPEN`";
 pub const S_BVAL = "`$VAL`";
+pub const S_BDS = "`$";
 
 pub const S_DKEY = "$KEY";
 pub const S_DTOP = "$TOP";
@@ -2389,7 +2390,7 @@ pub fn inject(allocator: Allocator, val: JsonValue, store: JsonValue, inj_opt: ?
     inj.named = false;
 
     if (isnode(val)) {
-        // Get sorted keys: normal first, then $ transform keys.
+        // Get sorted keys: normal first, then command keys.
         var normal_keys = std.array_list.Managed([]const u8).init(allocator);
         var transform_keys = std.array_list.Managed([]const u8).init(allocator);
 
@@ -2398,7 +2399,7 @@ pub fn inject(allocator: Allocator, val: JsonValue, store: JsonValue, inj_opt: ?
             for (all_keys.array.data.items) |k| {
                 if (k != .string) continue;
                 const ks = k.string;
-                if (std.mem.indexOf(u8, ks, S_DS) != null) {
+                if (std.mem.indexOf(u8, ks, S_BDS) != null) {
                     try transform_keys.append(ks);
                 } else {
                     try normal_keys.append(ks);
@@ -4499,11 +4500,11 @@ fn cmdPack(allocator: Allocator, inj: *Injection, store: JsonValue) !JsonValue {
                 }
                 try key_store.put(S_DTOP, src_item);
                 const key_result = try inject(allocator, JsonValue{ .string = kp }, JsonValue{ .object = key_store }, null);
-                if (key_result == .string) item_key = key_result.string;
+                if (iskey(key_result)) item_key = try stringify(allocator, key_result, null);
             } else {
                 // Direct property path.
                 const kval = try getpath(allocator, JsonValue{ .string = kp }, src_item);
-                if (kval == .string) item_key = kval.string;
+                if (iskey(kval)) item_key = try stringify(allocator, kval, null);
             }
         } else {
             item_key = try std.fmt.allocPrint(allocator, "{d}", .{idx});

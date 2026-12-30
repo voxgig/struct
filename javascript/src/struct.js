@@ -1,5 +1,5 @@
 /* Copyright (c) 2025-2026 Voxgig Ltd. MIT LICENSE. */
-// VERSION: @voxgig/struct-js 0.3.7
+// VERSION: @voxgig/struct-js 0.3.8
 /* Voxgig Struct
  * =============
  *
@@ -60,6 +60,7 @@ const S_BKEY = '`$KEY`'
 const S_BANNO = '`$ANNO`'
 const S_BEXACT = '`$EXACT`'
 const S_BVAL = '`$VAL`'
+const S_BDS = '`$'
 const S_DKEY = '$KEY'
 const S_DTOP = '$TOP'
 const S_DERRS = '$ERRS'
@@ -1169,8 +1170,8 @@ function inject(val, store, injdef) {
     let nodekeys
     nodekeys = keysof(val)
     if (ismap(val)) {
-      const named = filter(nodekeys, (n) => !n[1].includes(S_DS))
-      nodekeys = flatten([named, filter(nodekeys, (n) => n[1].includes(S_DS))])
+      const named = filter(nodekeys, (n) => !n[1].includes(S_BDS))
+      nodekeys = flatten([named, filter(nodekeys, (n) => n[1].includes(S_BDS))])
       inj.named = 0 < size(named)
     } else {
       nodekeys = keysof(val)

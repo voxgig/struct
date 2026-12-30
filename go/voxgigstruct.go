@@ -69,6 +69,7 @@ const (
 	S_BKEY     = "`$KEY`"
 	S_BANNO    = "`$ANNO`"
 	S_BVAL     = "`$VAL`"
+	S_BDS      = "`$"
 	S_DSPEC    = "$SPEC"
 	S_VIZ      = ": "
 	S_FUNCVIZ  = "<function>"
@@ -2398,24 +2399,22 @@ func Inject(
 
 	// Descend into node
 	if IsNode(val) {
-		childkeys := KeysOf(val)
+		nodekeys := KeysOf(val)
 
-		// Keys are sorted alphanumerically to ensure determinism.
-		// Injection transforms ($FOO) are processed *after* other keys.
-		var normalKeys []string
-		var transformKeys []string
-		for _, k := range childkeys {
-			if strings.Contains(k, S_DS) {
-				transformKeys = append(transformKeys, k)
-			} else {
-				normalKeys = append(normalKeys, k)
+		// Injection transforms (`$FOO`) are processed *after* other keys.
+		if IsMap(val) {
+			var normalKeys []string
+			var transformKeys []string
+			for _, k := range nodekeys {
+				if strings.Contains(k, S_BDS) {
+					transformKeys = append(transformKeys, k)
+				} else {
+					normalKeys = append(normalKeys, k)
+				}
 			}
+			nodekeys = append(normalKeys, transformKeys...)
+			inj.Named = 0 < len(normalKeys)
 		}
-
-		sort.Strings(normalKeys)
-		sort.Strings(transformKeys)
-		nodekeys := append(normalKeys, transformKeys...)
-		inj.Named = IsMap(val) && 0 < len(normalKeys)
 
 		nkI := 0
 		for nkI < len(nodekeys) {
@@ -2717,14 +2716,15 @@ var Transform_EACH Injector = func(
 		target = inj.Nodes.List[len(inj.Nodes.List)-1]
 	}
 
-	// Create clones of the child template for each value of the current source.
+	// Create clones of the child template for each value of the current source,
+	// in a list a child can remove itself from.
 	if 0 < (T_list & srctype) {
 		srcList := _listify(src)
 		newlist := make([]any, len(srcList))
 		for i := range srcList {
 			newlist[i] = Clone(child)
 		}
-		tval = newlist
+		tval = &ListRef[any]{List: newlist}
 	} else if 0 < (T_map & srctype) {
 		srcItems := Items(src)
 		newlist := make([]any, len(srcItems))
@@ -2736,7 +2736,7 @@ var Transform_EACH Injector = func(
 			})
 			newlist[i] = cclone
 		}
-		tval = newlist
+		tval = &ListRef[any]{List: newlist}
 	}
 
 	rval := []any{}
@@ -2879,39 +2879,25 @@ var Transform_PACK Injector = func(
 	srclist := _listify(src)
 
 	// Helper to resolve key for a src item at given index
-	resolveKey := func(srcItem any, idx int) string {
+	resolveKey := func(srcItem any, idx int) any {
 		if keypath == nil {
-			return strconv.Itoa(idx)
+			return idx
 		}
 		keypathStr, isStr := keypath.(string)
 		if !isStr {
-			return ""
+			return nil
 		}
 		if strings.HasPrefix(keypathStr, "`") {
 			keyStore := Merge([]any{map[string]any{}, store, map[string]any{S_DTOP: srcItem}})
-			keyResult := Inject(keypathStr, keyStore)
-			if ks, ok := keyResult.(string); ok {
-				return ks
-			}
-		} else {
-			kval := GetPath(srcItem, keypathStr, inj)
-			if ks, ok := kval.(string); ok {
-				return ks
-			}
+			return Inject(keypathStr, keyStore)
 		}
-		return ""
+		return GetPath(srcItem, keypathStr, inj)
 	}
 
 	for i, srcItem := range srclist {
 		srcnode := srcItem
-		key := resolveKey(srcnode, i)
-
-		if key == "" {
-			continue
-		}
-
 		tchild := Clone(child)
-		tval[key] = tchild
+		SetProp(tval, resolveKey(srcnode, i), tchild)
 
 		anno := GetProp(srcnode, S_BANNO)
 		if anno == nil {
@@ -2931,10 +2917,7 @@ var Transform_PACK Injector = func(
 		// Build parallel source object
 		tsrc := map[string]any{}
 		for i, srcItem := range srclist {
-			kn := resolveKey(srcItem, i)
-			if kn != "" {
-				tsrc[kn] = srcItem
-			}
+			SetProp(tsrc, resolveKey(srcItem, i), srcItem)
 		}
 
 		tpath := make([]string, len(inj.Path.List)-1)

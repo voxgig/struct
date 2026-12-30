@@ -2627,14 +2627,14 @@ inline Value inject(const Value& val, const Value& store, Injection* injdef) {
     auto nodekeys = std::make_shared<std::vector<std::string>>();
 
     if (cur.is_map()) {
-      // $-suffix ordering: non-$ first, then $.
+      // Command keys come last.
       for (const auto& k : node_keys_vec) {
-        if (k.find('$') == std::string::npos)
+        if (k.find("`$") == std::string::npos)
           nodekeys->push_back(k);
       }
       inj->named = !nodekeys->empty();
       for (const auto& k : node_keys_vec) {
-        if (k.find('$') != std::string::npos)
+        if (k.find("`$") != std::string::npos)
           nodekeys->push_back(k);
       }
     } else {
@@ -3072,6 +3072,28 @@ inline Value EACH_FN(Injection& inj, const Value& val, const std::string& ref, c
   return Value::undef();
 }
 
+// The key a record is packed under: its place in the list, or the text or the number its
+// key path names in it, and "" where that names neither.
+inline std::string pack_key(const Value& keypath, const Value& item, size_t place,
+                            const Value& store, Injection& inj) {
+  if (keypath.is_undef())
+    return std::to_string(place);
+  Value key;
+  if (keypath.is_string() && !keypath.as_string().empty() && keypath.as_string()[0] == '`') {
+    // Inject keypath against {$TOP: item} merged into store.
+    auto mergeList = std::make_shared<List>();
+    mergeList->push_back(Value(std::shared_ptr<Map>(new Map())));
+    mergeList->push_back(store);
+    auto topMap = std::shared_ptr<Map>(new Map());
+    topMap->set(S_DTOP(), item);
+    mergeList->push_back(Value(topMap));
+    key = inject(keypath, merge_v(Value(mergeList), 1));
+  } else {
+    key = getpath_v(item, keypath, &inj);
+  }
+  return iskey(key) ? stringify(key) : S_MT();
+}
+
 inline Value PACK_FN(Injection& inj, const Value& val, const std::string& ref, const Value& store) {
   if (!checkPlacement(M_KEYPRE, "PACK", T_map, inj))
     return Value::undef();
@@ -3134,26 +3156,9 @@ inline Value PACK_FN(Injection& inj, const Value& val, const std::string& ref, c
 
   for (size_t i = 0; i < srcList.size(); i++) {
     const Value& item = srcList[i];
-    std::string outKey;
-    if (keypath.is_undef()) {
-      Value dk = getprop(item, Value(S_DKEY()));
-      outKey = dk.is_undef() ? std::to_string(i) : strkey(dk);
-    } else if (keypath.is_string() && !keypath.as_string().empty() &&
-               keypath.as_string()[0] == '`') {
-      // Inject keypath against {$TOP: srcnode} merged into store.
-      auto mergeList = std::make_shared<List>();
-      mergeList->push_back(Value(std::shared_ptr<Map>(new Map())));
-      mergeList->push_back(store);
-      auto topMap = std::shared_ptr<Map>(new Map());
-      topMap->set(S_DTOP(), item);
-      mergeList->push_back(Value(topMap));
-      Value merged = merge_v(Value(mergeList), 1);
-      Value injected = inject(keypath, merged);
-      outKey = injected.is_string() ? injected.as_string() : stringify(injected);
-    } else {
-      Value kv = getpath_v(item, keypath, &inj);
-      outKey = kv.is_string() ? kv.as_string() : strkey(kv);
-    }
+    const std::string outKey = pack_key(keypath, item, i, store, inj);
+    if (outKey.empty())
+      continue;
 
     Value tchild = clone(child);
     tval->set(outKey, tchild);
@@ -3171,25 +3176,9 @@ inline Value PACK_FN(Injection& inj, const Value& val, const std::string& ref, c
     auto tsrc = std::shared_ptr<Map>(new Map());
     for (size_t i = 0; i < srcList.size(); i++) {
       const Value& item = srcList[i];
-      std::string kn;
-      if (keypath.is_undef()) {
-        kn = std::to_string(i);
-      } else if (keypath.is_string() && !keypath.as_string().empty() &&
-                 keypath.as_string()[0] == '`') {
-        auto mergeList = std::make_shared<List>();
-        mergeList->push_back(Value(std::shared_ptr<Map>(new Map())));
-        mergeList->push_back(store);
-        auto topMap = std::shared_ptr<Map>(new Map());
-        topMap->set(S_DTOP(), item);
-        mergeList->push_back(Value(topMap));
-        Value merged = merge_v(Value(mergeList), 1);
-        Value injected = inject(keypath, merged);
-        kn = injected.is_string() ? injected.as_string() : stringify(injected);
-      } else {
-        Value kv = getpath_v(item, keypath, &inj);
-        kn = kv.is_string() ? kv.as_string() : strkey(kv);
-      }
-      tsrc->set(kn, item);
+      const std::string kn = pack_key(keypath, item, i, store, inj);
+      if (!kn.empty())
+        tsrc->set(kn, item);
     }
 
     std::vector<std::string> tpath(inj.path.begin(), inj.path.end() - 1);

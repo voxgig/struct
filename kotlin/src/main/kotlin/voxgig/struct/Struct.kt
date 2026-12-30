@@ -1341,16 +1341,16 @@ object Struct {
         if (isnode(v)) {
             var nodekeys: MutableList<String> = keysof(v).toMutableList()
             if (ismap(v)) {
-                // $-suffix ordering: non-$ keys first, then $ keys.
-                val nonDollar = mutableListOf<String>()
-                val dollar = mutableListOf<String>()
-                for (k in nodekeys) if (k.contains("$")) dollar.add(k) else nonDollar.add(k)
+                // Command keys come last.
+                val plain = mutableListOf<String>()
+                val command = mutableListOf<String>()
+                for (k in nodekeys) if (k.contains("`$")) command.add(k) else plain.add(k)
                 nodekeys =
                     mutableListOf<String>().also {
-                        it.addAll(nonDollar)
-                        it.addAll(dollar)
+                        it.addAll(plain)
+                        it.addAll(command)
                     }
-                inj.named = nonDollar.isNotEmpty()
+                inj.named = plain.isNotEmpty()
             }
             var nkI = 0
             while (nkI < nodekeys.size) {
@@ -1859,6 +1859,26 @@ object Struct {
             if (rval is List<*> && rval.isNotEmpty()) rval[0] else UNDEF
         }
 
+    // The key a record is packed under: its place in the list, or the text or the number its
+    // key path names in it, and "" where that names neither.
+    private fun packKey(
+        keypath: Any?,
+        item: Any?,
+        place: Int,
+        store: Any?,
+        inj: Injection,
+    ): String {
+        if (keypath === UNDEF) return place.toString()
+        val key =
+            if (keypath is String && keypath.startsWith("`")) {
+                val top = linkedMapOf<String, Any?>(S_DTOP to item)
+                inject(keypath, merge(mutableListOf(linkedMapOf<String, Any?>(), store, top), 1))
+            } else {
+                getpath(item, keypath, inj)
+            }
+        return if (iskey(key)) stringify(key) else ""
+    }
+
     /** $PACK: convert a list/map into a keyed map. */
     val transform_PACK: Injector =
         Injector { inj, _, _, store ->
@@ -1911,23 +1931,7 @@ object Struct {
             val tval = linkedMapOf<String, Any?>()
             for (i in srcList.indices) {
                 val item = srcList[i]
-                val outKey: String =
-                    when {
-                        keypathFinal === UNDEF -> {
-                            if (item is Map<*, *> && item.containsKey(S_DKEY)) {
-                                item[S_DKEY]?.toString() ?: ""
-                            } else {
-                                i.toString()
-                            }
-                        }
-                        keypathFinal is String && keypathFinal.startsWith("`") -> {
-                            val mergeList =
-                                mutableListOf<Any?>(linkedMapOf<String, Any?>(), store, linkedMapOf<String, Any?>(S_DTOP to item))
-                            val merged = merge(mergeList, 1)
-                            inject(keypathFinal, merged)?.toString() ?: ""
-                        }
-                        else -> getpath(item, keypathFinal, inj)?.toString() ?: ""
-                    }
+                val outKey = packKey(keypathFinal, item, i, store, inj)
 
                 val tchild = clone(childFinal)
                 setprop(tval, outKey, tchild)
@@ -1946,17 +1950,7 @@ object Struct {
                 val tsrc = linkedMapOf<String, Any?>()
                 for (i in srcList.indices) {
                     val item = srcList[i]
-                    val kn: String =
-                        when {
-                            keypathFinal === UNDEF -> i.toString()
-                            keypathFinal is String && keypathFinal.startsWith("`") -> {
-                                val mergeList =
-                                    mutableListOf<Any?>(linkedMapOf<String, Any?>(), store, linkedMapOf<String, Any?>(S_DTOP to item))
-                                val merged = merge(mergeList, 1)
-                                inject(keypathFinal, merged)?.toString() ?: ""
-                            }
-                            else -> getpath(item, keypathFinal, inj)?.toString() ?: ""
-                        }
+                    val kn = packKey(keypathFinal, item, i, store, inj)
                     setprop(tsrc, kn, item)
                 }
 

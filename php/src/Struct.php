@@ -75,6 +75,7 @@ class Struct
     private const S_BKEY = '`$KEY`';
     private const S_BANNO = '`$ANNO`';
     private const S_BVAL = '`$VAL`';
+    private const S_BDS = '`$';
     private const S_DTOP = '$TOP';
     private const S_DERRS = '$ERRS';
 
@@ -1815,7 +1816,7 @@ class Struct
                 $nonDollar = [];
                 $dollar = [];
                 foreach ($nodekeys as $nk) {
-                    if (str_contains((string) $nk, self::S_DS)) {
+                    if (str_contains((string) $nk, self::S_BDS)) {
                         $dollar[] = $nk;
                     } else {
                         $nonDollar[] = $nk;

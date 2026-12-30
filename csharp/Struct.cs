@@ -225,6 +225,7 @@ namespace Voxgig.Struct
         public const string S_BANNO = "`$ANNO`";
         public const string S_BEXACT = "`$EXACT`";
         public const string S_BVAL = "`$VAL`";
+        public const string S_BDS = "`$";
         public const string S_DKEY = "$KEY";
         public const string S_DTOP = "$TOP";
         public const string S_DERRS = "$ERRS";
@@ -1950,13 +1951,13 @@ namespace Voxgig.Struct
             // ── Node: recurse into children ──────────────────────────────────────
             if (IsNode(val))
             {
-                // Non-$ keys first (deterministic order), then $ transform keys.
+                // Command keys come last; each group is in sorted order.
                 var allKeys = KeysOf(val);
                 List<object?> keys;
                 if (IsMap(val))
                 {
-                    var normal = allKeys.Where(k => !k.Contains(S_DS)).ToList();
-                    var transform = allKeys.Where(k => k.Contains(S_DS)).ToList();
+                    var normal = allKeys.Where(k => !k.Contains(S_BDS)).ToList();
+                    var transform = allKeys.Where(k => k.Contains(S_BDS)).ToList();
                     keys = [.. normal.Cast<object?>(), .. transform.Cast<object?>()];
                     state.Named = 0 < normal.Count;
                 }
@@ -2422,12 +2423,12 @@ namespace Voxgig.Struct
                     // inject keypath with srcItem as $TOP
                     var ks = new Dictionary<string, object?>(store is Dictionary<string, object?> sd ? sd : []) { [S_DTOP] = srcItem };
                     var kr = Inject(kpStr, ks);
-                    return TextOf(kr);
+                    return IsKey(kr) ? TextOf(kr) : S_MT;
                 }
                 else
                 {
                     var kval = GetPath(srcItem, kpStr, null, inj);
-                    return TextOf(kval);
+                    return IsKey(kval) ? TextOf(kval) : S_MT;
                 }
             }
 

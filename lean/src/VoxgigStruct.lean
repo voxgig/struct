@@ -2239,8 +2239,9 @@ partial def inject (v : Value) (store : Value) (inj : InjArg := .inone) : SIO Va
         | .map mid => do
           let es ← mapEntries mid
           let ks := es.map (·.1)
-          let normal := (ks.filter (fun k => !(strContains k '$'))).qsort strLtB
-          let trans := (ks.filter (fun k => strContains k '$')).qsort strLtB
+          let command := fun (k : String) => 1 < (k.splitOn "`$").length
+          let normal := (ks.filter (fun k => !(command k))).qsort strLtB
+          let trans := (ks.filter command).qsort strLtB
           modInj state (fun d => { d with named := !normal.isEmpty })
           pure (normal ++ trans)
         | .list lid => do

@@ -2177,11 +2177,11 @@ def vgi-strkeys fn [[i:Integer xs:Any acc:Any] [Any] [
     r
   ]
 ]]
-# Partition sorted keys into non-$ then $ groups (both sorted).
+# Partition sorted keys into plain and command keys (both sorted).
 def vgl-part-keys fn [[i:Integer ks:Any nodollar:Any dollar:Any] [Any] [
   if (i gte (size ks)) [none] [
     def k (ks get i)
-    if (StringUtil.contains "$" k) [(append [k] dollar) drop none] [(append [k] nodollar) drop none] drop
+    if (StringUtil.contains "`$" k) [(append [k] dollar) drop none] [(append [k] nodollar) drop none] drop
     def i1 (i add 1)
     def r (vgl-part-keys i1 ks nodollar dollar)
     r

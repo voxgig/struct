@@ -226,6 +226,18 @@ basic: {
     { in: { data: {'a$~b':'x'}, spec: {'a$~b':'`$NUMBER`'} },
       err: 'Expected field a$~b to be number, but found string: x.' }
     { in: { data: {}, spec: {'a$=b':'d'} }, out: {'a$=b':'d'} }
+
+    # A key that holds a dollar sign is a name like any other.
+    { in: { data: {'a40$c':1}, spec: {'a40$c':'`$INTEGER`'} }, out: {'a40$c':1} }
+    { in: { data: {b41:1}, spec: {'a41$c':'`$ANY`'} }, err: 'Unexpected keys at field <root>: b41' }
+    { in: { data: {b42:1}, spec: {'$a42':'`$ANY`'} }, err: 'Unexpected keys at field <root>: b42' }
+    { in: { data: {b43:1}, spec: {'$a43':43} }, err: 'Unexpected keys at field <root>: b43' }
+    { in: { data: {b44:1}, spec: {'$a44':'`$ANY`','`$OPEN`':true} }, out: {b44:1} }
+
+    # The errors of a list come in its order, however many items it has.
+    { in: { data: {a45:[1,1,1,1,1,1,1,1,1,1,1]},
+            spec: {a45:[1,1,'`$STRING`',1,1,1,1,1,1,1,'`$STRING`']} },
+      err: 'Expected field a45.2 to be string, but found integer: 1. | Expected field a45.10 to be string, but found integer: 1.' }
   ]
 }
 

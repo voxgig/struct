@@ -1493,8 +1493,8 @@ inject injarg v store = do
           nodekeys0 <- case v of
             VMap m -> do es <- readMap m
                          let ks = map fst es
-                             normal = sort (L.filter (notElem '$') ks)
-                             trans = sort (L.filter (elem '$') ks)
+                             normal = sort (L.filter (not . isInfixOf "`$") ks)
+                             trans = sort (L.filter (isInfixOf "`$") ks)
                          writeIORef (iNamed state) (not (null normal))
                          return (normal ++ trans)
             VList r -> do its <- readIORef r; return [show i | i <- [0 .. length its - 1]]
