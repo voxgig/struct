@@ -3632,8 +3632,8 @@ _validation = function(pval, key, parent, inj)
 
   local ptype = typify(pval)
 
-  -- Delete any special commands remaining.
-  if 0 < (T_string & ptype) and string.find(pval, S_DS, 1, true) then
+  -- Skip only a whole command: any other text that holds a $ is compared.
+  if 0 < (T_string & ptype) and string.find(pval, "^`%$[A-Z]+[0-9]*`$") then
     return
   end
 
