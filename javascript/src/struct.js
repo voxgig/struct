@@ -3070,7 +3070,8 @@ const _injecthandler = (inj, val, ref, store) => {
 }
 const _validatehandler = (inj, val, ref, store) => {
   let out = val
-  const m = ref.match(R_META_PATH)
+  // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  const m = M_VAL === inj.mode && ref !== inj.val ? ref.match(R_META_PATH) : null
   const ismetapath = null != m
   if (ismetapath) {
     if ('=' === m[2]) {

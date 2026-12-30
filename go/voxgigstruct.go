@@ -4758,7 +4758,12 @@ var _validatehandler Injector = func(
 	if ref != nil {
 		refStr = *ref
 	}
-	m := reMetaPath.FindStringSubmatch(refStr)
+
+	// Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+	var m []string
+	if inj.Mode == M_VAL && inj.Val != refStr {
+		m = reMetaPath.FindStringSubmatch(refStr)
+	}
 	ismetapath := m != nil
 
 	if ismetapath {

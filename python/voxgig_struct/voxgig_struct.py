@@ -3447,7 +3447,8 @@ def validate(data, spec, injdef=UNDEF):
 def _validatehandler(inj, val, ref, store):
     out = val
 
-    m = R_META_PATH.match(ref) if ref else None
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    m = R_META_PATH.match(ref) if ref and inj.mode == S_MVAL and ref != inj.val else None
     ismetapath = m is not None
 
     if ismetapath:

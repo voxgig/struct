@@ -4305,8 +4305,9 @@ class Struct
     ): mixed {
         $out = $val;
 
-        $m = preg_match(self::R_META_PATH, $ref, $matches);
-        $ismetapath = null != $m;
+        // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+        $ismetapath = self::M_VAL === $inj->mode && $ref !== $inj->val
+            && 1 === preg_match(self::R_META_PATH, $ref, $matches);
 
         if ($ismetapath) {
             if ('=' === $matches[2]) {
