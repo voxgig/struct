@@ -2642,6 +2642,18 @@ static voxgig_value* va_IF(voxgig_injection* inj, voxgig_value* val, const char*
  * Validation modifier
  * ===========================================================================*/
 
+/* One whole command, such as `$STRING` or `$MERGE1`. */
+static bool _iscommand(const char* s) {
+  if ('`' != s[0] || '$' != s[1] || s[2] < 'A' || 'Z' < s[2])
+    return false;
+  s += 2;
+  while ('A' <= *s && *s <= 'Z')
+    s++;
+  while ('0' <= *s && *s <= '9')
+    s++;
+  return '`' == s[0] && '\0' == s[1];
+}
+
 static void _validation(voxgig_value* pval, voxgig_value* key, voxgig_value* parent,
                         voxgig_injection* inj, voxgig_value* store, void* ud) {
   (void)store;
@@ -2669,8 +2681,8 @@ static void _validation(voxgig_value* pval, voxgig_value* key, voxgig_value* par
 
   bool pnone = !pval || voxgig_is_undef(pval) || voxgig_is_null(pval);
   int ptype = pnone ? VOXGIG_T_NOVAL : voxgig_typify(pval);
-  /* Skip if pval is a residual command string. */
-  if ((ptype & VOXGIG_T_STRING) && pval && strchr(voxgig_as_string(pval), '$')) {
+  /* Skip only a whole command: any other text that holds a $ is compared. */
+  if ((ptype & VOXGIG_T_STRING) && pval && _iscommand(voxgig_as_string(pval))) {
     voxgig_release(cval);
     return;
   }
