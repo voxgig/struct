@@ -225,6 +225,7 @@ namespace Voxgig.Struct
         public const string S_BANNO = "`$ANNO`";
         public const string S_BEXACT = "`$EXACT`";
         public const string S_BVAL = "`$VAL`";
+        public const string S_BDS = "`$";
         public const string S_DKEY = "$KEY";
         public const string S_DTOP = "$TOP";
         public const string S_DERRS = "$ERRS";
@@ -1950,13 +1951,13 @@ namespace Voxgig.Struct
             // ── Node: recurse into children ──────────────────────────────────────
             if (IsNode(val))
             {
-                // Non-$ keys first (deterministic order), then $ transform keys.
+                // Command keys come last; each group is in sorted order.
                 var allKeys = KeysOf(val);
                 List<object?> keys;
                 if (IsMap(val))
                 {
-                    var normal = allKeys.Where(k => !k.Contains(S_DS)).ToList();
-                    var transform = allKeys.Where(k => k.Contains(S_DS)).ToList();
+                    var normal = allKeys.Where(k => !k.Contains(S_BDS)).ToList();
+                    var transform = allKeys.Where(k => k.Contains(S_BDS)).ToList();
                     keys = [.. normal.Cast<object?>(), .. transform.Cast<object?>()];
                     state.Named = 0 < normal.Count;
                 }

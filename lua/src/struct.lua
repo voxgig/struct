@@ -2198,7 +2198,7 @@ local function inject(val, store, injdef)
       local regular_keys = {}
       local ds_keys = {}
       for k, _ in pairs(val) do
-        if type(k) == S_string and k:find(S_DS, 1, true) then
+        if type(k) == S_string and k:find("`$", 1, true) then
           table.insert(ds_keys, k)
         else
           table.insert(regular_keys, k)

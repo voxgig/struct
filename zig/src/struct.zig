@@ -162,6 +162,7 @@ pub const S_BANNO = "`$ANNO`";
 pub const S_BEXACT = "`$EXACT`";
 pub const S_BOPEN = "`$OPEN`";
 pub const S_BVAL = "`$VAL`";
+pub const S_BDS = "`$";
 
 pub const S_DKEY = "$KEY";
 pub const S_DTOP = "$TOP";
@@ -2389,7 +2390,7 @@ pub fn inject(allocator: Allocator, val: JsonValue, store: JsonValue, inj_opt: ?
     inj.named = false;
 
     if (isnode(val)) {
-        // Get sorted keys: normal first, then $ transform keys.
+        // Get sorted keys: normal first, then command keys.
         var normal_keys = std.array_list.Managed([]const u8).init(allocator);
         var transform_keys = std.array_list.Managed([]const u8).init(allocator);
 
@@ -2398,7 +2399,7 @@ pub fn inject(allocator: Allocator, val: JsonValue, store: JsonValue, inj_opt: ?
             for (all_keys.array.data.items) |k| {
                 if (k != .string) continue;
                 const ks = k.string;
-                if (std.mem.indexOf(u8, ks, S_DS) != null) {
+                if (std.mem.indexOf(u8, ks, S_BDS) != null) {
                     try transform_keys.append(ks);
                 } else {
                     try normal_keys.append(ks);

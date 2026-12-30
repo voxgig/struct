@@ -1112,8 +1112,8 @@ object struct {
         var nodekeys: Seq[String] = v match {
           case VMap(m) =>
             val ks = m.keysIterator.toSeq
-            val normal = ks.filter(k => k.indexOf('$') < 0).sorted
-            val trans = ks.filter(k => k.indexOf('$') >= 0).sorted
+            val normal = ks.filter(k => k.indexOf("`$") < 0).sorted
+            val trans = ks.filter(k => k.indexOf("`$") >= 0).sorted
             state.named = normal.nonEmpty
             normal ++ trans
           case VList(b) => b.indices.map(_.toString)

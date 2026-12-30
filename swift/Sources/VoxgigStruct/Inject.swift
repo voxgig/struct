@@ -139,10 +139,10 @@ public func inject(_ val: Value, _ store: Value, _ injdef: Injection? = nil) -> 
   if isnode(val) {
     var nodekeys: [String] = []
     if case .map(let m) = val {
-      // Plain keys first, then $-prefixed in alphabetical order.
+      // Plain keys first, then command keys, each in alphabetical order.
       let allSorted = m.entries.keys.sorted()
-      let plain = allSorted.filter { !$0.contains(S_DS) }
-      let cmd = allSorted.filter { $0.contains(S_DS) }
+      let plain = allSorted.filter { !$0.contains("`$") }
+      let cmd = allSorted.filter { $0.contains("`$") }
       nodekeys = plain + cmd
       inj.named = !plain.isEmpty
     } else if case .list(let l) = val {

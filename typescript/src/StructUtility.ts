@@ -11,6 +11,7 @@ const S_BKEY = '`$KEY`'
 const S_BANNO = '`$ANNO`'
 const S_BEXACT = '`$EXACT`'
 const S_BVAL = '`$VAL`'
+const S_BDS = '`$'
 
 const S_DKEY = '$KEY'
 const S_DTOP = '$TOP'
@@ -1301,8 +1302,8 @@ function inject(val: any, store: any, injdef?: Partial<Injection>) {
     nodekeys = keysof(val)
 
     if (ismap(val)) {
-      const named = filter(nodekeys, (n) => !n[1].includes(S_DS))
-      nodekeys = flatten([named, filter(nodekeys, (n) => n[1].includes(S_DS))])
+      const named = filter(nodekeys, (n) => !n[1].includes(S_BDS))
+      nodekeys = flatten([named, filter(nodekeys, (n) => n[1].includes(S_BDS))])
       inj.named = 0 < size(named)
     } else {
       nodekeys = keysof(val)

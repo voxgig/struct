@@ -1876,8 +1876,8 @@ sub inject {
         if (ismap($val)) {
             my @rawk = _map_keys($val);
             my @raw  = sort @rawk;
-            my @plain   = grep { index($_, S_DS) < 0 } @raw;
-            my @cmd     = grep { index($_, S_DS) >= 0 } @raw;
+            my @plain   = grep { index($_, '`$') < 0 } @raw;
+            my @cmd     = grep { index($_, '`$') >= 0 } @raw;
             @nodekeys = (@plain, @cmd);
             $inj->{named} = @plain ? 1 : 0;
         }

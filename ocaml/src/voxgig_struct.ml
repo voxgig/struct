@@ -1146,6 +1146,12 @@ and inj_setval ?(ancestor = 1) inj v =
 
 (* ----- inject ----- *)
 
+(* A key that holds a command, such as `$MERGE0`. *)
+and iscmdkey k =
+  let n = String.length k in
+  let rec at i = i + 1 < n && ((k.[i] = '`' && k.[i + 1] = '$') || at (i + 1)) in
+  at 0
+
 and inject ?(inj = INone) v store =
   let state =
     match inj with
@@ -1173,8 +1179,8 @@ and inject ?(inj = INone) v store =
         match v with
         | Map m ->
           let ks = List.map fst m.entries in
-          let normal = List.sort compare (List.filter (fun k -> not (String.contains k '$')) ks) in
-          let trans = List.sort compare (List.filter (fun k -> String.contains k '$') ks) in
+          let normal = List.sort compare (List.filter (fun k -> not (iscmdkey k)) ks) in
+          let trans = List.sort compare (List.filter iscmdkey ks) in
           state.named <- normal <> [];
           normal @ trans
         | List r -> List.mapi (fun i _ -> string_of_int i) !r

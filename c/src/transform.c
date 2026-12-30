@@ -407,6 +407,34 @@ static voxgig_value* tx_EACH(voxgig_injection* inj, voxgig_value* val, const cha
   return ret;
 }
 
+/* The key a record is packed under, malloc'd: its place in the list, or the text or the
+ * number its key path names in it. NULL where that names neither. */
+static char* pack_key(voxgig_value* keypath, voxgig_value* node, size_t place, voxgig_value* store,
+                      voxgig_injection* inj) {
+  voxgig_value* key = NULL;
+  if (voxgig_is_undef(keypath)) {
+    key = voxgig_new_int((int64_t)place);
+  } else if (voxgig_is_string(keypath) && voxgig_string_len(keypath) > 0 &&
+             voxgig_as_string(keypath)[0] == '`') {
+    /* inject(keypath, merge([{},store,{$TOP:node}], 1)) */
+    voxgig_value* mlist = voxgig_new_list();
+    voxgig_list_push(voxgig_as_list(mlist), voxgig_new_map());
+    voxgig_list_push(voxgig_as_list(mlist), voxgig_retain(store));
+    voxgig_value* topwrap = voxgig_new_map();
+    voxgig_map_set(voxgig_as_map(topwrap), "$TOP", voxgig_retain(node));
+    voxgig_list_push(voxgig_as_list(mlist), topwrap);
+    voxgig_value* mstore = voxgig_merge(mlist, 1);
+    voxgig_release(mlist);
+    key = voxgig_inject(keypath, mstore, NULL);
+    voxgig_release(mstore);
+  } else {
+    key = voxgig_getpath(node, keypath, inj);
+  }
+  char* text = voxgig_iskey(key) ? voxgig_stringify(key, -1) : NULL;
+  voxgig_release(key);
+  return text;
+}
+
 static voxgig_value* tx_PACK(voxgig_injection* inj, voxgig_value* val, const char* ref,
                              voxgig_value* store, void* ud) {
   (void)val;
@@ -494,34 +522,9 @@ static voxgig_value* tx_PACK(voxgig_injection* inj, voxgig_value* val, const cha
   voxgig_list* sl = voxgig_as_list(src);
   for (size_t i = 0; i < sl->len; i++) {
     voxgig_value* srcnode = sl->items[i];
-    char* keystr = NULL;
-    if (!voxgig_is_undef(keypath)) {
-      if (voxgig_is_string(keypath) && voxgig_string_len(keypath) > 0 &&
-          voxgig_as_string(keypath)[0] == '`') {
-        /* inject(keypath, merge([{},store,{$TOP:srcnode}], 1)) */
-        voxgig_value* mlist = voxgig_new_list();
-        voxgig_list_push(voxgig_as_list(mlist), voxgig_new_map());
-        voxgig_list_push(voxgig_as_list(mlist), voxgig_retain(store));
-        voxgig_value* topwrap = voxgig_new_map();
-        voxgig_map_set(voxgig_as_map(topwrap), "$TOP", voxgig_retain(srcnode));
-        voxgig_list_push(voxgig_as_list(mlist), topwrap);
-        voxgig_value* mstore = voxgig_merge(mlist, 1);
-        voxgig_release(mlist);
-        voxgig_value* iv = voxgig_inject(keypath, mstore, NULL);
-        keystr = voxgig_stringify(iv, -1);
-        voxgig_release(iv);
-        voxgig_release(mstore);
-      } else {
-        voxgig_value* kv = voxgig_getpath(srcnode, keypath, inj);
-        keystr = voxgig_stringify(kv, -1);
-        voxgig_release(kv);
-      }
-    } else {
-      /* Use index. */
-      char tmp[32];
-      snprintf(tmp, sizeof(tmp), "%zu", i);
-      keystr = xstrdup_t(tmp);
-    }
+    char* keystr = pack_key(keypath, srcnode, i, store, inj);
+    if (!keystr)
+      continue;
     voxgig_value* tchild = voxgig_clone(child);
     voxgig_map_set(voxgig_as_map(tval), keystr, tchild);
     /* Preserve $ANNO from src. */
@@ -544,32 +547,9 @@ static voxgig_value* tx_PACK(voxgig_injection* inj, voxgig_value* val, const cha
     voxgig_value* tsrc = voxgig_new_map();
     for (size_t i = 0; i < sl->len; i++) {
       voxgig_value* n = sl->items[i];
-      char* keystr = NULL;
-      if (!voxgig_is_undef(keypath)) {
-        if (voxgig_is_string(keypath) && voxgig_string_len(keypath) > 0 &&
-            voxgig_as_string(keypath)[0] == '`') {
-          voxgig_value* mlist = voxgig_new_list();
-          voxgig_list_push(voxgig_as_list(mlist), voxgig_new_map());
-          voxgig_list_push(voxgig_as_list(mlist), voxgig_retain(store));
-          voxgig_value* tw = voxgig_new_map();
-          voxgig_map_set(voxgig_as_map(tw), "$TOP", voxgig_retain(n));
-          voxgig_list_push(voxgig_as_list(mlist), tw);
-          voxgig_value* ms = voxgig_merge(mlist, 1);
-          voxgig_release(mlist);
-          voxgig_value* iv = voxgig_inject(keypath, ms, NULL);
-          keystr = voxgig_stringify(iv, -1);
-          voxgig_release(iv);
-          voxgig_release(ms);
-        } else {
-          voxgig_value* kv = voxgig_getpath(n, keypath, inj);
-          keystr = voxgig_stringify(kv, -1);
-          voxgig_release(kv);
-        }
-      } else {
-        char tmp[32];
-        snprintf(tmp, sizeof(tmp), "%zu", i);
-        keystr = xstrdup_t(tmp);
-      }
+      char* keystr = pack_key(keypath, n, i, store, inj);
+      if (!keystr)
+        continue;
       voxgig_map_set(voxgig_as_map(tsrc), keystr, voxgig_retain(n));
       free(keystr);
     }

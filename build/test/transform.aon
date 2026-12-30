@@ -314,6 +314,11 @@ each: {
 
     { in: { data: [{name:'engine'},{name:'q'}], spec: {x:['`$EACH`','','`$KEY.name`']} },
       out: {x:['engine','q']} }
+
+    # A key that holds a dollar sign is a name like any other.
+    { in: { data: {x:{a:{v:1},b:{v:2}}},
+            spec: {z:['`$EACH`','x',{'k$':'`$KEY`',v:'`.v`'}]} },
+      out: {z:[{'k$':'a',v:1},{'k$':'b',v:2}]} }
   ]
 }
 
@@ -400,8 +405,28 @@ pack: {
             spec: {a:{b:{'`$PACK`':['x100',{'`$KEY`':'k', y:'`.y`',p:'`...v100`'}]}}} },
       out: {a:{b:{K0:{y:0,p:11}, K1:{y:1,p:11}}}} }
 
-      
-      
+    # A key that holds a dollar sign is a name like any other.
+    { in: { data: {x:{a:{k:'K5'},b:{k:'K6'}}},
+            spec: {z:{'`$PACK`':['x',{'`$KEY`':'k','w$':'`$KEY`'}]}} },
+      out: {z:{K5:{'w$':'a'},K6:{'w$':'b'}}} }
+
+    # A record is left out where the field of its key is missing, or holds
+    # no text and no number.
+    { in: { data: {x:[{y:0,k:'K7'},{y:1}]},
+            spec: {z:{'`$PACK`':['x',{'`$KEY`':'k',y:'`.y`',q:'Q7'}]}} },
+      out: {z:{K7:{y:0,q:'Q7'}}} }
+    { in: { data: {x:{a:{y:0,k:'K8'},b:{y:1}}},
+            spec: {z:{'`$PACK`':['x',{'`$KEY`':'k',y:'`.y`',q:'Q8'}]}} },
+      out: {z:{K8:{y:0,q:'Q8'}}} }
+    { in: { data: {x:[{y:0}]}, spec: {z:{'`$PACK`':['x',{'`$KEY`':'k',y:'`.y`',q:'Q9'}]}} },
+      out: {z:{}} }
+    { in: { data: {x:[{y:0,k:''},{y:1,k:true},{y:2,k:{}},{y:3,k:[a]},{y:4,k:8}]},
+            spec: {z:{'`$PACK`':['x',{'`$KEY`':'k',y:'`.y`',q:'Q10'}]}} },
+      out: {z:{'8':{y:4,q:'Q10'}}} }
+
+    # Without a `$KEY`, a record's key is its place, whatever it holds.
+    { in: { data: {x:[{y:0,'$KEY':'K11'}]}, spec: {z:{'`$PACK`':['x',{y:'`.y`',q:'Q11'}]}} },
+      out: {z:{'0':{y:0,q:'Q11'}}} }
   ]
 }
 
@@ -532,6 +557,14 @@ ref: {
     { in: { data: {a49:2}, spec: {a49:['`$REF`','.a49']} }, out: {} }
     { in: { data: {a50:1,b50:1}, spec: {a50:['`$REF`','b50'],b50:['`$REF`','a50']} }, out: {} }
 
+    # A reference that names nothing gives nothing, as the child of an $EACH too.
+    { in: { data: {a44:[1,2]}, spec: {a44:['`$EACH`','a44',['`$REF`','no']]} }, out: {a44:[]} }
+    { in: { data: {a45:[1,2]}, spec: {b45:['`$EACH`','a45',{c:['`$REF`','no']}]} }, out: {b45:[{},{}]} }
+
+    # The items of a list are handled in its order, however many it has.
+    { in: { data: {t46:'`u46`',u46:46},
+            spec: {a46:[0,1,['`$REF`','no'],3,4,5,6,7,8,9,['`$REF`','no'],'`t46`']} },
+      out: {a46:[0,1,3,4,5,6,7,8,9,'`u46`']} }
   ]
 }
 

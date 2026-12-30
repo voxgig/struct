@@ -1353,8 +1353,8 @@ dynamic inject(dynamic val, dynamic store, [dynamic injdef]) {
     List<dynamic> nodekeys;
     if (val is Map) {
       var ks = val.keys.map((k) => k.toString()).toList();
-      var normal = ks.where((k) => !k.contains(S_DS)).toList()..sort();
-      var trans = ks.where((k) => k.contains(S_DS)).toList()..sort();
+      var normal = ks.where((k) => !k.contains('`\$')).toList()..sort();
+      var trans = ks.where((k) => k.contains('`\$')).toList()..sort();
       nodekeys = [...normal, ...trans];
       inj.named = normal.isNotEmpty;
     } else {

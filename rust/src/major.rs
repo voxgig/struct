@@ -910,12 +910,12 @@ fn inject_inj(mut val: Value, store: &Value, inj: &Inj) -> Value {
     inj.borrow_mut().named = false;
 
     if is_node(&val) {
-        // node keys: sorted, then `$`-bearing keys last (for maps).
+        // node keys: sorted, then command keys last (for maps).
         let nodekeys: SVec = {
             let ks = keysof_vec(&val);
             if is_map(&val) {
                 let (mut plain, dollar): (Vec<String>, Vec<String>) =
-                    ks.into_iter().partition(|k| !k.contains(S_DS));
+                    ks.into_iter().partition(|k| !k.contains("`$"));
                 inj.borrow_mut().named = !plain.is_empty();
                 plain.extend(dollar);
                 Rc::new(RefCell::new(plain))

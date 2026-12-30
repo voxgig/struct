@@ -79,6 +79,7 @@ S_DSPEC = '$SPEC'
 S_BMETA = 'meta'
 S_BEXACT = '`$EXACT`'
 S_BVAL = '`$VAL`'
+S_BDS = '`$'
 S_BKEY = '`$KEY`'
 
 # General strings.
@@ -1720,11 +1721,11 @@ def inject(val, store, injdef=UNDEF):
     # Descend into node.
     if isnode(val):
         # Keys are sorted alphanumerically to ensure determinism.
-        # Injection transforms ($FOO) are processed *after* other keys.
+        # Injection transforms (`$FOO`) are processed *after* other keys.
         if ismap(val):
-            normal_keys = [k for k in val if S_DS not in k]
+            normal_keys = [k for k in val if S_BDS not in k]
             normal_keys.sort()
-            transform_keys = [k for k in val if S_DS in k]
+            transform_keys = [k for k in val if S_BDS in k]
             transform_keys.sort()
             nodekeys = normal_keys + transform_keys
             inj.named = len(normal_keys) > 0

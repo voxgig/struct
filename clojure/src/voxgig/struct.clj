@@ -1029,8 +1029,8 @@
              (let [nodekeys (atom
                              (if (ismap val)
                                (let [ks (vec (map str (map-keys val)))
-                                     normal (sort (clojure.core/filter #(not (.contains ^String % S-DS)) ks))
-                                     trans (sort (clojure.core/filter #(.contains ^String % S-DS) ks))]
+                                     normal (sort (clojure.core/filter #(not (.contains ^String % "`$")) ks))
+                                     trans (sort (clojure.core/filter #(.contains ^String % "`$") ks))]
                                  (is! inj :named (> (count normal) 0))
                                  (alist-of (concat normal trans)))
                                (alist-of (map str (range (.size ^List val))))))]

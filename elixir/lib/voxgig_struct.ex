@@ -1929,8 +1929,8 @@ defmodule Voxgig.Struct do
           nodekeys =
             if ismap(val) do
               ks = Enum.map(map_pairs(val), &elem(&1, 0))
-              normal = ks |> Enum.filter(fn k -> not String.contains?(k, @s_ds) end) |> Enum.sort()
-              trans = ks |> Enum.filter(fn k -> String.contains?(k, @s_ds) end) |> Enum.sort()
+              normal = ks |> Enum.filter(fn k -> not String.contains?(k, "`$") end) |> Enum.sort()
+              trans = ks |> Enum.filter(fn k -> String.contains?(k, "`$") end) |> Enum.sort()
               is_(inj, :named, normal != [])
               normal ++ trans
             else

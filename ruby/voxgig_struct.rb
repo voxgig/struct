@@ -1037,6 +1037,7 @@ module VoxgigStruct
   S_BANNO = '`$ANNO`'.freeze
   S_BEXACT = '`$EXACT`'.freeze
   S_BVAL = '`$VAL`'.freeze
+  S_BDS = '`$'.freeze
   S_DSPEC = '$SPEC'.freeze
 
   R_FULL_INJECT = /\A`(\$[A-Z]+|[^`]*)[0-9]*`\z/.freeze
@@ -1136,8 +1137,8 @@ module VoxgigStruct
     # Descend into node.
     if isnode(val)
       if ismap(val)
-        normal = val.keys.reject { |k| k.include?(S_DS) }.sort
-        transforms = val.keys.select { |k| k.include?(S_DS) }.sort
+        normal = val.keys.reject { |k| k.include?(S_BDS) }.sort
+        transforms = val.keys.select { |k| k.include?(S_BDS) }.sort
         nodekeys = normal + transforms
         inj.named = !normal.empty?
       else

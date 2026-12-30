@@ -608,7 +608,7 @@ voxgig_value* voxgig_inject(voxgig_value* val, voxgig_value* store, voxgig_injec
   inj->named = false;
 
   if (voxgig_is_node(val)) {
-    /* Get keys; if map, partition non-$ then $. */
+    /* Get keys; if map, command keys come last. */
     voxgig_strvec nodekeys = voxgig_keysof(val);
     if (voxgig_is_map(val)) {
       voxgig_strvec part1;
@@ -617,7 +617,7 @@ voxgig_value* voxgig_inject(voxgig_value* val, voxgig_value* store, voxgig_injec
       voxgig_strvec_init(&part2);
       for (size_t i = 0; i < nodekeys.len; i++) {
         const char* k = nodekeys.data[i];
-        if (strchr(k, '$'))
+        if (strstr(k, "`$"))
           voxgig_strvec_push(&part2, k);
         else
           voxgig_strvec_push(&part1, k);
