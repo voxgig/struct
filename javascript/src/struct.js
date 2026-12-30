@@ -718,6 +718,8 @@ function clone(val) {
     if (
       S_function === t ||
       'bigint' === t ||
+      // A text that reads like a placeholder has to come back as itself.
+      (S_string === t && S_BT === v[0] && re_test(R_CLONE_REF, v)) ||
       (S_object === t &&
         null !== v &&
         !Array.isArray(v) &&
@@ -737,7 +739,7 @@ function clone(val) {
   const json = JSON.stringify(val, replacer)
   // A reviver forces V8 off its native JSON.parse fast path (a large cost),
   // and is only needed to swap `$REF:n` placeholders back for the captured
-  // functions/instances — so skip it when none were captured.
+  // values — so skip it when none were captured.
   return 0 === refs.length ? JSON.parse(json) : JSON.parse(json, reviver)
 }
 // Define a JSON Object using function arguments.

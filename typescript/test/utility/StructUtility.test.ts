@@ -354,6 +354,15 @@ describe('StructUtility', async () => {
     equal(a.constructor.name, ac.constructor.name)
   })
 
+  test('minor-edge-clone-placeholder', async () => {
+    const { clone } = struct
+
+    const f0 = () => null
+    const val = { a: '`$REF:0`', b: '`$REF:9`', c: ['`$REF:0`', f0], '`$REF:0`': 1, f0 }
+    deepEqual(val, clone(val))
+    deepEqual({ a: '`$REF:0`' }, clone({ a: '`$REF:0`' }))
+  })
+
   test('minor-filter', async () => {
     const checkmap: any = {
       gt3: (n: any) => n[1] > 3,

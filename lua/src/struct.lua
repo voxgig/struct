@@ -1573,14 +1573,21 @@ local function clone(val, flags)
           refs[#refs + 1] = v
           new_table[k] = ("$FUNCTION:" .. #refs)
         end
+      elseif type(v) == "string" then
+        -- A text that reads like a placeholder has to come back as itself.
+        if v:sub(1, 1) == S_DS and v:match("^%$FUNCTION:%d+$") then
+          refs[#refs + 1] = v
+          v = "$FUNCTION:" .. #refs
+        end
+        new_table[k] = v
       else
         new_table[k] = clone(v, flags)
       end
     end
 
-    -- If we have function references, we need to restore them
+    -- If we have kept values, we need to restore them
     if #refs > 0 then
-      -- Replace function placeholders with actual functions
+      -- Replace placeholders with the values they stand for
       for k, v in pairs(new_table) do
         if type(v) == "string" then
           local func_idx = v:match("^%$FUNCTION:(%d+)$")

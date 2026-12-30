@@ -1145,7 +1145,9 @@ namespace Voxgig.Struct
             object? Replacer(object? v)
             {
                 int tv = Typify(v);
-                if (0 < (reftype & tv))
+
+                // A text that reads like a placeholder has to come back as itself.
+                if (0 < (reftype & tv) || (v is string s && s.StartsWith('`') && R_CLONE_REF.IsMatch(s)))
                 {
                     refs.Add(v);
                     return "`$REF:" + (refs.Count - 1) + "`";

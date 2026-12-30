@@ -295,6 +295,13 @@ const { equal, deepEqual, throws } = node_assert_1.default;
         (0, node_assert_1.default)(a === ac);
         equal(a.constructor.name, ac.constructor.name);
     });
+    (0, node_test_1.test)('minor-edge-clone-placeholder', async () => {
+        const { clone } = struct;
+        const f0 = () => null;
+        const val = { a: '`$REF:0`', b: '`$REF:9`', c: ['`$REF:0`', f0], '`$REF:0`': 1, f0 };
+        deepEqual(val, clone(val));
+        deepEqual({ a: '`$REF:0`' }, clone({ a: '`$REF:0`' }));
+    });
     (0, node_test_1.test)('minor-filter', async () => {
         const checkmap = {
             gt3: (n) => n[1] > 3,

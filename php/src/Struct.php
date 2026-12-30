@@ -175,6 +175,7 @@ class Struct
     private const R_CHECKER_NAME = '/^\$[A-Z]+$/';
     private const R_COMMAND_FULL = '/^`\$[A-Z]+[0-9]*`\z/';
     private const R_INTEGER_KEY = '/^(0|-?[1-9][0-9]*)\z/';
+    private const R_CLONE_REF = '/^`\$FUNCTION:([0-9]+)`\z/';
 
     // The integers Number() reads that is_numeric does not.
     private const R_RADIX = '/^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/';
@@ -1143,10 +1144,16 @@ class Struct
             return self::undef();
         }
         $refs = [];
-        $replacer = function (mixed $v) use (&$refs, &$replacer): mixed {
-            if ($v instanceof \Closure || (is_object($v) && !($v instanceof \stdClass) && !($v instanceof ListRef) && method_exists($v, '__invoke'))) {
-                $refs[] = $v;
-                return '`$FUNCTION:' . (count($refs) - 1) . '`';
+        $keep = function (mixed $v) use (&$refs): string {
+            $refs[] = $v;
+            return '`$FUNCTION:' . (count($refs) - 1) . '`';
+        };
+        $replacer = function (mixed $v) use ($keep, &$replacer): mixed {
+            if (is_string($v)) {
+                // A text that reads like a placeholder has to come back as itself.
+                return str_starts_with($v, '`$FUNCTION:') && 1 === preg_match(self::R_CLONE_REF, $v) ? $keep($v) : $v;
+            } elseif ($v instanceof \Closure || (is_object($v) && !($v instanceof \stdClass) && !($v instanceof ListRef) && method_exists($v, '__invoke'))) {
+                return $keep($v);
             } elseif ($v instanceof ListRef) {
                 $newList = [];
                 foreach ($v->list as $item) {
@@ -1170,13 +1177,13 @@ class Struct
             }
         };
         $temp = $replacer($val);
-        // The first pass already copied everything; only callables need restoring.
+        // The first pass already copied everything; only the kept values need restoring.
         if (0 === count($refs)) {
             return $temp;
         }
         $reviver = function (mixed $v) use (&$refs, &$reviver): mixed {
             if (is_string($v)) {
-                if (preg_match('/^`\$FUNCTION:([0-9]+)`$/', $v, $matches)) {
+                if (preg_match(self::R_CLONE_REF, $v, $matches)) {
                     $idx = (int) $matches[1];
                     if (isset($refs[$idx])) {
                         return $refs[$idx];
