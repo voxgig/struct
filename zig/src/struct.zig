@@ -3622,6 +3622,16 @@ fn refname(val: JsonValue) ?[]const u8 {
     return name;
 }
 
+// One whole command, such as `$STRING` or `$MERGE1`.
+fn iscommand(s: []const u8) bool {
+    if (!std.mem.startsWith(u8, s, "`$")) return false;
+    var i: usize = 2;
+    while (i < s.len and 'A' <= s[i] and s[i] <= 'Z') : (i += 1) {}
+    if (2 == i) return false;
+    while (i < s.len and '0' <= s[i] and s[i] <= '9') : (i += 1) {}
+    return i + 1 == s.len and '`' == s[i];
+}
+
 // Unknown: undefined and upper case, or a defined name in another case.
 fn unknownname(allocator: Allocator, name: []const u8, extra: []const []const u8) anyerror!bool {
     const upper = try allocator.alloc(u8, name.len);
@@ -5069,10 +5079,8 @@ fn validationModify(allocator: Allocator, pval: JsonValue, key: []const u8, pare
 
     const ptype = typify(pval);
 
-    // Skip remaining $ command strings.
-    if (0 < (@as(i64, T_string) & ptype) and pval == .string) {
-        if (std.mem.indexOf(u8, pval.string, S_DS) != null) return;
-    }
+    // Skip only a whole command: any other text that holds a $ is compared.
+    if (pval == .string and iscommand(pval.string)) return;
 
     const ctype = typify(cval);
 

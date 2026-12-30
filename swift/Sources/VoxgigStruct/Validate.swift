@@ -819,6 +819,12 @@ public func validate_IF(_ inj: Injection, _ val: Value, _ ref: String, _ store: 
 
 // MARK: - _validation modify hook
 
+// One whole command, such as `$STRING` or `$MERGE1`.
+private func _iscommand(_ s: String) -> Bool {
+  let r = NSRange(location: 0, length: s.utf16.count)
+  return R_COMMAND_FULL.firstMatch(in: s, range: r)?.range == r
+}
+
 public func _validation(
   _ pval: Value, _ key: Value, _ parent: Value, _ inj: Injection, _ store: Value
 ) {
@@ -829,8 +835,8 @@ public func _validation(
   let cval = getprop(inj.dparent, key)
   if !exact && cval.isNoval { return }
   let ptype = typify(pval)
-  // String spec containing $ → skip (already-processed command).
-  if (ptype & T_string) != 0, case .string(let s) = pval, s.contains(S_DS) {
+  // Skip only a whole command: any other text that holds a $ is compared.
+  if (ptype & T_string) != 0, case .string(let s) = pval, _iscommand(s) {
     return
   }
   let ctype = typify(cval)

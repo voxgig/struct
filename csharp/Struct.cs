@@ -324,6 +324,7 @@ namespace Voxgig.Struct
         private static readonly Regex R_META_PATH = R_MetaPathGen();
         private static readonly Regex R_TRANSFORM_NAME = R_TransformNameGen();
         private static readonly Regex R_CHECKER_NAME = R_CheckerNameGen();
+        private static readonly Regex R_COMMAND_FULL = R_CommandFullGen();
         private static readonly Regex R_DOT = R_DotGen();
         private static readonly Regex R_DECIMAL = R_DecimalGen();
         private static readonly Regex R_RADIX = R_RadixGen();
@@ -3885,8 +3886,8 @@ namespace Voxgig.Struct
 
             int ptype = Typify(pval);
 
-            // Skip if spec value still contains a $ command name.
-            if (0 < (T.Str & ptype) && pval is string ps && ps.Contains(S_DS))
+            // Skip only a whole command: any other text that holds a $ is compared.
+            if (0 < (T.Str & ptype) && pval is string ps && R_COMMAND_FULL.IsMatch(ps))
             {
                 return null;
             }
@@ -5297,6 +5298,8 @@ namespace Voxgig.Struct
         // \z, since .NET's $ also matches before a final newline.
         [GeneratedRegex(@"^\$[A-Z]+\z")]
         private static partial Regex R_CheckerNameGen();
+        [GeneratedRegex(@"^`\$[A-Z]+[0-9]*`\z")]
+        private static partial Regex R_CommandFullGen();
         [GeneratedRegex(@"\.")]
         private static partial Regex R_DotGen();
         [GeneratedRegex(@"^[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)\z")]
