@@ -4500,11 +4500,11 @@ fn cmdPack(allocator: Allocator, inj: *Injection, store: JsonValue) !JsonValue {
                 }
                 try key_store.put(S_DTOP, src_item);
                 const key_result = try inject(allocator, JsonValue{ .string = kp }, JsonValue{ .object = key_store }, null);
-                if (key_result == .string) item_key = key_result.string;
+                if (iskey(key_result)) item_key = try stringify(allocator, key_result, null);
             } else {
                 // Direct property path.
                 const kval = try getpath(allocator, JsonValue{ .string = kp }, src_item);
-                if (kval == .string) item_key = kval.string;
+                if (iskey(kval)) item_key = try stringify(allocator, kval, null);
             }
         } else {
             item_key = try std.fmt.allocPrint(allocator, "{d}", .{idx});

@@ -2423,12 +2423,12 @@ namespace Voxgig.Struct
                     // inject keypath with srcItem as $TOP
                     var ks = new Dictionary<string, object?>(store is Dictionary<string, object?> sd ? sd : []) { [S_DTOP] = srcItem };
                     var kr = Inject(kpStr, ks);
-                    return TextOf(kr);
+                    return IsKey(kr) ? TextOf(kr) : S_MT;
                 }
                 else
                 {
                     var kval = GetPath(srcItem, kpStr, null, inj);
-                    return TextOf(kval);
+                    return IsKey(kval) ? TextOf(kval) : S_MT;
                 }
             }
 
