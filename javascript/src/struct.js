@@ -1,5 +1,5 @@
 /* Copyright (c) 2025-2026 Voxgig Ltd. MIT LICENSE. */
-// VERSION: @voxgig/struct-js 0.3.7
+// VERSION: @voxgig/struct-js 0.3.8
 /* Voxgig Struct
  * =============
  *
