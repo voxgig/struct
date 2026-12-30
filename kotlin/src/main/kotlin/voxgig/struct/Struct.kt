@@ -3372,7 +3372,8 @@ object Struct {
             if (!exact && (cval === UNDEF || cval == null)) return@Modify
 
             val ptype = typify(pval)
-            if ((T_STRING and ptype) != 0 && pval is String && pval.contains("$")) return@Modify
+            // Skip only a whole command: any other text that holds a $ is compared.
+            if ((T_STRING and ptype) != 0 && pval is String && R_CMD_KEY.matcher(pval).matches()) return@Modify
 
             val ctype = typify(cval)
             if (ptype != ctype && pval !== UNDEF) {

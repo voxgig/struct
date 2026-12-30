@@ -3933,8 +3933,8 @@ public class Struct {
         if (!exact && (cval == UNDEF || cval == null)) return;
 
         int ptype = typify(pval);
-        // Skip strings containing $ (special command refs).
-        if ((T_string & ptype) != 0 && pval instanceof String ps && ps.contains("$")) {
+        // Skip only a whole command: any other text that holds a $ is compared.
+        if ((T_string & ptype) != 0 && pval instanceof String ps && R_CMD_KEY.matcher(ps).matches()) {
           return;
         }
 
