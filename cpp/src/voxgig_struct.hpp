@@ -4485,6 +4485,20 @@ inline std::string refname(const Value& val) {
   return std::regex_match(upper(name), R_CHECKER_NAME()) ? name : "";
 }
 
+// One whole command, such as `$STRING` or `$MERGE1`.
+inline bool iscommand(const std::string& s) {
+  if (s.compare(0, 2, "`$") != 0)
+    return false;
+  size_t i = 2;
+  while (i < s.size() && 'A' <= s[i] && s[i] <= 'Z')
+    i++;
+  if (2 == i)
+    return false;
+  while (i < s.size() && '0' <= s[i] && s[i] <= '9')
+    i++;
+  return i + 1 == s.size() && '`' == s[i];
+}
+
 inline bool knownname(const std::string& n, const Value& store) {
   const auto& names = VALIDATE_NAMES();
   if (std::find(names.begin(), names.end(), n) != names.end())
@@ -4570,7 +4584,8 @@ inline void _validation(const Value& pval, const Value& key, const Value& parent
     return;
 
   int ptype = typify(pval);
-  if ((T_string & ptype) && pval.is_string() && pval.as_string().find('$') != std::string::npos) {
+  // Skip only a whole command: any other text that holds a $ is compared.
+  if ((T_string & ptype) && pval.is_string() && validators::iscommand(pval.as_string())) {
     return;
   }
   int ctype = typify(cval);
@@ -4667,7 +4682,9 @@ inline void _validation(const Value& pval, const Value& key, const Value& parent
 
 inline Value _validatehandler(Injection& inj, const Value& val, const std::string& ref,
                               const Value& store) {
-  if (!ref.empty()) {
+  // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  bool plain = inj.val.is_string() && inj.val.as_string() == ref;
+  if (inj.mode == M_VAL && !plain && !ref.empty()) {
     std::smatch m;
     if (std::regex_match(ref, m, R_META_PATH())) {
       std::string op = m[2].str();

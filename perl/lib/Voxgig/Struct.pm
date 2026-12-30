@@ -295,6 +295,7 @@ our $R_DOUBLE_DOLLAR   = qr/\$\$/;
 our $R_TRANSFORM_NAME  = qr/`\$([A-Z]+)`/;
 our $R_INJECTION_FULL  = qr/^`(\$[A-Z]+|[^`]*)[0-9]*`$/;
 our $R_CHECKER_NAME    = qr/^\$[A-Z]+$/;
+our $R_COMMAND_FULL    = qr/^`\$[A-Z]+[0-9]*`\z/;
 our $R_BT_ESCAPE       = qr/\$BT/;
 our $R_DS_ESCAPE       = qr/\$DS/;
 our $R_INJECTION_PARTIAL = qr/`([^`]+)`/;
@@ -3551,7 +3552,8 @@ sub _validation {
     my $cval = getprop($inj->{dparent}, $key);
     return if is_none($inj) || (!$exact_bool && is_none($cval));
     my $ptype = typify($pval);
-    if (($ptype & T_string) && defined $pval && !ref($pval) && index($pval, S_DS) >= 0) {
+    # Skip only a whole command: any other text that holds a $ is compared.
+    if (($ptype & T_string) && defined $pval && !ref($pval) && $pval =~ $R_COMMAND_FULL) {
         return;
     }
     my $ctype = typify($cval);
@@ -3630,7 +3632,10 @@ sub _validation {
 
 sub _validatehandler {
     my ($inj, $val, $ref, $store) = @_;
-    if (defined $ref && !ref($ref) && $ref =~ $R_META_PATH) {
+
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    my $isref = $inj->{mode} == M_VAL && defined $ref && !ref($ref) && $ref ne ($inj->{val} // '');
+    if ($isref && $ref =~ $R_META_PATH) {
         my ($name, $sym, $rest) = ($1, $2, $3);
         if ($sym eq '=') {
             _inj_setval($inj, [S_BEXACT, $val]);

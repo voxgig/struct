@@ -3933,8 +3933,8 @@ public class Struct {
         if (!exact && (cval == UNDEF || cval == null)) return;
 
         int ptype = typify(pval);
-        // Skip strings containing $ (special command refs).
-        if ((T_string & ptype) != 0 && pval instanceof String ps && ps.contains("$")) {
+        // Skip only a whole command: any other text that holds a $ is compared.
+        if ((T_string & ptype) != 0 && pval instanceof String ps && R_CMD_KEY.matcher(ps).matches()) {
           return;
         }
 
@@ -4024,7 +4024,8 @@ public class Struct {
   public static final Injector _validatehandler =
       (injObj, val, ref, store) -> {
         if (!(injObj instanceof Injection inj)) return val;
-        if (ref != null) {
+        // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+        if (inj.mode == M_VAL && ref != null && !ref.equals(inj.val)) {
           Matcher m = R_META_PATH.matcher(ref);
           if (m.matches()) {
             String op = m.group(2);

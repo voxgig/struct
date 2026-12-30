@@ -49,7 +49,9 @@ R_META_PATH = re.compile(r'^([^$]+)\$([=~])(.+)$')  # Meta path syntax.
 R_DOUBLE_DOLLAR = re.compile(r'\$\$')  # Double dollar escape sequence.
 R_INJECTION_FULL = re.compile(r'^`(\$[A-Z]+|[^`]*)[0-9]*`$')  # Full string injection pattern.
 R_CHECKER_NAME = re.compile(r'^\$[A-Z]+$')  # Validate checker name.
+R_COMMAND_FULL = re.compile(r'`\$[A-Z]+[0-9]*`')  # Full string command name, for fullmatch.
 R_LIST_KEY = re.compile(r'0|-?[1-9][0-9]*')  # Integer key as String(n) prints it, for fullmatch.
+R_CLONE_REF = re.compile(r'`\$FUNCTION:([0-9]+)`')  # Copy reference in cloning, for fullmatch.
 
 # Text that Number() reads as a number, for fullmatch.
 R_DECIMAL = re.compile(r'[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)')
@@ -1249,8 +1251,14 @@ def clone(val: Any = UNDEF):
 
     refs = []
 
+    def plain(item):
+        return json.loads(json.dumps(item))
+
     def replacer(item):
-        if callable(item):
+        # A text that reads like a placeholder has to come back as itself.
+        if callable(item) or (
+            isinstance(item, str) and item[:1] == S_BT and R_CLONE_REF.fullmatch(item)
+        ):
             refs.append(item)
             return f'`$FUNCTION:{len(refs) - 1}`'
         elif isinstance(item, dict):
@@ -1258,9 +1266,9 @@ def clone(val: Any = UNDEF):
         elif isinstance(item, (list, tuple)):
             return [replacer(elem) for elem in item]
         elif hasattr(item, 'to_json'):
-            return item.to_json()
+            return replacer(plain(item.to_json()))
         elif hasattr(item, '__dict__'):
-            return item.__dict__
+            return replacer(plain(item.__dict__))
         else:
             return item
 
@@ -1270,7 +1278,7 @@ def clone(val: Any = UNDEF):
 
     def reviver(item):
         if isinstance(item, str):
-            match = re.match(r'^`\$FUNCTION:(\d+)`$', item)
+            match = R_CLONE_REF.fullmatch(item)
             if match:
                 index = int(match.group(1))
                 return refs[index]
@@ -3274,7 +3282,8 @@ def _validation(pval, key, parent, inj):
 
     ptype = typify(pval)
 
-    if (T_string & ptype) > 0 and S_DS in str(pval):
+    # Skip only a whole command: any other text that holds a $ is compared.
+    if (T_string & ptype) > 0 and R_COMMAND_FULL.fullmatch(pval):
         return
 
     ctype = typify(cval)
@@ -3438,7 +3447,8 @@ def validate(data, spec, injdef=UNDEF):
 def _validatehandler(inj, val, ref, store):
     out = val
 
-    m = R_META_PATH.match(ref) if ref else None
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    m = R_META_PATH.match(ref) if ref and inj.mode == S_MVAL and ref != inj.val else None
     ismetapath = m is not None
 
     if ismetapath:

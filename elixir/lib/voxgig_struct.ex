@@ -518,6 +518,7 @@ defmodule Voxgig.Struct do
   @r_meta_path ~r/^([^$]+)\$([=~])(.+)$/
   @r_transform_name ~r/`\$([A-Z]+)`/
   @r_checker_name ~r/^\$[A-Z]+$/
+  @r_command_full ~r/^`\$[A-Z]+[0-9]*`\z/
   # \z, not $: PCRE's $ also matches before a trailing newline.
   @r_list_key ~r/^(0|-?[1-9][0-9]*)\z/
   @r_decimal ~r/^(?<sign>[+-]?)(?=\.?[0-9])(?<whole>[0-9]*)(?:\.(?<part>[0-9]*))?(?:[eE](?<power>[+-]?[0-9]+))?\z/
@@ -3377,7 +3378,9 @@ defmodule Voxgig.Struct do
       else
         ptype = typify(pval)
 
-        if Bitwise.band(@t_string, ptype) > 0 and String.contains?(js_string(pval), @s_ds) do
+        # Skip only a whole command: any other text that holds a $ is compared.
+        if Bitwise.band(@t_string, ptype) > 0 and
+             Regex.match?(@r_command_full, js_string(pval)) do
           :ok
         else
           ctype = typify(cval)
@@ -3443,7 +3446,9 @@ defmodule Voxgig.Struct do
   end
 
   defp validate_handler(inj, val, ref, store) do
-    m = if is_binary(ref), do: Regex.run(@r_meta_path, ref), else: nil
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    isref = is_binary(ref) and ig(inj, :mode) == @m_val and ref != ig(inj, :ival)
+    m = if isref, do: Regex.run(@r_meta_path, ref), else: nil
 
     case m do
       [_, _, g2, _] ->

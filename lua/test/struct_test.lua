@@ -508,6 +508,22 @@ describe("struct", function()
     assert.are.same(original, copied)
   end)
 
+  test("minor-edge-clone-placeholder", function()
+    local f0 = function()
+      return nil
+    end
+
+    local val = {
+      a = "$FUNCTION:1",
+      b = "$FUNCTION:9",
+      c = { "$FUNCTION:1", f0 },
+      ["$FUNCTION:1"] = 1,
+      f0 = f0,
+    }
+    assert.are.same(val, clone(val))
+    assert.are.same({ a = "$FUNCTION:1" }, clone({ a = "$FUNCTION:1" }))
+  end)
+
   test("minor-filter", function()
     local checkmap = {
       gt3 = function(n)

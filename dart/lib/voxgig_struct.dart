@@ -130,6 +130,7 @@ final _R_INJECT_PART = RegExp(r'`([^`]*)`');
 final _R_META_PATH = RegExp(r'^([^$]+)\$([=~])(.+)$');
 final _R_TRANSFORM_NAME = RegExp(r'`\$([A-Z]+)`');
 final _R_CHECKER_NAME = RegExp(r'^\$[A-Z]+$');
+final _R_COMMAND_FULL = RegExp(r'^`\$[A-Z]+[0-9]*`$');
 final _R_DECIMAL = RegExp(
     r'^[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)$');
 final _R_RADIX = RegExp(r'^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$');
@@ -2870,7 +2871,10 @@ void _validation(dynamic pval, dynamic key, dynamic parent, dynamic inj0) {
   var exactB = exact == true;
   if (!exactB && cval == null) return;
   var ptype = typify(pval);
-  if ((T_string & ptype) > 0 && jsString(pval).contains(S_DS)) return;
+  // Skip only a whole command: any other text that holds a $ is compared.
+  if ((T_string & ptype) > 0 && _R_COMMAND_FULL.hasMatch(jsString(pval))) {
+    return;
+  }
   var ctype = typify(cval);
   if (ptype != ctype && pval != null) {
     _pushErr(
@@ -2946,7 +2950,10 @@ void _validation(dynamic pval, dynamic key, dynamic parent, dynamic inj0) {
 dynamic _validateHandler(
     dynamic inj0, dynamic val, dynamic ref, dynamic store) {
   var inj = inj0 as Inj;
-  var m = (ref is String) ? _R_META_PATH.firstMatch(ref) : null;
+  // Only a value's reference in backticks leads to metadata: a plain text is
+  // its own ref.
+  var isref = inj.mode == S_MVAL && ref != inj.ival;
+  var m = (isref && ref is String) ? _R_META_PATH.firstMatch(ref) : null;
   if (m != null) {
     if (m.group(2) == '=') {
       _injSetval(inj, [S_BEXACT, val]);

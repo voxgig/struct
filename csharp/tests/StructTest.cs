@@ -137,6 +137,35 @@ public class StructTests
     }
 
     [Fact]
+    public void MinorClonePlaceholder()
+    {
+        Func<object?> f0 = () => null;
+        var src = new Dictionary<string, object?>
+        {
+            ["a"] = "`$REF:0`",
+            ["b"] = "`$REF:9`",
+            ["c"] = new List<object?> { "`$REF:0`", f0 },
+            ["`$REF:0`"] = 1,
+            ["f0"] = f0,
+        };
+        var cloned = StructUtils.Clone(src) as Dictionary<string, object?>;
+        Assert.NotNull(cloned);
+        Assert.Equal("`$REF:0`", cloned["a"]);
+        Assert.Equal("`$REF:9`", cloned["b"]);
+        Assert.Equal(1, cloned["`$REF:0`"]);
+        Assert.Same(f0, cloned["f0"]);
+
+        var list = cloned["c"] as List<object?>;
+        Assert.NotNull(list);
+        Assert.Equal("`$REF:0`", list[0]);
+        Assert.Same(f0, list[1]);
+
+        // No function beside it.
+        var plain = StructUtils.Clone(new Dictionary<string, object?> { ["a"] = "`$REF:0`" });
+        Assert.Equal("`$REF:0`", (plain as Dictionary<string, object?>)?["a"]);
+    }
+
+    [Fact]
     public void MinorEscRe()
     {
         _pack.RunSet(_minor["escre"],
@@ -1581,6 +1610,28 @@ public class StructTests
             }
             return StructUtils.Validate(data, spec, injdef);
         }, flags: Omni.Nulls);
+    }
+
+    [Fact]
+    public void ValidateApplyPlainText()
+    {
+        foreach (string text in new[] { "a$~b", "a$=b" })
+        {
+            object? seen = null;
+            Func<object?, object?> fn = v =>
+            {
+                seen = v;
+                return "got " + v;
+            };
+            var spec = new Dictionary<string, object?>
+            {
+                ["d"] = new List<object?> { "`$APPLY`", fn, text },
+            };
+            var res = StructUtils.Validate(new Dictionary<string, object?>(), spec) as Dictionary<string, object?>;
+            Assert.Equal(text, seen);
+            Assert.NotNull(res);
+            Assert.Equal("got " + text, res["d"]);
+        }
     }
 
     [Fact]

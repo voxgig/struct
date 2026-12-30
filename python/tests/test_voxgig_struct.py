@@ -341,6 +341,26 @@ class TestStruct(unittest.TestCase):
         self.assertEqual(x, xc)
         self.assertIsNot(x, xc)
 
+    def test_minor_edge_clone_placeholder(self):
+        def f0():
+            return None
+
+        text = '`$FUNCTION:0`'
+        val = {'a': text, 'b': '`$FUNCTION:9`', 'c': [text, f0], text: 1, 'f0': f0}
+        self.assertEqual(val, clone(val))
+        self.assertEqual({'a': text}, clone({'a': text}))
+
+        class ToJson:
+            def to_json(self):
+                return {'a': text}
+
+        class Attrs:
+            def __init__(self):
+                self.a = text
+
+        objs = clone({'x': ToJson(), 'y': Attrs(), 'f0': f0})
+        self.assertEqual({'x': {'a': text}, 'y': {'a': text}, 'f0': f0}, objs)
+
     def test_minor_edge_items(self):
         a0 = [11, 22, 33]
         self.assertEqual(items(a0), [['0', 11], ['1', 22], ['2', 33]])

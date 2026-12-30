@@ -91,6 +91,8 @@ pub static R_TRANSFORM_NAME: Lazy<Regex> = Lazy::new(|| Regex::new(r"`\$([A-Z]+)
 pub static R_INJECTION_FULL: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^`(\$[A-Z]+|[^`]*)[0-9]*`$").unwrap());
 pub static R_CHECKER_NAME: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\$[A-Z]+$").unwrap());
+pub(crate) static R_COMMAND_FULL: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^`\$[A-Z]+[0-9]*`$").unwrap());
 pub static R_INJECTION_PARTIAL: Lazy<Regex> = Lazy::new(|| Regex::new(r"`([^`]+)`").unwrap());
 pub static R_CONDENSE_INDEX: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(0|[1-9][0-9]*)$").unwrap());
 

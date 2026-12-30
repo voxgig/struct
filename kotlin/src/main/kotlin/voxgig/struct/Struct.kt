@@ -3372,7 +3372,8 @@ object Struct {
             if (!exact && (cval === UNDEF || cval == null)) return@Modify
 
             val ptype = typify(pval)
-            if ((T_STRING and ptype) != 0 && pval is String && pval.contains("$")) return@Modify
+            // Skip only a whole command: any other text that holds a $ is compared.
+            if ((T_STRING and ptype) != 0 && pval is String && R_CMD_KEY.matcher(pval).matches()) return@Modify
 
             val ctype = typify(cval)
             if (ptype != ctype && pval !== UNDEF) {
@@ -3430,7 +3431,8 @@ object Struct {
     /** Custom Injector used by validate(): handles meta-path syntax `<root>$=value` / `<root>$~spec`. */
     val _validatehandler: Injector =
         Injector { inj, value, ref, store ->
-            if (ref != null) {
+            // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+            if (inj.mode == M_VAL && ref != null && ref != inj.`val`) {
                 val m = R_META_PATH.matcher(ref)
                 if (m.matches()) {
                     val op = m.group(2)

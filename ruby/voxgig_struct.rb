@@ -1041,6 +1041,7 @@ module VoxgigStruct
 
   R_FULL_INJECT = /\A`(\$[A-Z]+|[^`]*)[0-9]*`\z/.freeze
   R_CHECKER_NAME = /\A\$[A-Z]+\z/.freeze
+  R_COMMAND_FULL = /\A`\$[A-Z]+[0-9]*`\z/.freeze
   R_PART_INJECT = /`([^`]*)`/.freeze
   R_META_PATH = /\A([^$]+)\$([=~])(.+)\z/.freeze
   R_DOUBLE_DOLLAR = /\$\$/.freeze
@@ -2753,7 +2754,10 @@ module VoxgigStruct
     return if !exact && cval.nil?
 
     ptype = typify(pval)
-    return if T_string.anybits?(ptype) && pval.is_a?(String) && pval.include?(S_DS)
+
+    # Skip only a whole command: any other text that holds a $ is compared.
+    # As bytes, since a regexp raises on text that is not valid UTF-8.
+    return if T_string.anybits?(ptype) && pval.is_a?(String) && R_COMMAND_FULL.match?(pval.b)
 
     ctype = typify(cval)
 
@@ -2812,7 +2816,10 @@ module VoxgigStruct
 
   def self._validatehandler(inj, val, ref, store)
     out = val
-    m = ref.is_a?(String) ? R_META_PATH.match(ref) : nil
+
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    isref = inj.mode == S_MVAL && ref != inj.val
+    m = isref && ref.is_a?(String) ? R_META_PATH.match(ref) : nil
 
     if m
       if m[2] == '='

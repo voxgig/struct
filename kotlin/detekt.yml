@@ -46,8 +46,8 @@ style:
   UseCheckOrError:
     active: false
   # The port (and its test harness) keeps a few helpers/constants that exist for
-  # parity with the canonical sources or for ad-hoc debugging (e.g. `R_CMD_KEY`,
-  # the `is*Case` test predicates).
+  # parity with the canonical sources or for ad-hoc debugging (e.g. `intish` in
+  # the tests).
   UnusedPrivateMember:
     active: false
   UnusedPrivateProperty:
