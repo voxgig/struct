@@ -173,6 +173,7 @@ class Struct
     private const R_TRANSFORM_NAME = '/`\$([A-Z]+)`/';
     private const R_INJECTION_FULL = '/^`(\$[A-Z]+|[^`]*)[0-9]*`$/';
     private const R_CHECKER_NAME = '/^\$[A-Z]+$/';
+    private const R_COMMAND_FULL = '/^`\$[A-Z]+[0-9]*`\z/';
     private const R_INTEGER_KEY = '/^(0|-?[1-9][0-9]*)\z/';
 
     // The integers Number() reads that is_numeric does not.
@@ -4206,8 +4207,8 @@ class Struct
 
         $ptype = self::typify($pval);
 
-        // Delete any special commands remaining.
-        if (0 < (self::T_string & $ptype) && str_contains($pval, self::S_DS)) {
+        // Skip only a whole command: any other text that holds a $ is compared.
+        if (0 < (self::T_string & $ptype) && 1 === preg_match(self::R_COMMAND_FULL, $pval)) {
             return;
         }
 

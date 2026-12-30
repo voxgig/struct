@@ -160,6 +160,7 @@ const R_DOUBLE_DOLLAR = /\$\$/g // Double dollar escape sequence.
 const R_TRANSFORM_NAME = /`\$([A-Z]+)`/g // Transform command names.
 const R_INJECTION_FULL = /^`(\$[A-Z]+|[^`]*)[0-9]*`$/ // Full string injection pattern.
 const R_CHECKER_NAME = /^\$[A-Z]+$/ // Validate checker name.
+const R_COMMAND_FULL = /^`\$[A-Z]+[0-9]*`$/ // Full string command name.
 const R_BT_ESCAPE = /\$BT/g // Backtick escape sequence.
 const R_DS_ESCAPE = /\$DS/g // Dollar sign escape sequence.
 const R_INJECTION_PARTIAL = /`([^`]+)`/g // Partial string injection pattern.
@@ -2355,8 +2356,8 @@ const _validation = (pval, key, parent, inj) => {
     return
   }
   const ptype = typify(pval)
-  // Delete any special commands remaining.
-  if (0 < (T_string & ptype) && pval.includes(S_DS)) {
+  // Skip only a whole command: any other text that holds a $ is compared.
+  if (0 < (T_string & ptype) && re_test(R_COMMAND_FULL, pval)) {
     return
   }
   const ctype = typify(cval)

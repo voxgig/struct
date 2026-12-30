@@ -132,6 +132,7 @@ var reMetaPath = regexp.MustCompile(`^([^$]+)\$([=~])(.+)$`)
 var reInjectionFull = regexp.MustCompile("^`(\\$[A-Z]+|[^`]*)[0-9]*`$")
 var reTransformName = regexp.MustCompile("`\\$([A-Z]+)`")
 var reCheckerName = regexp.MustCompile(`^\$[A-Z]+$`)
+var reCommandFull = regexp.MustCompile("^`\\$[A-Z]+[0-9]*`$")
 
 // Text that Number() reads as a number.
 var reDecimal = regexp.MustCompile(
@@ -4652,11 +4653,9 @@ func makeValidation(exact bool) Modify {
 		pval := val
 		ptype := Typify(pval)
 
-		// Delete any special commands remaining.
-		if 0 < (T_string&ptype) && pval != nil {
-			if strVal, ok := pval.(string); ok && strings.Contains(strVal, S_DS) {
-				return
-			}
+		// Skip only a whole command: any other text that holds a $ is compared.
+		if strVal, ok := pval.(string); ok && reCommandFull.MatchString(strVal) {
+			return
 		}
 
 		ctype := Typify(cval)

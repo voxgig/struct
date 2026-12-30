@@ -49,6 +49,7 @@ R_META_PATH = re.compile(r'^([^$]+)\$([=~])(.+)$')  # Meta path syntax.
 R_DOUBLE_DOLLAR = re.compile(r'\$\$')  # Double dollar escape sequence.
 R_INJECTION_FULL = re.compile(r'^`(\$[A-Z]+|[^`]*)[0-9]*`$')  # Full string injection pattern.
 R_CHECKER_NAME = re.compile(r'^\$[A-Z]+$')  # Validate checker name.
+R_COMMAND_FULL = re.compile(r'`\$[A-Z]+[0-9]*`')  # Full string command name, for fullmatch.
 R_LIST_KEY = re.compile(r'0|-?[1-9][0-9]*')  # Integer key as String(n) prints it, for fullmatch.
 
 # Text that Number() reads as a number, for fullmatch.
@@ -3274,7 +3275,8 @@ def _validation(pval, key, parent, inj):
 
     ptype = typify(pval)
 
-    if (T_string & ptype) > 0 and S_DS in str(pval):
+    # Skip only a whole command: any other text that holds a $ is compared.
+    if (T_string & ptype) > 0 and R_COMMAND_FULL.fullmatch(pval):
         return
 
     ctype = typify(cval)
