@@ -2606,7 +2606,8 @@ fn resolvePathOrCmd(allocator: Allocator, pathref: []const u8, store: JsonValue,
         (std.mem.indexOf(u8, pathref, "$~") != null or std.mem.indexOf(u8, pathref, "$=") != null))
     {
         const found = try getpathInj(allocator, JsonValue{ .string = pathref }, store, inj);
-        if (std.mem.indexOf(u8, pathref, "$=") != null) {
+        // A key has no slot to rewrite.
+        if (inj.mode == M_VAL and std.mem.indexOf(u8, pathref, "$=") != null) {
             const exact = try allocator.create(ListRef);
             exact.* = .{ .data = ListData.init(allocator) };
             try exact.append(JsonValue{ .string = S_BEXACT });

@@ -911,9 +911,11 @@ public func _validation(
 
 public func _validatehandler(_ inj: Injection, _ val: Value, _ ref: String, _ store: Value) -> Value
 {
+  // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  let isref = inj.mode == M_VAL && inj.val != .string(ref)
   let ns = ref as NSString
   let mr = NSRange(location: 0, length: ns.length)
-  if let m = R_META_PATH.firstMatch(in: ref, range: mr) {
+  if isref, let m = R_META_PATH.firstMatch(in: ref, range: mr) {
     let sym = ns.substring(with: m.range(at: 2))
     if sym == "=" {
       inj.setval(.list([.string(S_BEXACT), val]))

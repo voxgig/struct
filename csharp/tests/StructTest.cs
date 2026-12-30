@@ -1613,6 +1613,28 @@ public class StructTests
     }
 
     [Fact]
+    public void ValidateApplyPlainText()
+    {
+        foreach (string text in new[] { "a$~b", "a$=b" })
+        {
+            object? seen = null;
+            Func<object?, object?> fn = v =>
+            {
+                seen = v;
+                return "got " + v;
+            };
+            var spec = new Dictionary<string, object?>
+            {
+                ["d"] = new List<object?> { "`$APPLY`", fn, text },
+            };
+            var res = StructUtils.Validate(new Dictionary<string, object?>(), spec) as Dictionary<string, object?>;
+            Assert.Equal(text, seen);
+            Assert.NotNull(res);
+            Assert.Equal("got " + text, res["d"]);
+        }
+    }
+
+    [Fact]
     public void ValidateDirective()
     {
         var validateSpec = (_spec["validate"] as Dictionary<string,object?>)?["directive"] as Dictionary<string, object?>;

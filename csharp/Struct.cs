@@ -2804,6 +2804,8 @@ namespace Voxgig.Struct
             object? resolved = child2;
             if (child2 is string cs)
             {
+                // The injection still holds the command, and the handler reads the text from it.
+                inj.Val = cs;
                 resolved = _InjectStr(cs, store, inj.DParent, inj);
             }
 
@@ -4008,7 +4010,8 @@ namespace Voxgig.Struct
         // Inject handler for validation: intercepts meta-path syntax.
         private static readonly Injector _ValidateHandler = (inj, val, refStr, store) =>
         {
-            if (refStr == null)
+            // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+            if (refStr == null || inj.Mode != M_VAL || (inj.Val is string text && text == refStr))
             {
                 return _InjectHandler(inj, val, refStr, store);
             }
