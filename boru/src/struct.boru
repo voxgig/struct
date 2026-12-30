@@ -4357,8 +4357,15 @@ def vg-validation-box {"`$FN`": vg-validation/v}
 # The validate inject handler: meta paths get special treatment, everything
 # else defers to the standard inject handler.
 def vg-validatehandler fn [[inj:Any val:Any iref:Any store:Any] [Any] [
+  # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  def own (inj get "val")
+  def isref (
+    if ((iref is String) and ((inj get "mode") eq 4)) [
+      if (own is String) [(own eq iref) not] [true]
+    ] [false]
+  )
   def m (
-    if (iref is String) [(iref mini re "^([^$]+)\\$([=~])(.+)$" {})] [do {ok: false}]
+    if (isref eq true) [(iref mini re "^([^$]+)\\$([=~])(.+)$" {})] [do {ok: false}]
   )
   if ((m get "ok") eq true) [
     def g2 (((m get "fst") get "g") get 1)
