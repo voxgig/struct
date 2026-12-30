@@ -518,6 +518,7 @@ defmodule Voxgig.Struct do
   @r_meta_path ~r/^([^$]+)\$([=~])(.+)$/
   @r_transform_name ~r/`\$([A-Z]+)`/
   @r_checker_name ~r/^\$[A-Z]+$/
+  @r_command_full ~r/^`\$[A-Z]+[0-9]*`\z/
   # \z, not $: PCRE's $ also matches before a trailing newline.
   @r_list_key ~r/^(0|-?[1-9][0-9]*)\z/
   @r_decimal ~r/^(?<sign>[+-]?)(?=\.?[0-9])(?<whole>[0-9]*)(?:\.(?<part>[0-9]*))?(?:[eE](?<power>[+-]?[0-9]+))?\z/
@@ -3377,7 +3378,9 @@ defmodule Voxgig.Struct do
       else
         ptype = typify(pval)
 
-        if Bitwise.band(@t_string, ptype) > 0 and String.contains?(js_string(pval), @s_ds) do
+        # Skip only a whole command: any other text that holds a $ is compared.
+        if Bitwise.band(@t_string, ptype) > 0 and
+             Regex.match?(@r_command_full, js_string(pval)) do
           :ok
         else
           ctype = typify(cval)

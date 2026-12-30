@@ -2803,6 +2803,12 @@ isCheckerName :: String -> Bool
 isCheckerName ('$' : rest) = not (null rest) && all (\c -> c >= 'A' && c <= 'Z') rest
 isCheckerName _ = False
 
+-- | @R_COMMAND_FULL@: a checker name and any digits, in backticks, nothing else.
+isCommand :: String -> Bool
+isCommand ('`' : '$' : rest) = tl /= rest && dropWhile isDigit tl == "`"
+  where tl = dropWhile (\c -> c >= 'A' && c <= 'Z') rest
+isCommand _ = False
+
 -- | Report each checker the spec names that validate lacks, and each misplaced
 -- @$REST@. The arguments of @$EXACT@ are literals. The flag: the spec is a
 -- list's last item.
@@ -2874,7 +2880,8 @@ validation pval key parent inj = do
     when (not ((not exactB) && isNoval cval)) $ do
       let ptype = typify pval
       pjs <- jsString pval
-      when (not ((t_string .&. ptype) > 0 && '$' `elem` pjs)) $ do
+      -- Skip only a whole command: any other text that holds a $ is compared.
+      when (not ((t_string .&. ptype) > 0 && isCommand pjs)) $ do
         let ctype = typify cval
         path <- readIORef (iPath inj)
         if ptype /= ctype && not (isNoval pval) then do m <- invalidTypeMsg path (typename ptype) ctype cval "V0010"; pushErr inj m
