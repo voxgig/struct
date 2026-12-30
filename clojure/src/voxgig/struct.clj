@@ -110,6 +110,7 @@
 (def ^:private R-INJECT-PART (Pattern/compile "`([^`]*)`"))
 (def ^:private R-TRANSFORM-NAME (Pattern/compile "`\\$([A-Z]+)`"))
 (def ^:private R-CHECKER-NAME (Pattern/compile "^\\$[A-Z]+$"))
+(def ^:private R-COMMAND-FULL #"`\$[A-Z]+[0-9]*`")
 (def ^:private R-DECIMAL #"[+-]?(Infinity|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)")
 (def ^:private R-RADIX #"0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)")
 
@@ -2167,7 +2168,8 @@
           cval (getprop (ig inj :dparent) key)]
       (when-not (and (not exact) (nil? cval))
         (let [ptype (typify pval)]
-          (when-not (and (pos? (bit-and T_string ptype)) (.contains ^String (str pval) S-DS))
+          ;; Skip only a whole command: any other text that holds a $ is compared.
+          (when-not (and (pos? (bit-and T_string ptype)) (re-matches R-COMMAND-FULL pval))
             (let [ctype (typify cval)]
               (cond
                 (and (not= ptype ctype) (some? pval))

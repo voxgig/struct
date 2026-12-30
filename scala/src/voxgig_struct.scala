@@ -264,6 +264,7 @@ object struct {
   private val R_LIST_INDEX = java.util.regex.Pattern.compile("^(0|-?[1-9][0-9]*)$")
   private val R_DECIMAL = java.util.regex.Pattern.compile("[+-]?(Infinity|([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?)")
   private val R_RADIX = java.util.regex.Pattern.compile("0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)")
+  private val R_COMMAND_FULL = java.util.regex.Pattern.compile("`\\$[A-Z]+[0-9]*`")
 
   // A list key's index, or NaN: an integral number, or the string String(n)
   // prints for one, negative or not ("01", "+1", "1.0" and "-0" are not).
@@ -2366,7 +2367,8 @@ object struct {
       val exactB = exact match { case VBool(true) => true; case _ => false }
       if (!(!exactB && isNoval(cval))) {
         val ptype = typify(pval)
-        if (!((T_string & ptype) > 0 && jsString(pval).indexOf('$') >= 0)) {
+        // Skip only a whole command: any other text that holds a $ is compared.
+        if (!((T_string & ptype) > 0 && R_COMMAND_FULL.matcher(jsString(pval)).matches())) {
           val ctype = typify(cval)
           if (ptype != ctype && !isNoval(pval)) pushErr(inj, invalidTypeMsg(inj.path, typename(ptype), ctype, cval, "V0010"))
           else if (ismap(cval)) {
