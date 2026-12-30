@@ -2407,7 +2407,10 @@ object struct {
   }
 
   private def validateHandler(inj: Inj, v: Value, refstr: String, store: Value): Value = {
-    metaPathMatch(refstr) match {
+    // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    val plain = inj.ival match { case VStr(s) => s == refstr; case _ => false }
+    val found = if (inj.mode == M_VAL && !plain) metaPathMatch(refstr) else None
+    found match {
       case Some((_, g2, _)) =>
         if (g2 == "=") injSetval(inj, mkList(Seq(VStr(S_BEXACT), v))) else injSetval(inj, v)
         inj.keyi = -1; SKIP

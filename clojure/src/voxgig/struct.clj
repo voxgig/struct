@@ -2218,7 +2218,9 @@
                 :else (setprop parent key cval)))))))))
 
 (defn- _validatehandler [inj val ref store]
-  (let [m (when (string? ref) (re_find R-META-PATH ref))]
+  ;; Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  (let [isref (and (string? ref) (= (ig inj :mode) S-MVAL) (not= ref (ig inj :val)))
+        m (when isref (re_find R-META-PATH ref))]
     (if (some? m)
       (do
         (if (= (nth m 2) "=")

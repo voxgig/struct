@@ -2410,7 +2410,10 @@ and validation pval key parent inj =
   end
 
 and validate_handler inj v refstr store =
-  match meta_path_match refstr with
+  (* Only a value's reference in backticks leads to metadata: a plain text is its own ref. *)
+  let plain = (match inj.ival with Str s -> s = refstr | _ -> false) in
+  let found = if inj.mode = m_val && not plain then meta_path_match refstr else None in
+  match found with
   | Some (_, g2, _) ->
     (if g2 = "=" then ignore (inj_setval inj (lst [Str s_bexact; v])) else ignore (inj_setval inj v));
     inj.keyi <- -1; skip
