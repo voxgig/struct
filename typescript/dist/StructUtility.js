@@ -2929,7 +2929,8 @@ const _injecthandler = (inj, val, ref, store) => {
 };
 const _validatehandler = (inj, val, ref, store) => {
     let out = val;
-    const m = re_find(R_META_PATH, ref);
+    // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    const m = M_VAL === inj.mode && ref !== inj.val ? re_find(R_META_PATH, ref) : null;
     const ismetapath = null != m;
     if (ismetapath) {
         if ('=' === m[2]) {
@@ -2976,8 +2977,7 @@ function _injectstr(val, store, inj) {
             return NONE === found ? S_MT : S_string === typeof found ? found : JSON.stringify(found);
         };
         out = re_replace(R_INJECTION_PARTIAL, val, (m) => partial('', m[1]));
-        // Also call the inj handler on the entire string, providing the
-        // option for custom injection.
+        // Also call the inj handler on the entire string, for custom injection.
         if (null != inj && isfunc(inj.handler)) {
             inj.full = true;
             out = inj.handler(inj, out, val, store);

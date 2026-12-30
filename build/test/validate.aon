@@ -195,6 +195,37 @@ basic: {
       err: 'Expected field x23.a23 to be string, but found integer: 2.' }
     { in: { data: ['x','y','z'], spec: ['$','`$A','$A`'] }, out: ['x','y','z'] }
     { in: { data: 'z', spec: 'a$' }, out: 'z' }
+
+    # A plain text is no path into the metadata, whatever marks it holds.
+    { in: { data: {a24:'z'}, spec: {a24:'a$~b'} }, out: {a24:'z'} }
+    { in: { data: {a25:'z'}, spec: {a25:'a$=b'} }, out: {a25:'z'} }
+    { in: { data: {}, spec: {a26:'a$~b'} }, out: {a26:'a$~b'} }
+    { in: { data: {}, spec: {a27:'a$=b'} }, out: {a27:'a$=b'} }
+    { in: { data: {a28:'a$~b'}, spec: {a28:'a$~b'} }, out: {a28:'a$~b'} }
+    { in: { data: {a29:'a$=b'}, spec: {a29:'a$=b'} }, out: {a29:'a$=b'} }
+    { in: { data: {a30:1}, spec: {a30:'a$~b'} },
+      err: '/^[^|]*Expected field a30 to be string, but found integer: 1\\.[^|]*$/' }
+    { in: { data: {a31:1}, spec: {a31:'a$=b'} },
+      err: '/^[^|]*Expected field a31 to be string, but found integer: 1\\.[^|]*$/' }
+    { in: { data: 'z', spec: 'a$~b' }, out: 'z' }
+    { in: { data: 'z', spec: 'a$=b' }, out: 'z' }
+    { in: { data: 1, spec: 'a$~b' }, err: 'Expected string, but found integer: 1.' }
+    { in: { data: 1, spec: 'a$=b' }, err: 'Expected string, but found integer: 1.' }
+    { in: { data: ['x','y'], spec: ['d','a$~b'] }, out: ['x','y'] }
+    { in: { data: ['x','y'], spec: ['d','a$=b'] }, out: ['x','y'] }
+
+    # Nor is one that also holds a reference in backticks.
+    { in: { data: {a32:'A',b32:'z'}, spec: {a32:'d',b32:'x `a32` $~b'} }, out: {a32:'A',b32:'z'} }
+    { in: { data: {a33:'A',b33:'z'}, spec: {a33:'d',b33:'x `a33` $=b'} }, out: {a33:'A',b33:'z'} }
+    { in: { data: {a34:'A'}, spec: {a34:'d',b34:'x `a34` $~b'} }, out: {a34:'A',b34:'x A $~b'} }
+    { in: { data: {a35:'A'}, spec: {a35:'d',b35:'x `a35` $=b'} }, out: {a35:'A',b35:'x A $=b'} }
+
+    # Nor is a key.
+    { in: { data: {'a$~b':1}, spec: {'a$~b':'`$NUMBER`'} }, out: {'a$~b':1} }
+    { in: { data: {'a$=b':1}, spec: {'a$=b':'`$NUMBER`'} }, out: {'a$=b':1} }
+    { in: { data: {'a$~b':'x'}, spec: {'a$~b':'`$NUMBER`'} },
+      err: 'Expected field a$~b to be number, but found string: x.' }
+    { in: { data: {}, spec: {'a$=b':'d'} }, out: {'a$=b':'d'} }
   ]
 }
 
@@ -301,6 +332,20 @@ child: {
     { in: { data: {a62:[{c:'x'},{}]}, spec: {a62:['`$CHILD`',{c:'US$'}]} },
       out: {a62:[{c:'x'},{c:'US$'}]} }
     { in: { data: {a63:{c:'x',d:'y'}}, spec: {a63:{'`$CHILD`':'US$'}} }, out: {a63:{c:'x',d:'y'}} }
+
+    # A template, or a key of the data, can hold the marks of a metadata path.
+    { in: { data: {a64:['x','a$~b']}, spec: {a64:['`$CHILD`','a$~b']} }, out: {a64:['x','a$~b']} }
+    { in: { data: {a65:['x','a$=b']}, spec: {a65:['`$CHILD`','a$=b']} }, out: {a65:['x','a$=b']} }
+    { in: { data: {a66:['x',1]}, spec: {a66:['`$CHILD`','a$~b']} },
+      err: 'Expected field a66.1 to be string, but found integer: 1.' }
+    { in: { data: {a67:[{c:'x'},{}]}, spec: {a67:['`$CHILD`',{c:'a$~b'}]} },
+      out: {a67:[{c:'x'},{c:'a$~b'}]} }
+    { in: { data: {a68:{c:'x',d:1}}, spec: {a68:{'`$CHILD`':'a$~b'}} },
+      err: 'Expected field a68.d to be string, but found integer: 1.' }
+    { in: { data: {a69:{c:'x',d:1}}, spec: {a69:{'`$CHILD`':'a$=b'}} },
+      err: 'Expected field a69.d to be string, but found integer: 1.' }
+    { in: { data: {a70:{'a$~b':1}}, spec: {a70:{'`$CHILD`':'`$NUMBER`'}} }, out: {a70:{'a$~b':1}} }
+    { in: { data: {a71:{'a$=b':1}}, spec: {a71:{'`$CHILD`':'`$NUMBER`'}} }, out: {a71:{'a$=b':1}} }
   ]
 }
 
@@ -459,6 +504,30 @@ special: set: [
     err: 'Unexpected keys at field <root>: a25' }
   { in: { data: {}, spec: {a26:['`$REF`','missing']} }, out: {} }
   { in: { data: {a27:2}, spec: {a27:['`$REF`','a27']} }, err: 'Unexpected keys at field <root>: a27' }
+
+  # Only a reference in backticks is a path into the metadata, not the same text without them.
+  { in: { data: {x28:'z',y28:7}, spec: {x28:'q0$~x1',y28:'`q0$~x1`'}, inj:meta:q0:x1:5 },
+    out: {x28:'z',y28:7} }
+  { in: { data: {x29:'z',y29:5}, spec: {x29:'q0$=x1',y29:'`q0$=x1`'}, inj:meta:q0:x1:5 },
+    out: {x29:'z',y29:5} }
+  { in: { data: {x30:'z',y30:6}, spec: {x30:'q0$=x1',y30:'`q0$=x1`'}, inj:meta:q0:x1:5 },
+    err: '/^[^|]*Expected field y30 to be exactly equal to 5, but found integer: 6\\.[^|]*$/' }
+  { in: { data: {}, spec: {x31:'q0$~x1'}, inj:meta:q0:x1:5 }, out: {x31:'q0$~x1'} }
+
+  # The metadata can hold such a text itself.
+  { in: { data: {x32:'z'}, spec: {x32:'`q0$~x1`'}, inj:meta:q0:x1:'a$~b' }, out: {x32:'z'} }
+  { in: { data: {x33:'a$~b'}, spec: {x33:'`q0$=x1`'}, inj:meta:q0:x1:'a$~b' }, out: {x33:'a$~b'} }
+
+  { in: { data: 'a$~b', spec: 'a$~b', inj:meta:'`$EXACT`':true }, out: 'a$~b' }
+  { in: { data: 'z', spec: 'a$~b', inj:meta:'`$EXACT`':true }, err: 'Value z should equal a$~b.' }
+
+  # A key is never a path into the metadata, in backticks or not, in the spec or in the data.
+  { in: { data: {}, spec: {'`q0$~x1`':1}, inj:meta:q0:x1:'k34' }, out: {'`q0$~x1`':1} }
+  { in: { data: {}, spec: {'`q0$=x1`':1}, inj:meta:q0:x1:'k35' }, out: {'`q0$=x1`':1} }
+  { in: { data: {a36:{'`q0$~x1`':5}}, spec: {a36:{'`$CHILD`':1}}, inj:meta:q0:x1:'k36' },
+    out: {a36:{'`q0$~x1`':5}} }
+  { in: { data: {a37:{'`q0$=x1`':5}}, spec: {a37:{'`$CHILD`':1}}, inj:meta:q0:x1:'k37' },
+    out: {a37:{'`q0$=x1`':5}} }
 
 
 ]
@@ -1083,6 +1152,12 @@ rest: set: [
   { in: { data: {a:null}, spec: {'`$REST`':null} }, out: {a:null} }
   { in: { data: [], spec: ['`$ANY`',['`$REST`','`$INTEGER`']] }, out: [] }
   { in: { data: [x,1], spec: ['`$ANY`',['`$REST`','`$INTEGER`']] }, out: [x,1] }
+
+  # A key of the data, or a template, can hold the marks of a metadata path.
+  { in: { data: {a:1,'a$~b':2}, spec: {a:'`$NUMBER`','`$REST`':'`$NUMBER`'} }, out: {a:1,'a$~b':2} }
+  { in: { data: {a:1,'a$=b':2}, spec: {a:'`$NUMBER`','`$REST`':'`$NUMBER`'} }, out: {a:1,'a$=b':2} }
+  { in: { data: [1,x,y], spec: ['`$NUMBER`',['`$REST`','a$~b']] }, out: [1,x,y] }
+  { in: { data: [1,x,y], spec: ['`$NUMBER`',['`$REST`','a$=b']] }, out: [1,x,y] }
 ]
 
 

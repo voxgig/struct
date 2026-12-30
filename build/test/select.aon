@@ -51,6 +51,17 @@ basic: {
     { in: { query: {v:{w:['a$',1]}}, obj: [{v:{w:['a',1]}}, {v:{w:['a$',1]}}] },
       out: [{v:{w:['a$',1]},'$KEY':1}] }
     { in: { query: 'a$', obj: ['a','a$','$a'] }, out: ['a$'] }
+
+    # A text or a key can hold the marks of a path into the metadata.
+    { in: { query: {v:'a$~b'}, obj: [{v:'a$~b'},{v:'x'}] }, out: [{v:'a$~b','$KEY':0}] }
+    { in: { query: {v:'a$=b'}, obj: [{v:'a$=b'},{v:'x'}] }, out: [{v:'a$=b','$KEY':0}] }
+    { in: { query: {v:'a$~b'}, obj: [{v:'x'}] }, out: [] }
+    { in: { query: {v:['a$~b',1]}, obj: [{v:['a$~b',1]},{v:['x',1]}] },
+      out: [{v:['a$~b',1],'$KEY':0}] }
+    { in: { query: 'a$~b', obj: ['a$~b','x'] }, out: ['a$~b'] }
+    { in: { query: 'a$=b', obj: ['a$=b','x'] }, out: ['a$=b'] }
+    { in: { query: {'a$~b':1}, obj: [{'a$~b':1},{x:1}] }, out: [{'a$~b':1,'$KEY':0}] }
+    { in: { query: {'a$=b':1}, obj: [{'a$=b':1},{x:1}] }, out: [{'a$=b':1,'$KEY':0}] }
   ]
 }
 
@@ -573,6 +584,13 @@ operators: {
       out: [{v:'a','$KEY':1}] }
     { in: { query: {'`$OR`':[{v:'a$'},{v:'$b'}]}, obj: [{v:'a$'},{v:'b'},{v:'$b'}] },
       out: [{v:'a$','$KEY':0},{v:'$b','$KEY':2}] }
+
+    { in: { query: {v:{'`$NOT`':'a$~b'}}, obj: [{v:'a$~b'},{v:'x'}] }, out: [{v:'x','$KEY':1}] }
+    { in: { query: {v:{'`$NOT`':'a$=b'}}, obj: [{v:'a$=b'},{v:'x'}] }, out: [{v:'x','$KEY':1}] }
+    { in: { query: {v:{'`$OR`':['a$~b','x']}}, obj: [{v:'a$~b'},{v:'x'},{v:'y'}] },
+      out: [{v:'a$~b','$KEY':0},{v:'x','$KEY':1}] }
+    { in: { query: {'`$AND`':[{v:'a$~b'}]}, obj: [{v:'a$~b'},{v:'x'}] },
+      out: [{v:'a$~b','$KEY':0}] }
 
   ]
 }
