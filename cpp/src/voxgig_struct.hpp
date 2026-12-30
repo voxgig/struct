@@ -4682,7 +4682,9 @@ inline void _validation(const Value& pval, const Value& key, const Value& parent
 
 inline Value _validatehandler(Injection& inj, const Value& val, const std::string& ref,
                               const Value& store) {
-  if (!ref.empty()) {
+  // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+  bool plain = inj.val.is_string() && inj.val.as_string() == ref;
+  if (inj.mode == M_VAL && !plain && !ref.empty()) {
     std::smatch m;
     if (std::regex_match(ref, m, R_META_PATH())) {
       std::string op = m[2].str();

@@ -2812,7 +2812,9 @@ static voxgig_value* voxgig_validatehandler(voxgig_injection* inj, voxgig_value*
                                             const char* ref, voxgig_value* store, void* ud) {
   (void)store;
   (void)ud;
-  if (ref) {
+  /* Only a value's reference in backticks leads to metadata: a plain text is its own ref. */
+  bool plain = voxgig_is_string(inj->val) && ref && strcmp(ref, voxgig_as_string(inj->val)) == 0;
+  if (ref && inj->mode == VOXGIG_M_VAL && !plain) {
     const char* dol = strchr(ref, '$');
     if (dol && dol != ref && (dol[1] == '=' || dol[1] == '~') && dol[2] != '\0') {
       char sep = dol[1];

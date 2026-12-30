@@ -3116,7 +3116,13 @@ fn validation_modify(pval: &Value, key: &Value, parent: &Value, inj: &Inj, _stor
 
 /// `_validatehandler` — `getpath`/`_injectstr` handler installed by `validate`.
 fn validatehandler(inj: &Inj, val: &Value, r: &str, store: &Value) -> Value {
-    if let Some(caps) = R_META_PATH.captures(r) {
+    // Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    let isref = {
+        let b = inj.borrow();
+        b.mode == M_VAL && !matches!(&b.val, Value::Str(s) if s == r)
+    };
+    let caps = if isref { R_META_PATH.captures(r) } else { None };
+    if let Some(caps) = caps {
         if &caps[2] == "=" {
             Injection::setval(
                 inj,
