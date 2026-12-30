@@ -57,6 +57,22 @@ for my $row (
     is( Voxgig::Struct::pathify( [ 'a', $num ] ), "a.$key", "the path a.$key" );
 }
 
+# A scalar that a program used both ways: a text stays one unless it is a number's own text.
+for my $text ( '007', '01234', '1.50', '1e3', ' 7', '+5', '.5', '12', '0.5', '-3', '1e+21' ) {
+    my $used = "$text";
+    my $sum  = $used + 1;
+    my $kept = $text =~ /^(?:12|0\.5|-3|1e\+21)$/ ? $text : qq("$text");
+    is( Voxgig::Struct::jsonify( { 'a' => $used }, { indent => 0 } ), qq({"a":$kept}), "'$text' used as a number" );
+    is( Voxgig::Struct::typename( Voxgig::Struct::typify($used) ), $kept eq $text ? ( $text =~ /\./ ? 'decimal' : 'integer' ) : 'string',
+        "the type of '$text' used as a number" );
+}
+for my $num ( 7, 1234567.89, 0.1 + 0.2, 1e21, -0.5 ) {
+    my $kept = Voxgig::Struct::jsonify($num);
+    my $used = $num;
+    my $text = "a $used";
+    is( Voxgig::Struct::jsonify($used), $kept, "$kept used as a text" );
+}
+
 my $ids = [ 9007199254740992, 9007199254740993, 5, 5.0, $inf, -$inf ];
 is( join( ' ', @{ Voxgig::Struct::expand( Voxgig::Struct::condense($ids) ) } ), join( ' ', @$ids ),
     'condense keeps two numbers that differ by one apart' );
