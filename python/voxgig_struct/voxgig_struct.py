@@ -771,17 +771,18 @@ def join(arr, sep=UNDEF, url=UNDEF):
         if sepre is not UNDEF and sepre != S_MT:
             if url and idx == 0:
                 s = re.sub(sepre + '+$', S_MT, s)
-                result.append(s)
-                continue
-            if idx > 0:
-                s = re.sub('^' + sepre + '+', S_MT, s)
-            if idx < sarr - 1 or not url:
-                s = re.sub(sepre + '+$', S_MT, s)
-            # A match uses up the character after its run, which hides a run right
-            # behind that character, so the pattern runs twice.
-            runre = re.compile('([^' + sepre + ']' + sepre + ')' + sepre + '+([^' + sepre + '])')
-            s = runre.sub(r'\1\2', s)
-            s = runre.sub(r'\1\2', s)
+            else:
+                if idx > 0:
+                    s = re.sub('^' + sepre + '+', S_MT, s)
+                if idx < sarr - 1 or not url:
+                    s = re.sub(sepre + '+$', S_MT, s)
+                # A match uses up the character after its run, which hides a run right
+                # behind that character, so the pattern runs twice.
+                runre = re.compile(
+                    '([^' + sepre + ']' + sepre + ')' + sepre + '+([^' + sepre + '])'
+                )
+                s = runre.sub(r'\1\2', s)
+                s = runre.sub(r'\1\2', s)
 
         if s != S_MT:
             result.append(s)

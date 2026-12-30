@@ -629,6 +629,10 @@ join: {
     { in: { val: [null,'http://h/','/a'], sep:'/', url: true } out: 'http://h/a' }
     { in: { val: ['','//a//b','/c'], sep:'/' } out: '//a/b/c' }
 
+    # A first part that is all separators leaves no empty part behind.
+    { in: { val: ['/','a'], sep:'/', url: true } out: 'a' }
+    { in: { val: ['','/','a'], sep:'/', url: true } out: 'a' }
+
     # It still counts as a part, so with one a URL loses the run that closes it.
     { in: { val: ['http://h','a/',''], sep:'/', url: true } out: 'http://h/a' }
     { in: { val: ['http://h','','a/'], sep:'/', url: true } out: 'http://h/a' }
