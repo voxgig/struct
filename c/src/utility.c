@@ -1386,10 +1386,9 @@ char* voxgig_join_v(voxgig_value* arr, voxgig_value* sep, voxgig_value* url) {
   char* result = NULL;
   size_t rlen = 0, rcap = 0;
   bool first = true;
-  for (size_t k = 0; k < nkeep; k++) {
-    size_t i = keepi[k];
-    const char* sin = voxgig_as_string(l->items[i]);
-    size_t inlen = voxgig_string_len(l->items[i]);
+  for (size_t i = 0; i < nkeep; i++) {
+    const char* sin = voxgig_as_string(l->items[keepi[i]]);
+    size_t inlen = voxgig_string_len(l->items[keepi[i]]);
     char* s = xstrndup_s(sin, inlen);
     /* Apply sep-trimming rules. */
     if (seplen == 1) {

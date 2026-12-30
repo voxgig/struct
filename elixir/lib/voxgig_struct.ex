@@ -1298,28 +1298,25 @@ defmodule Voxgig.Struct do
 
       out =
         items
+        |> Enum.filter(&(is_binary(&1) and &1 != @s_mt))
         |> Enum.with_index()
         |> Enum.reduce([], fn {s0, idx}, acc ->
-          if is_binary(s0) and s0 != @s_mt do
-            s =
-              if single do
-                cond do
-                  is_url and idx == 0 ->
-                    strip_trailing(s0, sc)
+          s =
+            if single do
+              cond do
+                is_url and idx == 0 ->
+                  strip_trailing(s0, sc)
 
-                  true ->
-                    x = if idx > 0, do: strip_leading(s0, sc), else: s0
-                    x = if idx < sarr - 1 or not is_url, do: strip_trailing(x, sc), else: x
-                    collapse(x, sc)
-                end
-              else
-                s0
+                true ->
+                  x = if idx > 0, do: strip_leading(s0, sc), else: s0
+                  x = if idx < sarr - 1 or not is_url, do: strip_trailing(x, sc), else: x
+                  collapse(x, sc)
               end
+            else
+              s0
+            end
 
-            if s != @s_mt, do: acc ++ [s], else: acc
-          else
-            acc
-          end
+          if s != @s_mt, do: acc ++ [s], else: acc
         end)
 
       Enum.join(out, sepdef)

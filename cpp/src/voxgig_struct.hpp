@@ -744,7 +744,7 @@ inline std::string join(const Value& arr, const std::string& sep = ",", bool url
       continue;
     parts.push_back(v.as_string());
   }
-  size_t sarr = parts.size();
+  size_t sarr = src->size();
   std::string sepre = sep.size() == 1 ? std::regex_replace(sep, R_ESCAPE_REGEXP(), "\\$&") : "";
 
   std::vector<std::string> cleaned;

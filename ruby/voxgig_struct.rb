@@ -554,7 +554,7 @@ module VoxgigStruct
           next s
         end
         s = s.sub(/^#{sepre}+/, '') if i.positive?
-        s = s.sub(/#{sepre}+$/, '') if i < parts.length - 1 || !url
+        s = s.sub(/#{sepre}+$/, '') if i < arr.length - 1 || !url
         # A match uses up the character after its run, which hides a run right
         # behind that character, so the pattern runs twice.
         runre = /([^#{sepre}]#{sepre})#{sepre}+([^#{sepre}])/

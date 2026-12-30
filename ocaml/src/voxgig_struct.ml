@@ -706,21 +706,19 @@ and join ?(sep = Noval) ?(url = false) arr =
       done;
       Buffer.contents b in
     let out = ref [] in
-    List.iteri (fun idx s0 ->
-        match s0 with
-        | Str s when s <> s_mt ->
-          let s =
-            if single then begin
-              if url && idx = 0 then strip_trailing s
-              else begin
-                let s = if idx > 0 then strip_leading s else s in
-                let s = if idx < sarr - 1 || not url then strip_trailing s else s in
-                collapse s
-              end
-            end else s
-          in
-          if s <> s_mt then out := s :: !out
-        | _ -> ()) items_;
+    let filtered = List.filter_map (function Str s when s <> s_mt -> Some s | _ -> None) items_ in
+    List.iteri (fun idx s ->
+        let s =
+          if single then begin
+            if url && idx = 0 then strip_trailing s
+            else begin
+              let s = if idx > 0 then strip_leading s else s in
+              let s = if idx < sarr - 1 || not url then strip_trailing s else s in
+              collapse s
+            end
+          end else s
+        in
+        if s <> s_mt then out := s :: !out) filtered;
     String.concat sepdef (List.rev !out)
   end
 

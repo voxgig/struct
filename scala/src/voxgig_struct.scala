@@ -672,18 +672,16 @@ object struct {
         b.toString
       }
       val out = ArrayBuffer.empty[String]
-      itemsL.zipWithIndex.foreach {
-        case (VStr(s0), idx) if s0 != S_MT =>
-          val s = if (single) {
-            if (url && idx == 0) stripTrailing(s0)
-            else {
-              var x = if (idx > 0) stripLeading(s0) else s0
-              x = if (idx < sarr - 1 || !url) stripTrailing(x) else x
-              collapse(x)
-            }
-          } else s0
-          if (s != S_MT) out.append(s)
-        case _ =>
+      itemsL.collect { case VStr(s0) if s0 != S_MT => s0 }.zipWithIndex.foreach { case (s0, idx) =>
+        val s = if (single) {
+          if (url && idx == 0) stripTrailing(s0)
+          else {
+            var x = if (idx > 0) stripLeading(s0) else s0
+            x = if (idx < sarr - 1 || !url) stripTrailing(x) else x
+            collapse(x)
+          }
+        } else s0
+        if (s != S_MT) out.append(s)
       }
       out.mkString(sepdef)
     }
