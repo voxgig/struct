@@ -4740,9 +4740,10 @@ end
 _validatehandler = function(inj, val, ref, store)
   local out
 
-  -- Check for meta path syntax: field$=value or field$~value
-  local m = ref:match("^([^$]+)%$([=~])(.+)$")
-  local ismetapath = m ~= nil
+  -- Meta path syntax: field$=value or field$~value. Only a value's reference in
+  -- backticks leads to metadata: a plain text is its own ref.
+  local isref = M_VAL == inj.mode and ref ~= inj.val
+  local ismetapath = isref and nil ~= ref:match("^([^$]+)%$([=~])(.+)$")
 
   if ismetapath then
     local eq = ref:match("^[^$]+%$(.)") -- '=' or '~'

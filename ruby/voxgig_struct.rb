@@ -2816,7 +2816,10 @@ module VoxgigStruct
 
   def self._validatehandler(inj, val, ref, store)
     out = val
-    m = ref.is_a?(String) ? R_META_PATH.match(ref) : nil
+
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    isref = inj.mode == S_MVAL && ref != inj.val
+    m = isref && ref.is_a?(String) ? R_META_PATH.match(ref) : nil
 
     if m
       if m[2] == '='

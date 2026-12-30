@@ -3632,7 +3632,10 @@ sub _validation {
 
 sub _validatehandler {
     my ($inj, $val, $ref, $store) = @_;
-    if (defined $ref && !ref($ref) && $ref =~ $R_META_PATH) {
+
+    # Only a value's reference in backticks leads to metadata: a plain text is its own ref.
+    my $isref = $inj->{mode} == M_VAL && defined $ref && !ref($ref) && $ref ne ($inj->{val} // '');
+    if ($isref && $ref =~ $R_META_PATH) {
         my ($name, $sym, $rest) = ($1, $2, $3);
         if ($sym eq '=') {
             _inj_setval($inj, [S_BEXACT, $val]);
