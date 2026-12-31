@@ -4731,38 +4731,19 @@ fn cmdRef(allocator: Allocator, inj: *Injection, store: JsonValue) !JsonValue {
 // ============================================================================
 
 fn cmdApply(allocator: Allocator, inj: *Injection) !JsonValue {
-    const ijname = "APPLY";
+    if (!try checkPlacement(allocator, M_VAL, "APPLY", T_list, inj)) return .null;
 
-    if (inj.mode == M_KEYPRE) {
-        const msg = try std.fmt.allocPrint(allocator, "${s}: invalid placement as key, expected: value.", .{ijname});
-        try inj.errs.append(msg);
-        return .null;
-    }
+    // No function of this port takes a value, so every argument is an error.
+    const given = inj.parent.array.data.items;
+    const arg: JsonValue = if (1 < given.len) given[1] else .null;
+    const arg_str = try stringify(allocator, arg, 22);
+    const msg = try std.fmt.allocPrint(allocator, "$APPLY: invalid argument: {s} ({s} at position 1) is not of type: function.", .{ arg_str, typename(typify(arg)) });
+    try inj.errs.append(msg);
 
-    if (inj.mode == M_VAL) {
-        // Check parent type — must be list.
-        if (inj.parent != .array) {
-            const msg = try std.fmt.allocPrint(allocator, "${s}: invalid placement in parent map, expected: list.", .{ijname});
-            try inj.errs.append(msg);
-            return .null;
-        }
-
-        // Check arguments.
-        if (inj.parent.array.data.items.len >= 2) {
-            const arg = inj.parent.array.data.items[1];
-            // In Zig JSON, functions don't exist, so any non-function argument is an error.
-            const arg_type = typify(arg);
-            const arg_type_name = typename(arg_type);
-            const arg_str = try stringify(allocator, arg, 22);
-            const msg = try std.fmt.allocPrint(allocator, "${s}: invalid argument: {s} ({s} at position 1) is not of type: function.", .{ ijname, arg_str, arg_type_name });
-            try inj.errs.append(msg);
-        }
-
-        // Delete from target.
-        const tkey = if (inj.path.len >= 2) inj.path[inj.path.len - 2] else S_DTOP;
-        const target = if (inj.nodes.len >= 2) inj.nodes[inj.nodes.len - 2] else .null;
-        if (target != .null) _ = delprop(allocator, target, JsonValue{ .string = tkey }) catch {};
-    }
+    // Delete from target.
+    const tkey = if (inj.path.len >= 2) inj.path[inj.path.len - 2] else S_DTOP;
+    const target = if (inj.nodes.len >= 2) inj.nodes[inj.nodes.len - 2] else .null;
+    if (target != .null) _ = delprop(allocator, target, JsonValue{ .string = tkey }) catch {};
 
     return .null;
 }
