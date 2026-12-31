@@ -2362,10 +2362,51 @@ partial def transformDelete : InjectorFn := fun inj _v _ref _store => do
   injSetval inj .noval
   pure .noval
 
-partial def transformCopy : InjectorFn := fun inj _v _ref _store => do
+partial def checkPlacement (modes : Nat) (ijname : String) (parenttypes : Nat)
+    (inj : InjId) : SIO Bool := do
   let d ← getInj inj
-  if d.mode == M_KEYPRE || d.mode == M_KEYPOST then pure d.key
+  let modenum := d.mode
+  if (modes &&& modenum) == 0 then do
+    let allowed := [M_KEYPRE, M_KEYPOST, M_VAL].filter (fun m => (modes &&& m) != 0)
+    let placements := String.intercalate ","
+      (allowed.map (fun m => if m == M_VAL then "value" else "key"))
+    let cur := if modenum == M_VAL then "value" else "key"
+    pushErr inj ("$" ++ ijname ++ ": invalid placement as " ++ cur
+      ++ ", expected: " ++ placements ++ ".")
+    pure false
+  else if !(← isempty (vInt parenttypes)) then do
+    let ptype := typify d.parent
+    if (parenttypes &&& ptype) == 0 then do
+      pushErr inj ("$" ++ ijname ++ ": invalid placement in parent "
+        ++ typename (ptype : Int) ++ ", expected: " ++ typename (parenttypes : Int) ++ ".")
+      pure false
+    else pure true
+  else pure true
+
+partial def injectorArgs (argtypes : List Nat) (args : Value) : SIO (List Value) := do
+  let numargs := argtypes.length
+  let foundRef ← IO.mkRef (Array.replicate (1 + numargs) Value.noval)
+  let mut argi : Nat := 0
+  let mut stop := false
+  for at_ in argtypes do
+    if !stop then
+      let arg ← lookupRaw args (vInt (argi : Int))
+      let argtype := typify arg
+      if (at_ &&& argtype) == 0 then do
+        let msg := "invalid argument: " ++ (← stringify arg (maxlen := .num 22.0))
+          ++ " (" ++ typename (argtype : Int) ++ " at position " ++ toString (1 + argi)
+          ++ ") is not of type: " ++ typename (at_ : Int) ++ "."
+        foundRef.modify (fun a => a.set! 0 (Value.str msg))
+        stop := true
+      else
+        foundRef.modify (fun a => a.set! (1 + argi) arg)
+    argi := argi + 1
+  pure (← foundRef.get).toList
+
+partial def transformCopy : InjectorFn := fun inj _v _ref _store => do
+  if !(← checkPlacement M_VAL "COPY" T_ANY inj) then pure .noval
   else do
+    let d ← getInj inj
     let out ← lookupRaw d.dparent d.key
     injSetval inj out
     pure out
@@ -2404,96 +2445,102 @@ partial def transformMerge : InjectorFn := fun inj _v _ref _store => do
   else pure .noval
 
 partial def transformEach : InjectorFn := fun inj _v _ref store => do
-  let d0 ← getInj inj
-  if islist d0.keys then
-    let _ ← slice d0.keys (start := .num 0.0) (stop := .num 1.0) (mutate := true)
-  if d0.mode != M_VAL then pure .noval
+  if !(← checkPlacement M_VAL "EACH" T_LIST inj) then pure .noval
   else do
+    let d0 ← getInj inj
+    if islist d0.keys then
+      let _ ← slice d0.keys (start := .num 0.0) (stop := .num 1.0) (mutate := true)
     let d ← getInj inj
-    let parent := d.parent
-    let psize ← size parent
-    let srcpath ← if psize > 1 then getelem parent (.num 1.0) else pure .noval
-    let childTm ← if psize > 2 then clone (← getelem parent (.num 2.0)) else pure .noval
-    let srcstore ← getprop store d.base store
-    let src ← getpath srcstore srcpath (.iinj inj)
-    let tkey ← getelem d.path (.num (-2.0))
-    let nodes := d.nodes
-    let target ← do
-      let t ← getelem nodes (.num (-2.0))
-      if isNullish t then getelem nodes (.num (-1.0)) else pure t
-    let rvalRef ← IO.mkRef (← emptyList)
-    if isnode src then do
-      let mut tval : Array Value := #[]
-      match src with
-      | .list r =>
-        for _ in (← listItems r) do
-          tval := tval.push (← clone childTm)
-      | .map m =>
-        for (k, _) in (← mapEntries m) do
-          let cc ← clone childTm
-          if ismap cc then
-            let _ ← setprop cc (.str S_BANNO) (← newMap #[(S_KEY, .str k)])
-          tval := tval.push cc
-      | _ => pure ()
-      let tvalv ← newList tval
-      let tcurrent ← match src with
-        | .map m => do newList ((← mapEntries m).map (·.2))
-        | .list r => do newList (← listItems r)
-        | _ => pure src
-      if tval.size > 0 then do
-        let path := d.path
-        let ckey ← getelem path (.num (-2.0))
-        let plist ← listItemsOf path
-        let tpath ← newList (if plist.isEmpty then #[] else plist.extract 0 (plist.size - 1))
-        let mut dpathArr : Array Value := #[.str S_DTOP]
-        match srcpath with
-        | .str sp =>
-          if sp != S_MT then
-            for p in sp.splitOn "." do
-              if p != S_MT then dpathArr := dpathArr.push (.str p)
+    let args ← slice d.parent (start := .num 1.0)
+    let res ← injectorArgs [T_STRING, T_ANY] args
+    let err := res.getD 0 .noval
+    let srcpath := res.getD 1 .noval
+    let childTm := res.getD 2 .noval
+    if !(isNoval err) then do
+      pushErr inj ("$EACH: " ++ (← jsString err))
+      pure .noval
+    else do
+      let srcstore ← getprop store d.base store
+      let src ← getpath srcstore srcpath (.iinj inj)
+      let tkey ← getelem d.path (.num (-2.0))
+      let nodes := d.nodes
+      let target ← do
+        let t ← getelem nodes (.num (-2.0))
+        if isNullish t then getelem nodes (.num (-1.0)) else pure t
+      let rvalRef ← IO.mkRef (← emptyList)
+      if isnode src then do
+        let mut tval : Array Value := #[]
+        match src with
+        | .list r =>
+          for _ in (← listItems r) do
+            tval := tval.push (← clone childTm)
+        | .map m =>
+          for (k, _) in (← mapEntries m) do
+            let cc ← clone childTm
+            if ismap cc then
+              let _ ← setprop cc (.str S_BANNO) (← newMap #[(S_KEY, .str k)])
+            tval := tval.push cc
         | _ => pure ()
-        let ckstr ← jsString ckey
-        if !(isNoval ckey) then dpathArr := dpathArr.push (.str ("$:" ++ ckstr))
-        let tcurRef ← IO.mkRef (← newMap #[(ckstr, tcurrent)])
-        if (← size tpath) > 1 then do
-          let pkey ← getelem path (.num (-3.0)) (.str S_DTOP)
-          let pkstr ← jsString pkey
-          dpathArr := dpathArr.push (.str ("$:" ++ pkstr))
-          tcurRef.set (← newMap #[(pkstr, ← tcurRef.get)])
-        let keys0 ← if !(isNoval ckey) then newList #[ckey] else emptyList
-        let tinj ← makeChildInj inj 0 keys0
-        let nlist ← listItemsOf nodes
-        let tnodes ← newList (if nlist.isEmpty then #[] else nlist.extract 0 (nlist.size - 1))
-        modInj tinj (fun dd => { dd with path := tpath, nodes := tnodes })
-        let tparent ← do
-          if (← size tnodes) > 0 then getelem tnodes (.num (-1.0)) else pure .noval
-        modInj tinj (fun dd => { dd with parent := tparent })
-        if !(isNoval ckey) && !(isNoval tparent) then
-          let _ ← setprop tparent ckey tvalv
-        let dpathV ← newList dpathArr
-        let tcur ← tcurRef.get
-        modInj tinj (fun dd => { dd with
-          ival := tvalv, dpath := dpathV, dparent := tcur })
-        let _ ← inject tvalv store (.iinj tinj)
-        rvalRef.set (← getInj tinj).ival
-      else pure ()
-    let rval ← rvalRef.get
-    let _ ← setprop target tkey rval
-    if islist rval && (← size rval) > 0 then getelem rval (.num 0.0) else pure .noval
+        let tvalv ← newList tval
+        let tcurrent ← match src with
+          | .map m => do newList ((← mapEntries m).map (·.2))
+          | .list r => do newList (← listItems r)
+          | _ => pure src
+        if tval.size > 0 then do
+          let path := d.path
+          let ckey ← getelem path (.num (-2.0))
+          let plist ← listItemsOf path
+          let tpath ← newList (if plist.isEmpty then #[] else plist.extract 0 (plist.size - 1))
+          let mut dpathArr : Array Value := #[.str S_DTOP]
+          match srcpath with
+          | .str sp =>
+            if sp != S_MT then
+              for p in sp.splitOn "." do
+                if p != S_MT then dpathArr := dpathArr.push (.str p)
+          | _ => pure ()
+          let ckstr ← jsString ckey
+          if !(isNoval ckey) then dpathArr := dpathArr.push (.str ("$:" ++ ckstr))
+          let tcurRef ← IO.mkRef (← newMap #[(ckstr, tcurrent)])
+          if (← size tpath) > 1 then do
+            let pkey ← getelem path (.num (-3.0)) (.str S_DTOP)
+            let pkstr ← jsString pkey
+            dpathArr := dpathArr.push (.str ("$:" ++ pkstr))
+            tcurRef.set (← newMap #[(pkstr, ← tcurRef.get)])
+          let keys0 ← if !(isNoval ckey) then newList #[ckey] else emptyList
+          let tinj ← makeChildInj inj 0 keys0
+          let nlist ← listItemsOf nodes
+          let tnodes ← newList (if nlist.isEmpty then #[] else nlist.extract 0 (nlist.size - 1))
+          modInj tinj (fun dd => { dd with path := tpath, nodes := tnodes })
+          let tparent ← do
+            if (← size tnodes) > 0 then getelem tnodes (.num (-1.0)) else pure .noval
+          modInj tinj (fun dd => { dd with parent := tparent })
+          if !(isNoval ckey) && !(isNoval tparent) then
+            let _ ← setprop tparent ckey tvalv
+          let dpathV ← newList dpathArr
+          let tcur ← tcurRef.get
+          modInj tinj (fun dd => { dd with
+            ival := tvalv, dpath := dpathV, dparent := tcur })
+          let _ ← inject tvalv store (.iinj tinj)
+          rvalRef.set (← getInj tinj).ival
+        else pure ()
+      let rval ← rvalRef.get
+      let _ ← setprop target tkey rval
+      if islist rval && (← size rval) > 0 then getelem rval (.num 0.0) else pure .noval
 
 partial def transformPack : InjectorFn := fun inj _v _ref store => do
-  let d ← getInj inj
-  if d.mode != M_KEYPRE || !(match d.key with | .str _ => true | _ => false) then
-    pure .noval
+  if !(← checkPlacement M_KEYPRE "PACK" T_MAP inj) then pure .noval
   else do
-    let parent := d.parent
+    let d ← getInj inj
     let path := d.path
     let nodes := d.nodes
-    let argsVal ← getprop parent d.key
-    if !(islist argsVal) || (← size argsVal) < 2 then pure .noval
+    let res ← injectorArgs [T_STRING, T_ANY] (← getprop d.parent d.key)
+    let err := res.getD 0 .noval
+    let srcpath := res.getD 1 .noval
+    let origchildspec := res.getD 2 .noval
+    if !(isNoval err) then do
+      pushErr inj ("$PACK: " ++ (← jsString err))
+      pure .noval
     else do
-      let srcpath ← getelem argsVal (.num 0.0)
-      let origchildspec ← getelem argsVal (.num 1.0)
       let tkey ← getelem path (.num (-2.0))
       let pathsize ← size path
       let target ← do
@@ -2659,47 +2706,6 @@ partial def formatterTbl : List (String × (Value → Value → SIO Value)) := [
       pure (.str (← join parts (sep := .str S_MT)))
     else pure v)]
 
-partial def checkPlacement (modes : Nat) (ijname : String) (parenttypes : Nat)
-    (inj : InjId) : SIO Bool := do
-  let d ← getInj inj
-  let modenum := d.mode
-  if (modes &&& modenum) == 0 then do
-    let allowed := [M_KEYPRE, M_KEYPOST, M_VAL].filter (fun m => (modes &&& m) != 0)
-    let placements := String.intercalate ","
-      (allowed.map (fun m => if m == M_VAL then "value" else "key"))
-    let cur := if modenum == M_VAL then "value" else "key"
-    pushErr inj ("$" ++ ijname ++ ": invalid placement as " ++ cur
-      ++ ", expected: " ++ placements ++ ".")
-    pure false
-  else if !(← isempty (vInt parenttypes)) then do
-    let ptype := typify d.parent
-    if (parenttypes &&& ptype) == 0 then do
-      pushErr inj ("$" ++ ijname ++ ": invalid placement in parent "
-        ++ typename (ptype : Int) ++ ", expected: " ++ typename (parenttypes : Int) ++ ".")
-      pure false
-    else pure true
-  else pure true
-
-partial def injectorArgs (argtypes : List Nat) (args : Value) : SIO (List Value) := do
-  let numargs := argtypes.length
-  let foundRef ← IO.mkRef (Array.replicate (1 + numargs) Value.noval)
-  let mut argi : Nat := 0
-  let mut stop := false
-  for at_ in argtypes do
-    if !stop then
-      let arg ← getelem args (vInt (argi : Int))
-      let argtype := typify arg
-      if (at_ &&& argtype) == 0 then do
-        let msg := "invalid argument: " ++ (← stringify arg (maxlen := .num 22.0))
-          ++ " (" ++ typename (argtype : Int) ++ " at position " ++ toString (1 + argi)
-          ++ ") is not of type: " ++ typename (at_ : Int) ++ "."
-        foundRef.modify (fun a => a.set! 0 (Value.str msg))
-        stop := true
-      else
-        foundRef.modify (fun a => a.set! (1 + argi) arg)
-    argi := argi + 1
-  pure (← foundRef.get).toList
-
 partial def injectChild (child : Value) (store : Value) (inj : InjId) : SIO InjId := do
   let d ← getInj inj
   let cinjRef ← IO.mkRef inj
@@ -2747,7 +2753,7 @@ partial def transformFormat : InjectorFn := fun inj _v _ref store => do
         pure ((formatterTbl.find? (·.1 == nm)).map (·.2))
     match formatter with
     | none => do
-      pushErr inj ("$FORMAT: unknown format: " ++ (← jsString name) ++ ".")
+      pushErr inj ("$FORMAT: unknown format: " ++ (← stringify name) ++ ".")
       pure .noval
     | some f => do
       let out ← walk resolved (before := some (fun k v _p _path => f k v))

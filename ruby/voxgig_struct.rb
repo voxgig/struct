@@ -1236,20 +1236,14 @@ module VoxgigStruct
   end
 
   def self.transform_COPY(inj, _val, _ref, _store)
-    mode = inj.mode
-    key = inj.key
+    return nil unless checkPlacement(M_VAL, 'COPY', T_any, inj)
 
-    out = nil
-    if mode.start_with?('key')
-      out = key
-    else
-      out = if isnode(inj.dparent)
-              getprop(inj.dparent, key)
-            else
-              inj.path.length == 2 ? nil : inj.dparent
-            end
-      inj.setval(out)
-    end
+    out = if isnode(inj.dparent)
+            getprop(inj.dparent, inj.key)
+          else
+            inj.path.length == 2 ? nil : inj.dparent
+          end
+    inj.setval(out)
     out
   end
 
@@ -1309,18 +1303,21 @@ module VoxgigStruct
   end
 
   def self.transform_EACH(inj, _val, _ref, store)
-    mode = inj.mode
+    return nil unless checkPlacement(M_VAL, 'EACH', T_list, inj)
+
     keys_ = inj.keys
     path = inj.path
-    parent = inj.parent
     nodes_ = inj.nodes
 
     keys_&.replace(keys_[0, 1])
 
-    return nil if mode != S_MVAL || !path || !nodes_
+    return nil if !path || !nodes_
 
-    srcpath = parent[1] if parent.length > 1
-    child_template = clone(parent[2]) if parent.length > 2
+    err, srcpath, child_template = injectorArgs([T_string, T_any], slice(inj.parent, 1))
+    if err
+      inj.errs << "$EACH: #{err}"
+      return nil
+    end
 
     srcstore = getprop(store, inj.base, store)
     src = getpath(srcstore, srcpath, inj)
@@ -1380,19 +1377,19 @@ module VoxgigStruct
   end
 
   def self.transform_PACK(inj, _val, _ref, store)
-    mode = inj.mode
-    key = inj.key
+    return nil unless checkPlacement(M_KEYPRE, 'PACK', T_map, inj)
+
     path = inj.path
-    parent = inj.parent
     nodes_ = inj.nodes
 
-    return nil if mode != S_MKEYPRE || !key.is_a?(String) || !path || !nodes_
+    return nil if !path || !nodes_
 
-    args_val = getprop(parent, key)
-    return nil if !islist(args_val) || size(args_val) < 2
-
-    srcpath = args_val[0]
-    origchildspec = args_val[1]
+    args_val = getprop(inj.parent, inj.key)
+    err, srcpath, origchildspec = injectorArgs([T_string, T_any], islist(args_val) ? args_val : [])
+    if err
+      inj.errs << "$PACK: #{err}"
+      return nil
+    end
 
     tkey = getelem(path, -2)
     pathsize = size(path)
@@ -1613,7 +1610,7 @@ module VoxgigStruct
     formatter = T_function.anybits?(typify(name)) ? name : FORMATTER[name]
 
     if formatter.nil?
-      inj.errs << "$FORMAT: unknown format: #{name}."
+      inj.errs << "$FORMAT: unknown format: #{stringify(name)}."
       return nil
     end
 

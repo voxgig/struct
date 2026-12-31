@@ -1214,7 +1214,10 @@ fn transform_format(inj: &Inj, _val: &Value, _r: &str, store: &Value) -> Value {
     if fname.is_none() && !matches!(name, Value::Func(_)) {
         errs_push(
             inj,
-            format!("$FORMAT: unknown format: {}.", js_string(&name)),
+            format!(
+                "$FORMAT: unknown format: {}.",
+                stringify(&name, None, false)
+            ),
         );
         return Value::Noval;
     }
@@ -1587,7 +1590,7 @@ fn transform_each(inj: &Inj, _val: &Value, _r: &str, store: &Value) -> Value {
 // `$PACK` — repack a list/map into a map keyed by `$KEY`.
 // Spec form (a map): { '`$PACK`': ['source-path', child-template] }
 fn transform_pack(inj: &Inj, _val: &Value, _r: &str, store: &Value) -> Value {
-    if !check_placement(M_KEYPRE, "EACH", T_MAP as i64, inj) {
+    if !check_placement(M_KEYPRE, "PACK", T_MAP as i64, inj) {
         return Value::Noval;
     }
     let (key, parent, path, nodes, base) = {
@@ -1607,7 +1610,7 @@ fn transform_pack(inj: &Inj, _val: &Value, _r: &str, store: &Value) -> Value {
         .unwrap_or_default();
     let ia = injector_args(&[T_STRING as i64, T_ANY as i64], &args_vec);
     if let Value::Str(e) = &ia[0] {
-        errs_push(inj, format!("$EACH: {e}"));
+        errs_push(inj, format!("$PACK: {e}"));
         return Value::Noval;
     }
     let srcpath = ia.get(1).cloned().unwrap_or(Value::Noval);

@@ -2591,7 +2591,7 @@ def vg-t-each fn [[inj:Any val:Any iref:Any store:Any] [Any] [
 ]]
 
 def vg-t-pack fn [[inj:Any val:Any iref:Any store:Any] [Any] [
-  if (vg-checkplacement 1 "EACH" vg-t-map inj) [
+  if (vg-checkplacement 1 "PACK" vg-t-map inj) [
     def ikey (inj get "key")
     def ipath (inj get "path")
     def parent (inj get "parent")
@@ -2603,7 +2603,7 @@ def vg-t-pack fn [[inj:Any val:Any iref:Any store:Any] [Any] [
     def found (vg-injectorargs want cargs)
     def errv (found get 0)
     if ((errv is None) not) [
-      def msg (StringUtil.concat ["$EACH: " errv])
+      def msg (StringUtil.concat ["$PACK: " errv])
       (append [msg] (inj get "errs")) drop
       none
     ] [
@@ -2898,7 +2898,7 @@ def vg-t-format fn [[inj:Any val:Any iref:Any store:Any] [Any] [
       if (vg-isfunc fname) [fname] [vg-getprop vg-formatter-table fname vg-noarg]
     )
     if (formatter is None) [
-      def msg (StringUtil.concat ["$FORMAT: unknown format: " (vg-js-string fname) "."])
+      def msg (StringUtil.concat ["$FORMAT: unknown format: " (vg-stringify fname vg-noarg vg-noarg) "."])
       (append [msg] (inj get "errs")) drop
       none
     ] [

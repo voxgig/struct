@@ -1717,7 +1717,7 @@ object Struct {
 
             val formatter: WalkApply? = if (name is WalkApply) name else FORMATTER[name?.toString() ?: ""]
             if (formatter == null) {
-                inj.errs.add("\$FORMAT: unknown format: $name.")
+                inj.errs.add("\$FORMAT: unknown format: ${stringify(name)}.")
                 return@Injector UNDEF
             }
             val out = walk(resolved, formatter)

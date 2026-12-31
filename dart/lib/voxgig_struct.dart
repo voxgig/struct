@@ -1474,7 +1474,7 @@ dynamic _transformDelete(dynamic inj, dynamic val, dynamic ref, dynamic store) {
 
 dynamic _transformCopy(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
   var inj = inj0 as Inj;
-  if (inj.mode == S_MKEYPRE || inj.mode == S_MKEYPOST) return inj.key;
+  if (!checkPlacement(M_VAL, 'COPY', T_any, inj)) return null;
   var out = _lookup(inj.dparent, inj.key);
   _injSetval(inj, out);
   return out;
@@ -1519,11 +1519,15 @@ dynamic _transformMerge(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
 
 dynamic _transformEach(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
   var inj = inj0 as Inj;
+  if (!checkPlacement(M_VAL, 'EACH', T_list, inj)) return null;
   if (islist(inj.keys)) slice(inj.keys, 0, 1, true);
-  if (inj.mode != S_MVAL) return null;
-  var parent = inj.parent;
-  var srcpath = size(parent) > 1 ? getelem(parent, 1) : null;
-  var childTm = size(parent) > 2 ? clone(getelem(parent, 2)) : null;
+  var args = injectorArgs([T_string, T_any], slice(inj.parent, 1));
+  if (args[0] != null) {
+    setprop(inj.errs, size(inj.errs), '\$EACH: ' + jsString(args[0]));
+    return null;
+  }
+  var srcpath = args[1];
+  var childTm = args[2];
   var srcstore = getprop(store, inj.base, store);
   var src = getpath(srcstore, srcpath, inj);
   var tkey = getelem(inj.path, -2);
@@ -1588,14 +1592,16 @@ dynamic _transformEach(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
 
 dynamic _transformPack(dynamic inj0, dynamic val, dynamic ref, dynamic store) {
   var inj = inj0 as Inj;
-  if (inj.mode != S_MKEYPRE || inj.key is! String) return null;
-  var parent = inj.parent;
+  if (!checkPlacement(M_KEYPRE, 'PACK', T_map, inj)) return null;
   var path = inj.path;
   var nodes = inj.nodes;
-  var argsVal = getprop(parent, inj.key);
-  if (!islist(argsVal) || size(argsVal) < 2) return null;
-  var srcpath = getelem(argsVal, 0);
-  var origchildspec = getelem(argsVal, 1);
+  var args = injectorArgs([T_string, T_any], getprop(inj.parent, inj.key));
+  if (args[0] != null) {
+    setprop(inj.errs, size(inj.errs), '\$PACK: ' + jsString(args[0]));
+    return null;
+  }
+  var srcpath = args[1];
+  var origchildspec = args[2];
   var tkey = getelem(path, -2);
   var pathsize = size(path);
   var target = () {
@@ -1887,7 +1893,7 @@ dynamic _transformFormat(
   }
   if (formatter == null) {
     setprop(inj.errs, size(inj.errs),
-        '\$FORMAT: unknown format: ${jsString(name)}.');
+        '\$FORMAT: unknown format: ${stringify(name)}.');
     return null;
   }
   var out = walk(resolved, after: (k, v, p, pp) => formatter!(k, v));

@@ -242,11 +242,12 @@ public func checkPlacement(_ modes: Int, _ name: String, _ parentTypes: Int, _ i
 }
 
 public func injectorArgs(_ types: [Int], _ args: Value) -> (Value, [Value]) {
-  guard case .list(let l) = args else { return (.noval, []) }
+  var given: [Value] = []
+  if case .list(let l) = args { given = l.items }
   var out: [Value] = []
   for i in 0..<types.count {
     let expected = types[i]
-    let arg = i < l.items.count ? l.items[i] : Value.noval
+    let arg = i < given.count ? given[i] : Value.noval
     let atype = typify(arg)
     if expected != T_any && (expected & atype) == 0 {
       // Canonical's exact wording (StructUtility.ts injectorArgs): the value,
@@ -258,7 +259,7 @@ public func injectorArgs(_ types: [Int], _ args: Value) -> (Value, [Value]) {
           "invalid argument: " + stringify(arg, 22) + " (" + typename(atype)
             + " at position " + String(1 + i) + ") is not of type: "
             + typename(expected) + "."),
-        l.items
+        given
       )
     }
     out.append(arg)

@@ -177,5 +177,5 @@ fn transform_cannot_call_it() {
         Value::list(vec![key("`$FORMAT`"), transport(), Value::from(1)]),
     )]);
     let err = transform(&Value::empty_map(), &format, None).unwrap_err();
-    assert_eq!("$FORMAT: unknown format: function.", err.message);
+    assert_eq!("$FORMAT: unknown format: <function>.", err.message);
 }

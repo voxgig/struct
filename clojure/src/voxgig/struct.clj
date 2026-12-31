@@ -1131,12 +1131,11 @@
   (inj-setval inj nil) nil)
 
 (defn- transform_COPY [inj _val _ref _store]
-  (let [mode (ig inj :mode) key (ig inj :key)]
-    (if (.startsWith ^String mode "key")
-      key
-      (let [out (_lookup (ig inj :dparent) key)]
-        (inj-setval inj out)
-        out))))
+  (if-not (checkPlacement M_VAL "COPY" T_any inj)
+    nil
+    (let [out (_lookup (ig inj :dparent) (ig inj :key))]
+      (inj-setval inj out)
+      out)))
 
 (defn- transform_KEY [inj _val _ref _store]
   (let [mode (ig inj :mode) path (ig inj :path) parent (ig inj :parent)]
@@ -1171,15 +1170,22 @@
         (getprop parent (ig inj :key)))
       :else nil)))
 
+;; The source path and the child of a command, or nil where one is refused.
+(defn- source-args [inj ijname args]
+  (let [res (injectorArgs [T_string T_any] args)]
+    (if (some? (nth res 0))
+      (do (.add ^List (ig inj :errs) (str "$" ijname ": " (nth res 0))) nil)
+      (subvec res 1))))
+
 (defn- transform_EACH [inj _val _ref store]
-  (let [keys_ (ig inj :keys) mode (ig inj :mode) path (ig inj :path)
-        parent (ig inj :parent) nodes_ (ig inj :nodes)]
-    (when (some? keys_)
-      (slice keys_ 0 1 true))
-    (if (or (not= mode S-MVAL) (nil? path) (nil? nodes_))
+  (let [placed (checkPlacement M_VAL "EACH" T_list inj)
+        keys_ (ig inj :keys) path (ig inj :path) nodes_ (ig inj :nodes)
+        args (when placed
+               (when (some? keys_) (slice keys_ 0 1 true))
+               (source-args inj "EACH" (slice (ig inj :parent) 1)))]
+    (if (or (nil? args) (nil? path) (nil? nodes_))
       nil
-      (let [srcpath (when (> (size parent) 1) (.get ^List parent 1))
-            child-tm (when (> (size parent) 2) (clone (.get ^List parent 2)))
+      (let [[srcpath child-tm] args
             srcstore (getprop store (ig inj :base) store)
             src (getpath srcstore srcpath inj)
             tkey (getelem path -2)
@@ -1223,15 +1229,14 @@
         (if (and (islist @rval) (> (size @rval) 0)) (.get ^List @rval 0) nil)))))
 
 (defn- transform_PACK [inj _val _ref store]
-  (let [mode (ig inj :mode) key (ig inj :key) path (ig inj :path)
-        parent (ig inj :parent) nodes_ (ig inj :nodes)]
-    (if (or (not= mode S-MKEYPRE) (not (string? key)) (nil? path) (nil? nodes_))
+  (let [placed (checkPlacement M_KEYPRE "PACK" T_map inj)
+        path (ig inj :path) nodes_ (ig inj :nodes)]
+    (if (or (not placed) (nil? path) (nil? nodes_))
       nil
-      (let [args-val (getprop parent key)]
-        (if (or (not (islist args-val)) (< (size args-val) 2))
+      (let [args (source-args inj "PACK" (getprop (ig inj :parent) (ig inj :key)))]
+        (if (nil? args)
           nil
-          (let [srcpath (.get ^List args-val 0)
-                origchildspec (.get ^List args-val 1)
+          (let [[srcpath origchildspec] args
                 tkey (getelem path -2)
                 pathsize (size path)
                 target (getelem nodes_ (- pathsize 2) (fn [] (getelem nodes_ (- pathsize 1))))
@@ -1456,7 +1461,7 @@
           resolved (ig cinj :val)
           formatter (if (pos? (bit-and T_function (typify name))) name (getprop FORMATTER name))]
       (if (nil? formatter)
-        (do (.add ^List (ig inj :errs) (str "$FORMAT: unknown format: " name ".")) nil)
+        (do (.add ^List (ig inj :errs) (str "$FORMAT: unknown format: " (stringify name) ".")) nil)
         (let [out (walk resolved formatter)]
           (setprop target tkey out)
           out)))))

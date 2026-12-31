@@ -1594,8 +1594,8 @@ transformDelete inj _ _ _ = do _ <- injSetval1 inj VNoval; return VNoval
 -- | @$COPY@ transform: copy the same-named value from the data.
 transformCopy :: Injector
 transformCopy inj _ _ _ = do
-  mode <- readIORef (iMode inj)
-  if mode == m_keypre || mode == m_keypost then readIORef (iKey inj)
+  ok <- check_placement m_val "COPY" t_any inj
+  if not ok then return VNoval
   else do dp <- readIORef (iDparent inj); k <- readIORef (iKey inj); out <- lookup_ dp k; _ <- injSetval1 inj out; return out
 
 -- | @$KEY@ transform: inject the current key.
@@ -1639,91 +1639,95 @@ transformMerge inj _ _ _ = do
 -- | @$EACH@ transform: expand a template across a collection.
 transformEach :: Injector
 transformEach inj _ _ store = do
-  keys <- readIORef (iKeys inj)
-  when (islist keys) $ do _ <- sliceM keys (VNum 0) (VNum 1) True; return ()
-  mode <- readIORef (iMode inj)
-  if mode /= m_val then return VNoval
+  ok <- check_placement m_val "EACH" t_list inj
+  if not ok then return VNoval
   else do
+    keys <- readIORef (iKeys inj)
+    when (islist keys) $ do _ <- sliceM keys (VNum 0) (VNum 1) True; return ()
     parent <- readIORef (iParent inj)
-    psz <- size parent
-    srcpath <- if psz > 1 then getelem parent (VNum 1) else return VNoval
-    child_tm <- if psz > 2 then do e <- getelem parent (VNum 2); clone e else return VNoval
-    base <- readIORef (iBase inj)
-    srcstore <- getpropAlt store store base
-    src <- getpath (IInj inj) srcstore srcpath
-    path0 <- readIORef (iPath inj)
-    tkey <- getelem path0 (VNum (-2))
-    nodes <- readIORef (iNodes inj)
-    target <- do t <- getelem nodes (VNum (-2)); if isNullish t then getelem nodes (VNum (-1)) else return t
-    rvalRef <- newIORef =<< emptyList
-    when (isnode src) $ do
-      tvall <- case src of
-        VList r -> do its <- readIORef r; mapM (\_ -> clone child_tm) its
-        VMap m -> do es <- readMap m
-                     mapM (\(k, _) -> do cc <- clone child_tm
-                                         when (ismap cc) (do anno <- mkMap [(s_key, Str k)]; _ <- setprop cc (Str s_banno) anno; return ())
-                                         return cc) es
-        _ -> return []
-      tvalv <- mkList tvall
-      tcurrent <- case src of
-        VMap m -> do es <- readIORef m; mkList (map snd es)
-        VList r -> do its <- readIORef r; mkList its
-        _ -> return src
-      when (length tvall > 0) $ do
-        path <- readIORef (iPath inj)
-        ckey <- getelem path (VNum (-2))
-        plist <- listItems path
-        tpath <- mkList (if null plist then [] else take (length plist - 1) plist)
-        dpathRef <- newIORef [Str s_dtop]
-        case srcpath of
-          Str sp | sp /= s_mt -> forM_ (splitOn '.' sp) (\pp -> when (pp /= s_mt) (modifyIORef' dpathRef (++ [Str pp])))
-          _ -> return ()
-        cks <- jsString ckey
-        when (not (isNoval ckey)) $ modifyIORef' dpathRef (++ [Str ("$:" ++ cks)])
-        tcur0 <- mkMap [(cks, tcurrent)]
-        tcurRef <- newIORef tcur0
-        tpsz <- size tpath
-        when (tpsz > 1) $ do
-          pkey <- getelemAlt (Str s_dtop) path (VNum (-3))
-          pks <- jsString pkey
-          modifyIORef' dpathRef (++ [Str ("$:" ++ pks)])
-          tc <- readIORef tcurRef; ntc <- mkMap [(pks, tc)]; writeIORef tcurRef ntc
-        ckeyList <- if not (isNoval ckey) then mkList [ckey] else emptyList
-        tinj <- injChild inj 0 ckeyList
-        writeIORef (iPath tinj) tpath
-        nlist <- listItems nodes
-        nn <- mkList (if null nlist then [] else take (length nlist - 1) nlist)
-        writeIORef (iNodes tinj) nn
-        tinjNodes <- readIORef (iNodes tinj); tnsz <- size tinjNodes
-        tparent <- if tnsz > 0 then getelem tinjNodes (VNum (-1)) else return VNoval
-        writeIORef (iParent tinj) tparent
-        when (not (isNoval ckey) && not (isNoval tparent)) $ do _ <- setprop tparent ckey tvalv; return ()
-        writeIORef (iIval tinj) tvalv
-        dpv <- readIORef dpathRef; dpl <- mkList dpv; writeIORef (iDpath tinj) dpl
-        tcur <- readIORef tcurRef; writeIORef (iDparent tinj) tcur
-        _ <- inject (IInj tinj) tvalv store
-        iv <- readIORef (iIval tinj); writeIORef rvalRef iv
-    rval <- readIORef rvalRef
-    _ <- setprop target tkey rval
-    rsz <- size rval
-    if islist rval && rsz > 0 then getelem rval (VNum 0) else return VNoval
+    sl <- sliceM parent (VNum 1) VNoval False
+    res <- injector_args [t_string, t_any] sl
+    let err = res !! 0
+        srcpath = res !! 1
+        child_tm = res !! 2
+    if not (isNoval err) then do es <- jsString err; pushErr inj ("$EACH: " ++ es); return VNoval
+    else do
+      base <- readIORef (iBase inj)
+      srcstore <- getpropAlt store store base
+      src <- getpath (IInj inj) srcstore srcpath
+      path0 <- readIORef (iPath inj)
+      tkey <- getelem path0 (VNum (-2))
+      nodes <- readIORef (iNodes inj)
+      target <- do t <- getelem nodes (VNum (-2)); if isNullish t then getelem nodes (VNum (-1)) else return t
+      rvalRef <- newIORef =<< emptyList
+      when (isnode src) $ do
+        tvall <- case src of
+          VList r -> do its <- readIORef r; mapM (\_ -> clone child_tm) its
+          VMap m -> do es <- readMap m
+                       mapM (\(k, _) -> do cc <- clone child_tm
+                                           when (ismap cc) (do anno <- mkMap [(s_key, Str k)]; _ <- setprop cc (Str s_banno) anno; return ())
+                                           return cc) es
+          _ -> return []
+        tvalv <- mkList tvall
+        tcurrent <- case src of
+          VMap m -> do es <- readIORef m; mkList (map snd es)
+          VList r -> do its <- readIORef r; mkList its
+          _ -> return src
+        when (length tvall > 0) $ do
+          path <- readIORef (iPath inj)
+          ckey <- getelem path (VNum (-2))
+          plist <- listItems path
+          tpath <- mkList (if null plist then [] else take (length plist - 1) plist)
+          dpathRef <- newIORef [Str s_dtop]
+          case srcpath of
+            Str sp | sp /= s_mt -> forM_ (splitOn '.' sp) (\pp -> when (pp /= s_mt) (modifyIORef' dpathRef (++ [Str pp])))
+            _ -> return ()
+          cks <- jsString ckey
+          when (not (isNoval ckey)) $ modifyIORef' dpathRef (++ [Str ("$:" ++ cks)])
+          tcur0 <- mkMap [(cks, tcurrent)]
+          tcurRef <- newIORef tcur0
+          tpsz <- size tpath
+          when (tpsz > 1) $ do
+            pkey <- getelemAlt (Str s_dtop) path (VNum (-3))
+            pks <- jsString pkey
+            modifyIORef' dpathRef (++ [Str ("$:" ++ pks)])
+            tc <- readIORef tcurRef; ntc <- mkMap [(pks, tc)]; writeIORef tcurRef ntc
+          ckeyList <- if not (isNoval ckey) then mkList [ckey] else emptyList
+          tinj <- injChild inj 0 ckeyList
+          writeIORef (iPath tinj) tpath
+          nlist <- listItems nodes
+          nn <- mkList (if null nlist then [] else take (length nlist - 1) nlist)
+          writeIORef (iNodes tinj) nn
+          tinjNodes <- readIORef (iNodes tinj); tnsz <- size tinjNodes
+          tparent <- if tnsz > 0 then getelem tinjNodes (VNum (-1)) else return VNoval
+          writeIORef (iParent tinj) tparent
+          when (not (isNoval ckey) && not (isNoval tparent)) $ do _ <- setprop tparent ckey tvalv; return ()
+          writeIORef (iIval tinj) tvalv
+          dpv <- readIORef dpathRef; dpl <- mkList dpv; writeIORef (iDpath tinj) dpl
+          tcur <- readIORef tcurRef; writeIORef (iDparent tinj) tcur
+          _ <- inject (IInj tinj) tvalv store
+          iv <- readIORef (iIval tinj); writeIORef rvalRef iv
+      rval <- readIORef rvalRef
+      _ <- setprop target tkey rval
+      rsz <- size rval
+      if islist rval && rsz > 0 then getelem rval (VNum 0) else return VNoval
 
 -- | @$PACK@ transform: pack a collection into a keyed map.
 transformPack :: Injector
 transformPack inj _ _ store = do
-  mode <- readIORef (iMode inj)
-  k0 <- readIORef (iKey inj)
-  if mode /= m_keypre || not (isStr k0) then return VNoval
+  ok <- check_placement m_keypre "PACK" t_map inj
+  if not ok then return VNoval
   else do
     parent <- readIORef (iParent inj)
     nodes <- readIORef (iNodes inj)
     key <- readIORef (iKey inj)
     argsVal <- getprop parent key
-    asz <- size argsVal
-    if not (islist argsVal) || asz < 2 then return VNoval
+    res <- injector_args [t_string, t_any] argsVal
+    let err = res !! 0
+        srcpath = res !! 1
+        origchildspec = res !! 2
+    if not (isNoval err) then do es <- jsString err; pushErr inj ("$PACK: " ++ es); return VNoval
     else do
-      srcpath <- getelem argsVal (VNum 0)
-      origchildspec <- getelem argsVal (VNum 1)
       path <- readIORef (iPath inj)
       tkey <- getelem path (VNum (-2))
       pathsize <- size path
@@ -1958,7 +1962,7 @@ injector_args argtypes args = do
   foundRef <- newIORef (replicate (1 + numargs) VNoval)
   let go [] = return ()
       go ((argi, at):rest) = do
-        arg <- getelem args (VNum (fromIntegral argi))
+        arg <- lookup_ args (VNum (fromIntegral argi))
         let argtype = typify arg
         if (at .&. argtype) == 0 then do
           s <- stringifyMax arg (VNum 22)
@@ -2014,7 +2018,7 @@ transformFormat inj _ _ store = do
           then Just (\k vv -> case name of { VFunc f -> do { ks <- jsString k; f dummyInj vv ks VNoval }; _ -> return vv })
           else lookup nameKey formatterTbl
     case formatter of
-      Nothing -> do errs <- readIORef (iErrs inj); esz <- size errs; _ <- setprop errs (VNum (fromIntegral esz)) (Str ("$FORMAT: unknown format: " ++ nameKey ++ ".")); return VNoval
+      Nothing -> do ns <- stringify name; pushErr inj ("$FORMAT: unknown format: " ++ ns ++ "."); return VNoval
       Just f -> do
         out <- walk (Just (\k vv _ _ -> f k vv)) Nothing VNoval resolved
         _ <- setprop target tkey out
