@@ -196,10 +196,14 @@ module internal Basis =
         | :? double as n -> ValueSome n
         | :? int64 as n -> ValueSome(double n)
         | :? int as n -> ValueSome(double n)
+        // By its own digits: 0.1f is 0.1, not 0.10000000149011612, and a cast
+        // of the other two can miss the nearest double.
+        | :? single
+        | :? decimal
+        | :? uint64 ->
+            let digits = (value :?> IFormattable).ToString(null, CultureInfo.InvariantCulture)
+            ValueSome(Double.Parse(digits, CultureInfo.InvariantCulture))
         | JWhole n -> ValueSome(double n)
-        | :? decimal as n -> ValueSome(double n)
-        // Its own digits: 0.1f is 0.1, not 0.10000000149011612.
-        | :? single as n -> ValueSome(Double.Parse(n.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture))
         | _ -> ValueNone
 
     let ismap (value: obj) : bool = value :? Dictionary<string, obj>

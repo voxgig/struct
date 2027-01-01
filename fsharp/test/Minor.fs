@@ -92,6 +92,7 @@ let private texts () : unit =
         cultures (fun () ->
             for value, text in
                 [ box 2.5, "2.5"; -2.5m, "-2.5"; 0.1f, "0.1"; 1e-7, "1e-7"; 1e21, "1e+21"; 1e15, "1000000000000000"
+                  -997136168279649383.6509016755m, "-997136168279649400"
                   -3L, "-3"; 9007199254740993L, "9007199254740993"; UInt64.MaxValue, "18446744073709551615" ] do
                 same text (stringify value)
                 same text (jsonify value)))
@@ -256,7 +257,9 @@ let private kinds () : unit =
 
         for data in [ box 3; 3L; 3.0; 3.0f; 3m ] do
             for query in [ box 3; 3L; 3.0; 3.0f; 3m ] do
-                same 1 (select(jt (jm ("n", data)), jm ("n", query)).Count))
+                same 1 (select(jt (jm ("n", data)), jm ("n", query)).Count)
+
+        same 1 (select(jt (jm ("n", 9223372036854776833UL)), jm ("n", 9223372036854777856.0)).Count))
 
 let private nodes () : unit =
     testcase "merge-special" (fun () ->
