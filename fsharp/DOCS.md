@@ -335,9 +335,13 @@ A subclass of `Dictionary<string, obj>` or `List<obj>` is a map or a list
 too. Another dictionary, such as a `SortedDictionary`, is an instance.
 
 A number's type makes no difference: `2`, `2L`, `2.0` and `2m` are one value.
-Two whole numbers are one value only if all of their digits agree, past 2^53
-too. A `BigInteger` is no number, and `NaN` reads as no value. The library's
-own numbers are `int64` where a number is whole, and `double` otherwise.
+Two numbers of integer types, such as `int64` and `uint64`, are one value only
+if all of their digits agree. A number of another type is compared as a
+`double`, so past 2^53 it can equal a whole number that is next to it. A
+`BigInteger` is no number, and `NaN` reads as no value.
+
+A number that a command makes is an `int64` if it is whole and less than 2^53
+in size, and a `double` otherwise.
 
 ### Absent values
 
