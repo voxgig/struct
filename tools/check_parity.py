@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 COMPLETE_PORTS = [
     "javascript", "python", "go", "php", "ruby", "lua",
     "rust", "c", "zig", "csharp", "perl", "cpp", "swift", "clojure", "ocaml", "scala",
-    "java", "kotlin", "dart", "elixir", "haskell", "lean", "boru",
+    "java", "kotlin", "dart", "elixir", "haskell", "lean", "fsharp", "boru",
 ]
 PARTIAL_PORTS: list[str] = []
 
@@ -67,6 +67,7 @@ SOURCES = {
     "java": ["java/src/Struct.java"],
     "cpp": ["cpp/src/voxgig_struct.hpp", "cpp/src/value.hpp", "cpp/src/utility_decls.hpp"],
     "csharp": ["csharp/Struct.cs"],
+    "fsharp": ["fsharp/src/Struct.fs"],
     "zig": ["zig/src/struct.zig"],
     "kotlin": ["kotlin/src/main/kotlin/voxgig/struct/Struct.kt"],
     "perl": ["perl/lib/Voxgig/Struct.pm"],

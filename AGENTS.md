@@ -40,7 +40,7 @@ matrix in [`REPORT.md`](design/REPORT.md)):
 
 | Canonical | Complete | Partial |
 |---|---|---|
-| typescript | javascript, python, go, php, ruby, lua, rust, c, csharp, zig, cpp, perl, swift, clojure, ocaml, scala, java, kotlin, dart, elixir, haskell, lean, boru | — |
+| typescript | javascript, python, go, php, ruby, lua, rust, c, csharp, zig, cpp, perl, swift, clojure, ocaml, scala, java, kotlin, dart, elixir, haskell, lean, fsharp, boru | — |
 
 
 ## Prime directives (do not break these)
@@ -220,6 +220,7 @@ into the directory and use its `Makefile`. First run installs deps.
 | Elixir | `elixir/` | `elixir test/runner.exs` | compile check (`elixirc`) | ETS-backed heap nodes (`{:vmap,_}`/`{:vlist,_}`); single `nil` (like Python); core `Regex` |
 | Haskell | `haskell/` | `ghc … test/Runner.hs` | type-check (`ghc -fno-code`) | `IORef`-backed nodes (whole API in `IO`); distinct `VNoval`/`VNull` (like OCaml); in-tree Vregex |
 | Lean | `lean/` | `lake build` + runner | type-check (`lake build`) | heap-handle nodes (whole API in `SIO = ReaderT Ctx IO`); distinct `noval`/`null` (like OCaml); in-tree Vregex |
+| F# | `fsharp/` | `make test` | compiler, warnings as errors | lowercase names; native `Dictionary`/`List` nodes; `NONE` inside and `null` at the surface; one source file, for SDKs that vendor it |
 | boru | `boru/` | `boru run … test/runner.boru` | module load smoke | written in the boru language itself; `flex` nodes; single `none` (like Python); `mini re` (Go RE2); fn-box carriers for function values |
 
 **boru is on hold**, so `make test` and `make lint` skip it — see `HOLD` in
@@ -273,7 +274,7 @@ markdownlint, plus each language's linters).
 
 ## Conventions
 
-- **Casing.** `getpath` (TS/JS/Py/Ruby/PHP/Lua/Perl/Java/Kotlin/Swift/Clojure/OCaml/Scala/Dart/Elixir/Haskell/Lean/boru),
+- **Casing.** `getpath` (TS/JS/Py/Ruby/PHP/Lua/Perl/Java/Kotlin/Swift/Clojure/OCaml/Scala/Dart/Elixir/Haskell/Lean/F#/boru),
   `GetPath` (Go/C#), `get_path` (Rust), `voxgig_getpath` (C — and C++ adds
   `_v`/`_str` variants). Parity is checked case/underscore-insensitively.
 - **Absent vs. null ("Group A/B").** See [`UNDEF_SPEC.md`](design/UNDEF_SPEC.md).
@@ -322,7 +323,7 @@ markdownlint, plus each language's linters).
 
 [`STYLE-GUIDE.md`](./STYLE-GUIDE.md) is normative for the root
 `README.md` and `DOCS.md` and for every port's `README.md` and `DOCS.md` —
-50 pages. It carries the voice, the four-part section rules, the
+52 pages. It carries the voice, the four-part section rules, the
 banned-phrase list, the spaced em dash and its ration, and the rule that
 documentation never cites a working document. Read it before writing a
 sentence that ships; every rule in it was added after something went
@@ -344,7 +345,7 @@ gates pick it up; there is no second copy to keep in step.
 **Every port carries both a `README.md` and a `DOCS.md`, and the gate
 fails if one goes missing.** Existence is not membership: a page that is
 simply absent would otherwise drop out of the set and both gates would
-report green on the 49 that remain, with nothing saying the fiftieth had
+report green on the 51 that remain, with nothing saying the fifty-second had
 stopped being read.
 
 **This file is not documentation, and the docs may not cite it.** Nor may
@@ -372,7 +373,7 @@ Two tag namespaces, because there are two kinds of thing to release.
 | npm `@voxgig/struct` | `typescript/package.json` | `publish.yml` (CI, OIDC) | `typescript/v<version>` |
 | npm `@voxgig/struct-js` | `javascript/package.json` | `publish.yml` (CI, OIDC) | `javascript/v<version>` |
 | crates.io `voxgig-struct` | `rust/Cargo.toml` | `publish.yml` (CI, OIDC) | `rust/v<version>` |
-| each of the 21 other ports | that port's manifest | `make publish-<lang>` | `<lang>/v<version>` |
+| each of the 22 other ports | that port's manifest | `make publish-<lang>` | `<lang>/v<version>` |
 
 **Three ports are on the CI path**: typescript and javascript on npm, rust
 on crates.io — released by dispatching `publish.yml` rather than by
@@ -459,12 +460,12 @@ skipping them and bumping the rest twice.
 **Leave ports already released by dispatch out of `make publish-all`.**
 Its bump step finds them tagged, patch-bumps them and releases them a second
 time. `PUBLISH_ALL_TAGONLY=` and `PUBLISH_ALL_OIDC=` on the command line
-empty those two groups, leaving the thirteen registry ports.
+empty those two groups, leaving the fourteen registry ports.
 
 `make status` (`tools/release_status.py`) is the dashboard. Start there — but
 know what it does and does not do:
 
-- **It covers 22 of the 24 ports.** Its `PORTS` table omits `lean` and `boru`.
+- **It covers 23 of the 25 ports.** Its `PORTS` table omits `lean` and `boru`.
   `boru` has no publish flow so that is right; **`lean` does** — it is in
   `PUBLISH_LANGS` — so a pending or mismatched Lean release shows up nowhere.
 - **STATUS compares LOCAL against TAG only.** The registry column is a

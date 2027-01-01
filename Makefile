@@ -19,7 +19,7 @@
 # `make -C <dir>`. Each port ships at least `test` and `lint`; `build`,
 # `inspect`, `clean` and `reset` are invoked tolerantly (a port without one
 # just reports "(no <t> target)").
-ALL_LANGS = typescript javascript python go ruby php lua zig java rust c cpp csharp kotlin perl swift clojure ocaml scala dart elixir haskell lean boru
+ALL_LANGS = typescript javascript python go ruby php lua zig java rust c cpp csharp kotlin perl swift clojure ocaml scala dart elixir haskell lean fsharp boru
 
 # PORTS ON HOLD. Dropped from the aggregate targets that run a toolchain --
 # inspect, build, test, lint -- and from nothing else. Each stays a port: its
@@ -56,7 +56,7 @@ LINT_LANGS = $(LANGS)
 # Languages whose ecosystem has a dependency / supply-chain audit tool wired up.
 # The rest (lua zig java c cpp kotlin perl swift) ship no `audit` target, so
 # they are intentionally excluded from `make audit`.
-AUDIT_LANGS = typescript javascript python go ruby php rust csharp
+AUDIT_LANGS = typescript javascript python go ruby php rust csharp fsharp
 
 # Every port except boru ships a `make publish` target: it publishes to that
 # ecosystem's library repository where one exists (npm, PyPI, crates.io,
@@ -64,7 +64,7 @@ AUDIT_LANGS = typescript javascript python go ruby php rust csharp
 # a git tag `<lang>/vX.Y.Z`. Registry-less ports (Go, PHP/Packagist, Swift,
 # Zig, C, C++) publish purely by that tag. The boru port has no registry and
 # no tag flow yet, so it is not in PUBLISH_LANGS.
-PUBLISH_LANGS = typescript javascript python go ruby php lua zig java rust c cpp csharp kotlin perl swift clojure ocaml scala dart elixir haskell lean
+PUBLISH_LANGS = typescript javascript python go ruby php lua zig java rust c cpp csharp kotlin perl swift clojure ocaml scala dart elixir haskell lean fsharp
 
 .PHONY: all inspect build test bench lint audit scan analyze clean reset publish publish-all status verify corpus gen-docs \
         scan-secrets scan-deps scan-sast scan-workflows scan-shell scan-spelling scan-docs \
@@ -210,7 +210,7 @@ publish:
 # "nothing to bump" path picks it up.
 PUBLISH_ALL_TAGONLY  = go php c cpp swift zig lean
 PUBLISH_ALL_OIDC     = typescript javascript rust
-PUBLISH_ALL_REGISTRY = python ruby csharp perl java kotlin scala lua clojure dart elixir haskell ocaml
+PUBLISH_ALL_REGISTRY = python ruby csharp fsharp perl java kotlin scala lua clojure dart elixir haskell ocaml
 PUBLISH_ALL          = $(PUBLISH_ALL_TAGONLY) $(PUBLISH_ALL_OIDC) $(PUBLISH_ALL_REGISTRY)
 
 # `$(MAKE_BIN)`, NOT `$(MAKE)`, IN THE RECIPE BELOW. GNU make treats any recipe

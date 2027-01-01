@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Voxgig.Struct.FSharp</AssemblyName>
+    <RootNamespace>Voxgig.Struct</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- The lint. Two warnings are off unless named: 1182 is an unused
+         value, and 3390 a doc comment that is not valid XML. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarnOn>1182;3390</WarnOn>
+
+    <!-- NuGet package metadata. The id Voxgig.Struct is the C# port's. -->
+    <Version>0.2.0</Version>
+    <PackageId>Voxgig.Struct.FSharp</PackageId>
+    <Authors>Voxgig</Authors>
+    <Description>Uniform JSON-shaped data structure manipulations — F# port of @voxgig/struct</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/voxgig/struct</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/voxgig/struct</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Struct.fs" />
+    <None Include="../README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+</Project>

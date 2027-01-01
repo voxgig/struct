@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>structtest</AssemblyName>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarnOn>1182;3390</WarnOn>
+  </PropertyGroup>
+
+  <!--
+    The test runner is voxgig/omni, used from a local checkout: $OMNI_HOME, or
+    else a folder beside this repository. The library itself never refers to it.
+  -->
+  <PropertyGroup>
+    <OmniHome Condition="'$(OmniHome)' == '' And '$(OMNI_HOME)' != '' And Exists('$(OMNI_HOME)/spec/fib.json')">$(OMNI_HOME)</OmniHome>
+    <OmniHome Condition="'$(OmniHome)' == '' And Exists('$(MSBuildThisFileDirectory)../../../omni/spec/fib.json')">$(MSBuildThisFileDirectory)../../../omni</OmniHome>
+    <OmniHome Condition="'$(OmniHome)' == '' And Exists('$(MSBuildThisFileDirectory)../../../../omni/spec/fib.json')">$(MSBuildThisFileDirectory)../../../../omni</OmniHome>
+    <OmniHome Condition="'$(OmniHome)' == '' And Exists('/workspace/omni/spec/fib.json')">/workspace/omni</OmniHome>
+    <OmniHome Condition="'$(OmniHome)' == '' And Exists('/home/user/omni/spec/fib.json')">/home/user/omni</OmniHome>
+  </PropertyGroup>
+
+  <Target Name="OmniCheckoutFound" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(OmniHome)' == '' And '$(OMNI_HOME)' != ''"
+           Text="struct: OMNI_HOME is '$(OMNI_HOME)', which holds no spec/fib.json, so it is not a voxgig/omni checkout." />
+    <Error Condition="'$(OmniHome)' == ''"
+           Text="struct: no voxgig/omni checkout found. Set OMNI_HOME to one: the tests run on it, and the library does not need it." />
+    <Error Condition="!Exists('$(OmniHome)/fsharp/src/Omni.fsproj')"
+           Text="struct: the voxgig/omni checkout at '$(OmniHome)' has no F# port, so it is too old." />
+  </Target>
+
+  <ItemGroup>
+    <Compile Include="Suite.fs" />
+    <Compile Include="Corpus.fs" />
+    <Compile Include="Minor.fs" />
+    <Compile Include="Condense.fs" />
+    <Compile Include="Shape.fs" />
+    <Compile Include="Regex.fs" />
+    <Compile Include="Main.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/Struct.fsproj" />
+    <ProjectReference Include="$(OmniHome)/fsharp/src/Omni.fsproj" />
+  </ItemGroup>
+</Project>

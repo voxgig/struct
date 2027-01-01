@@ -63,6 +63,8 @@ MANIFEST = [
      '<version>0.1.0</version></dependency></dependencies>'),
     ('csharp', 'csharp/VoxgigStruct.csproj', '</Project>',
      '<ItemGroup><PackageReference Include="Voxgig.Omni" Version="0.1.0" /></ItemGroup></Project>'),
+    ('fsharp', 'fsharp/src/Struct.fsproj', '</Project>',
+     '<ItemGroup><PackageReference Include="Voxgig.Omni" Version="0.1.0" /></ItemGroup></Project>'),
     ('typescript', 'typescript/package.json', '"main": "dist/StructUtility.js",',
      '"dependencies": { "@voxgig/omni": "^0.1.1" },\n  "main": "dist/StructUtility.js",'),
     ('javascript', 'javascript/package.json', '"main": "src/struct.js",',

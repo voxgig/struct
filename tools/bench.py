@@ -37,7 +37,7 @@ DEFAULT_LANGS = [
     "typescript", "javascript", "python", "ruby", "php",
     "go", "rust", "java", "c", "cpp", "perl", "haskell",
     "lua", "dart", "csharp", "clojure", "ocaml", "elixir",
-    "zig", "swift", "kotlin", "scala",
+    "zig", "swift", "kotlin", "scala", "fsharp",
 ]
 
 DEFAULTS = {

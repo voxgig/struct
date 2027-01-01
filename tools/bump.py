@@ -124,6 +124,7 @@ PORTS = {
     "python":     ("python/v",     [Loc("python/pyproject.toml", r'(?m)^version = "(\d+\.\d+\.\d+)"')], []),
     "ruby":       ("ruby/v",       [Loc("ruby/voxgig_struct.gemspec", r"spec\.version\s*=\s*'(\d+\.\d+\.\d+)'")], []),
     "csharp":     ("csharp/v",     [Loc("csharp/VoxgigStruct.csproj", r"<Version>(\d+\.\d+\.\d+)</Version>")], []),
+    "fsharp":     ("fsharp/v",     [Loc("fsharp/src/Struct.fsproj", r"<Version>(\d+\.\d+\.\d+)</Version>")], []),
     "perl":       ("perl/v",       [Loc("perl/lib/Voxgig/Struct.pm", r"our \$VERSION = '(\d+\.\d+\.\d+)';")], []),
     # Anchored on the project's own coordinates: the bare `<version>` line is
     # also a substring of the omni test dependency further down the file.

@@ -11,7 +11,7 @@
 # install, so we always exercise the live published artifact — never a stale
 # local copy or cached resolution.
 
-PORTS := go typescript javascript python ruby rust csharp perl java kotlin scala lua clojure dart elixir php zig c cpp swift
+PORTS := go typescript javascript python ruby rust csharp perl java kotlin scala lua clojure dart elixir fsharp php zig c cpp swift
 
 # Ruby toolchain. The published gem requires Ruby >= 2.7; some systems ship an
 # older /usr/bin/ruby (e.g. macOS 2.6). Prefer a Homebrew ruby when present
@@ -59,7 +59,7 @@ ZIG_VER   := $(shell sed -n 's/.*\.version *= *"\([^"]*\)".*/\1/p' ../../zig/bui
 
 .PHONY: verify verify-go verify-typescript verify-javascript \
         verify-python verify-ruby verify-rust verify-csharp verify-perl verify-java verify-kotlin \
-        verify-scala verify-lua verify-clojure verify-dart verify-elixir \
+        verify-scala verify-lua verify-clojure verify-dart verify-elixir verify-fsharp \
         verify-php verify-zig verify-c verify-cpp verify-swift clean
 
 # Each target removes its own artifacts first, then installs fresh from the
@@ -86,6 +86,10 @@ verify-python:
 verify-csharp:
 	@command -v $(DOTNET) >/dev/null || { echo "FAIL csharp: dotnet toolchain not found"; exit 1; }
 	cd csharp && rm -rf bin obj && $(DOTNET) restore --force --no-cache && $(DOTNET) run --no-restore -c Release
+
+verify-fsharp:
+	@command -v $(DOTNET) >/dev/null || { echo "FAIL fsharp: dotnet toolchain not found"; exit 1; }
+	cd fsharp && rm -rf bin obj && $(DOTNET) restore --force --no-cache && $(DOTNET) run --no-restore -c Release
 
 # CPAN: pure-Perl dist, so the published artifact is its tarball. Resolve the
 # live download_url from MetaCPAN, fetch + extract into a fresh .build/, and
@@ -237,7 +241,7 @@ clean:
 	rm -f go/go.sum
 	rm -rf ruby/.gems
 	rm -rf rust/target
-	rm -rf csharp/bin csharp/obj perl/.build java/.build java/target kotlin/.build kotlin/target lua/.build clojure/.cpcache scala/.scala-build scala/.bsp dart/.dart_tool dart/pubspec.lock
+	rm -rf csharp/bin csharp/obj fsharp/bin fsharp/obj perl/.build java/.build java/target kotlin/.build kotlin/target lua/.build clojure/.cpcache scala/.scala-build scala/.bsp dart/.dart_tool dart/pubspec.lock
 	rm -rf php/.build zig/.build c/.build cpp/.build swift/.build
 	rm -rf */.venv
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +

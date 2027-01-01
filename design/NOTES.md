@@ -50,7 +50,7 @@
     its float keeps its own digits, and two of its numbers compare by them:
     2^53 + 1 is another number than 2^53 there, and the same one in
     JavaScript.
-  - `size` returns an `int` in Java, Kotlin and C#, so the size of a number
+  - `size` returns an `int` in Java, Kotlin, C# and F#, so the size of a number
     past its end is that end.
   - `$COPY` of a null in the single-null ports (Elixir and boru at least):
     `transform([null,1], ['$COPY','$COPY'])` loses the null that TypeScript

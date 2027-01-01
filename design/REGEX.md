@@ -114,7 +114,7 @@ NFA-derivative matcher can implement in a few hundred lines.
 
 ## Strategy by port
 
-### TypeScript / JavaScript / Python / Ruby / PHP / Java / Kotlin / C# / C++ / Perl / Swift
+### TypeScript / JavaScript / Python / Ruby / PHP / Java / Kotlin / C# / F# / C++ / Perl / Swift
 
 No action: stdlib engines already cover the subset. These ports use the
 built-in (`RegExp`, `re.compile`, `Pattern.compile`, Perl's `qr//`,

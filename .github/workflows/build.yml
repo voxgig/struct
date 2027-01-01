@@ -331,6 +331,35 @@ jobs:
         env:
           OMNI_HOME: ${{ github.workspace }}/.omni
 
+  test-fsharp:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        exclude:
+          - os: ${{ (github.event_name == 'schedule' || inputs.macos) && 'none' || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        with:
+          dotnet-version: '8.0.x'
+      # Register 4.13: see test-csharp.
+      - name: Library builds without omni
+        working-directory: ./fsharp
+        run: dotnet build src
+      - name: Checkout voxgig/omni (test runner)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: voxgig/omni
+          path: .omni
+          ref: ${{ env.OMNI_REF }}
+      - name: Run tests
+        working-directory: ./fsharp
+        run: dotnet run --project test
+        env:
+          OMNI_HOME: ${{ github.workspace }}/.omni
+
   test-kotlin:
     runs-on: ${{ matrix.os }}
     strategy:

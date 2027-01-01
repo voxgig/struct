@@ -83,9 +83,9 @@ ns/unit.
    only the JSON on stdout (send compiler output to stderr).
 3. Add the port to `DEFAULT_LANGS` in `tools/bench.py`.
 
-All 22 ports are wired: typescript, javascript, python, ruby, php, go, rust,
+All 23 ports are wired: typescript, javascript, python, ruby, php, go, rust,
 java, c, cpp, perl, haskell, lua, dart, csharp, clojure, ocaml, elixir, zig,
-swift, kotlin, scala.
+swift, kotlin, scala, fsharp.
 
 A few ports' bench targets use a standalone compiler rather than the port's
 usual build tool, so the harness runs without network access, and expose an

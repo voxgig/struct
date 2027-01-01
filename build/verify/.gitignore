@@ -8,9 +8,11 @@ rust/target/
 # Tag-only ports download + build the tagged source under a per-port .build/
 */.build/
 
-# csharp smoke build output (restored/compiled fresh each run)
+# csharp/fsharp smoke build output (restored/compiled fresh each run)
 csharp/bin/
 csharp/obj/
+fsharp/bin/
+fsharp/obj/
 
 # java/kotlin smoke build output (compiled fresh each run)
 java/target/

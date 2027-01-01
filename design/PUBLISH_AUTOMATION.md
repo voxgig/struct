@@ -18,8 +18,8 @@ outcome: thirteen registries each want their own auth, present on whichever
 machine happens to be running the release. In CI the credentials live in one
 place — and for most of them, nowhere at all.
 
-**14 of the 23 ports need no stored credential.** Seven have no registry, so
-the git tag is the release. Seven more can use trusted publishing, where the
+**15 of the 24 ports need no stored credential.** Seven have no registry, so
+the git tag is the release. Eight more can use trusted publishing, where the
 registry verifies a short-lived GitHub identity token and the trust lives on
 the registry side, keyed to this repository and this workflow filename.
 
@@ -29,7 +29,7 @@ the registry side, keyed to this repository and this workflow filename.
 | Tier | Ports | What it needs |
 |---|---|---|
 | No credential | 7 — go, php, c, cpp, swift, zig, lean | the built-in `GITHUB_TOKEN` pushes the tag |
-| Trusted publishing | 7 — typescript, javascript, rust, python, ruby, csharp, dart | `id-token: write`, and a publisher registered registry-side |
+| Trusted publishing | 8 — typescript, javascript, rust, python, ruby, csharp, fsharp, dart | `id-token: write`, and a publisher registered registry-side |
 | Long-lived secret | 9 — java, kotlin, scala, perl, lua, clojure, elixir, haskell, ocaml | a token in repository secrets, plus a GPG key for Maven |
 
 
@@ -43,6 +43,7 @@ the registry side, keyed to this repository and this workflow filename.
 | python | PyPI `voxgig-struct` | OIDC | `pypa/gh-action-pypi-publish` | add trusted publisher |
 | ruby | RubyGems `voxgig_struct` | OIDC | `rubygems/release-gem` | add trusted publisher |
 | csharp | NuGet `Voxgig.Struct` | OIDC | `NuGet/login@v1` | add publishing policy |
+| fsharp | NuGet `Voxgig.Struct.FSharp` | OIDC | `NuGet/login@v1` | add publishing policy |
 | dart | pub.dev `voxgig_struct` | OIDC | `dart pub publish` | enable automated publishing, add a GitHub environment |
 | java | Maven Central `struct-java` | secret | Central Portal token + GPG | 4 secrets |
 | kotlin | Maven Central `struct-kotlin` | secret | shares java's credentials | — |
@@ -123,7 +124,7 @@ Ordered by dependency rather than by size.
 2. **Fix the release-state model.** Automation multiplies whatever the current
    logic gets wrong, so this comes before adding ports. The six defects are
    listed below.
-3. **The trusted-publishing ports.** python, ruby, csharp and dart join
+3. **The trusted-publishing ports.** python, ruby, csharp, fsharp and dart join
    typescript, javascript and rust. Each needs one publisher registered
    registry-side and one job in the workflow. No secret is created, so there is
    nothing to rotate, leak or expire — the highest value per unit of work here.

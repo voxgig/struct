@@ -2,7 +2,7 @@
 
 How the Voxgig Struct documentation is written. This guide is normative
 for the root [`README.md`](./README.md) and [`DOCS.md`](./DOCS.md) and for
-every port's `README.md` and `DOCS.md` — 50 pages, the ones a reader lands
+every port's `README.md` and `DOCS.md` — 52 pages, the ones a reader lands
 on from GitHub, npm, crates.io, PyPI, pkg.go.dev and the rest. It exists so
 that a page written next year sounds like a page written this year, and so
 that a reviewer can point at a rule instead of arguing taste.
@@ -52,7 +52,7 @@ produced and why it was demoted.
 
 Every `DOCS.md` is a four-part guide: a tutorial, how-to recipes, a
 reference, and an explanation, in that order. Upstream gives each part its
-own file. This project has 24 ports and could not, so the part is a
+own file. This project has 25 ports and could not, so the part is a
 **numbered section** inside each `DOCS.md`, and the rules attach to the
 section:
 
@@ -74,7 +74,7 @@ everything else links to it.
 
 ### The canonical page owns the behaviour
 
-This project has a second axis upstream does not: 24 ports of one library.
+This project has a second axis upstream does not: 25 ports of one library.
 The rule that falls out of it is the documentation half of the rule the
 code already follows.
 
@@ -82,7 +82,7 @@ code already follows.
 the root `README.md` and `DOCS.md`. A port's pages document that port: its
 spelling of the API, its types, its build, and any place it diverges. A
 port page that re-explains what `getpath` does has taken on a copy of a
-fact that will go stale the day the canonical changes, and there are 23
+fact that will go stale the day the canonical changes, and there are 24
 other copies of it that will not be updated in the same commit.
 
 **A divergence is stated where it happens, and pointed at the record.**

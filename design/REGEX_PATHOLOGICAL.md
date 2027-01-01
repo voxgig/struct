@@ -48,6 +48,10 @@ under its own tests directory.
 
 n/r = toolchain unavailable in this environment.
 
+The fsharp port came later, and runs the same engine as csharp: on one and the
+same machine P1 took 266 ms in fsharp and 335 ms in csharp, P2 4 ms in both,
+and the rest of the row is csharp's.
+
 ## Fixes — porting variations resolved
 
 1. **rust — stack overflow on `a{0,10000}b$`** (`rust/src/re.rs`).
@@ -204,6 +208,7 @@ sharp edges that come with the host engines we don't own.
 | c          | `c/tests/regex_pathological.c` |
 | lua        | `lua/test/regex_pathological.lua` |
 | csharp     | `csharp/tests/RegexPathologicalTest.cs` |
+| fsharp     | `fsharp/test/Regex.fs` |
 | kotlin     | `kotlin/src/test/kotlin/voxgig/struct/RegexPathologicalTest.kt` |
 | swift      | `swift/Tests/VoxgigStructTests/RegexPathologicalTests.swift` |
 | zig        | `zig/test/regex_pathological.zig` |

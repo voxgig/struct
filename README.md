@@ -49,6 +49,7 @@ syntax), and language-specific notes:
 | Elixir     | Complete   | [`elixir/README.md`](./elixir/README.md)              |
 | Haskell    | Complete   | [`haskell/README.md`](./haskell/README.md)            |
 | Lean       | Complete   | [`lean/README.md`](./lean/README.md)                  |
+| F#         | Complete   | [`fsharp/README.md`](./fsharp/README.md)              |
 | boru       | Complete   | [`boru/README.md`](./boru/README.md)                  |
 
 Every listed port reports full canonical parity under
@@ -233,7 +234,7 @@ names that match your language's casing convention.
 This is the canonical API surface, defined in TypeScript at
 [`typescript/src/StructUtility.ts`](./typescript/src/StructUtility.ts).  Every port
 exposes equivalents. The casing varies by language convention
-(`getpath` in TS/JS/Py/Ruby/PHP/Lua/Perl/Java/Kotlin/Swift; `GetPath`
+(`getpath` in TS/JS/Py/Ruby/PHP/Lua/Perl/Java/Kotlin/Swift/F#; `GetPath`
 in Go/C#; `get_path` in Rust; `voxgig_getpath` in C).
 
 ### Minor utilities (29)
@@ -465,7 +466,7 @@ cross-engine edge cases:
 ├── build/test/       # shared JSON test corpus (.aon)
 ├── typescript/  javascript/  python/   # canonical + JS-family ports
 ├── go/  ruby/  php/                     # other complete ports
-├── lua/  csharp/  zig/  rust/  c/  perl/  kotlin/  cpp/  swift/  clojure/  ocaml/  scala/  dart/  elixir/  haskell/  lean/  boru/
+├── lua/  csharp/  zig/  rust/  c/  perl/  kotlin/  cpp/  swift/  clojure/  ocaml/  scala/  dart/  elixir/  haskell/  lean/  fsharp/  boru/
 ├── java/                                # JVM ports (also kotlin/ scala/ clojure/)
 └── LICENSE
 ```
@@ -503,6 +504,7 @@ Each language directory contains:
 | Elixir     | compile check (`elixirc`)         | (`mix format` optional)|
 | Haskell    | type-check (`ghc -fno-code`)      | (`ormolu` optional)   |
 | Lean       | type-check (`lake build`)         | (warnings-clean build)|
+| F#         | compiler, warnings as errors      | (`fantomas` optional) |
 | boru       | `boru check` + module load smoke  | (`boru fmt` optional) |
 
 Run everything with `make lint` at the repo root, or one language with
@@ -514,7 +516,7 @@ Beyond linting there are two more analysis stages:
   `npm audit` (typescript/javascript), `pip-audit` + Bandit (python),
   `govulncheck` + `gosec` (go), `bundler-audit` (ruby),
   `composer audit` (php), `cargo audit` (rust),
-  `dotnet list --vulnerable` (csharp).
+  `dotnet list --vulnerable` (csharp/fsharp).
 - **`make scan`** — repo-wide static analysis: secret scanning
   ([gitleaks]), SAST ([Semgrep]), known-vulnerability scanning across all
   lockfiles ([osv-scanner]), GitHub-workflow linting ([actionlint]), shell
