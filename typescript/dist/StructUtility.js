@@ -177,7 +177,7 @@ const R_CLONE_REF = /^`\$REF:([0-9]+)`$/;
 const R_META_PATH = /^([^$]+)\$([=~])(.+)$/;
 const R_DOUBLE_DOLLAR = /\$\$/g;
 const R_TRANSFORM_NAME = /`\$([A-Z]+)`/g;
-const R_INJECTION_FULL = /^`(\$[A-Z]+|[^`]*)[0-9]*`$/;
+const R_INJECTION_FULL = /^`(?:(\$[A-Z]+)[0-9]*|([^`]*))`$/;
 const R_CHECKER_NAME = /^\$[A-Z]+$/;
 const R_COMMAND_FULL = /^`\$[A-Z]+[0-9]*`$/;
 const R_BT_ESCAPE = /\$BT/g;
@@ -2755,15 +2755,13 @@ function _checknames(spec, store, path, errs, last) {
 }
 // The name a whole-string reference gives, when it is a checker name in any case.
 function _refname(val) {
-    const m = S_string === typeof val ? _injectfull(val) : null;
-    return null != m && re_test(R_CHECKER_NAME, m[1].toUpperCase()) ? m[1] : NONE;
+    const ref = S_string === typeof val ? _injectfull(val) : NONE;
+    return NONE !== ref && re_test(R_CHECKER_NAME, ref.toUpperCase()) ? ref : NONE;
 }
-// R_INJECTION_FULL backtracks quadratically on an unclosed string, so it runs
-// only where it matches: the second backtick is the last character.
+// The reference a whole string is: a command's name without its digits, or all of it.
 function _injectfull(val) {
-    return 1 < val.length && S_BT === val[0] && val.length - 1 === val.indexOf(S_BT, 1)
-        ? re_find(R_INJECTION_FULL, val)
-        : null;
+    const m = re_find(R_INJECTION_FULL, val);
+    return null == m ? NONE : (m[1] ?? m[2]);
 }
 // Unknown: undefined and upper case, or a defined name in another case. Null disables a name.
 function _unknownname(name, store) {
@@ -2953,13 +2951,12 @@ function _injectstr(val, store, inj) {
         return S_MT;
     }
     let out = val;
-    const m = _injectfull(val);
+    let pathref = _injectfull(val);
     // Full string of the val is an injection.
-    if (m) {
+    if (NONE !== pathref) {
         if (null != inj) {
             inj.full = true;
         }
-        let pathref = m[1];
         if (3 < size(pathref)) {
             pathref = re_replace(R_DS_ESCAPE, re_replace(R_BT_ESCAPE, pathref, S_BT), S_DS);
         }

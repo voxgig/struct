@@ -25,7 +25,7 @@ The library uses regular expressions in two places:
    | `^([^$]+)\$([=~])(.+)$` | meta-path `name$=val` / `name$~val` | yes |
    | `\$\$` | `$$` escape | yes |
    | `\`\$([A-Z]+)\`` | extract `NAME` from `` `$NAME` `` | yes |
-   | `^\`(\$[A-Z]+|[^\`]*)[0-9]*\`$` | full-string injection | yes |
+   | `^\`(?:(\$[A-Z]+)[0-9]*|([^\`]*))\`$` | full-string injection | yes |
    | `\$BT` / `\$DS` | backtick / dollar escapes | yes |
    | `\`([^\`]+)\`` | partial-string injection | yes |
    | `/+$` / `^/+` / `([^/]/)/+([^/])` | URL joiner internals | yes |
